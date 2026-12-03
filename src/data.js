@@ -47,6 +47,7 @@ export const MENU_PAGES = [
   { key: 'paymentTerms', label: 'Payment Terms', group: 'Master', path: '/master/payment-terms', icon: 'payterms' },
   { key: 'uom', label: 'UOM', group: 'Master', path: '/master/uom', icon: 'uom' },
   { key: 'departments', label: 'Departments', group: 'Master', path: '/master/departments', icon: 'departments' },
+  { key: 'shifts', label: 'Company Shifts', group: 'Master', path: '/master/shifts', icon: 'shifts' },
   { key: 'tat', label: 'TAT Settings', group: 'Master', path: '/master/tat', icon: 'tat' },
 ];
 /** Is sidebar page `key` open to user `u`? */

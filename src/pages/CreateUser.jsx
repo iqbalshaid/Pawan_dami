@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useStore } from '../store.jsx';
 import { MENU_PAGES, SUBSYSTEMS, modulesFor, nameOf } from '../data.js';
 import { MIN_PW, ROLE_LABEL, isAdminUser, rolesFor } from '../components/auth.js';
@@ -17,13 +17,6 @@ const ROLE_HINT = {
   superadmin: 'Super Admins get every page and can also add or change Admins.',
 };
 
-/** A strong random temporary password (no look-alike characters). */
-const makePassword = () => {
-  const set = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
-  const pick = (n, chars) => Array.from(crypto.getRandomValues(new Uint32Array(n)), (x) => chars[x % chars.length]).join('');
-  return `${pick(8, set)}@${pick(3, '23456789')}`;
-};
-
 const Chevron = ({ open }) => (
   <svg className={`cu-chev ${open ? 'open' : ''}`} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
 );
@@ -31,9 +24,11 @@ const Chevron = ({ open }) => (
 const Lbl = ({ children, req }) => <label className="cu-lbl">{children}{req && <b className="cu-req"> *</b>}</label>;
 
 export default function CreateUser({ onClose }) {
-  const { state, user, addUser, addRows } = useStore();
+  const { state, user, addUser, addRows, saveSettings } = useStore();
   const roles = rolesFor(user);
-  const [pw] = useState(makePassword);
+  const [pw, setPw] = useState('');
+  const [again, setAgain] = useState('');
+  const [showPw, setShowPw] = useState(false);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(null); // { name, username, password } once created
@@ -64,19 +59,19 @@ export default function CreateUser({ onClose }) {
     else { addRows('departments', [{ name, description: '' }]); setPendingDept(name); }
     setNewDept(null);
   };
-  const shiftKey = (s) => `${s.name}|${s.from || ''}|${s.to || ''}`;
-  const [extraShifts, setExtraShifts] = useState([]);
-  const shifts = useMemo(() => {
-    const m = new Map();
-    [...state.users.map((u) => u.shift), ...extraShifts].filter((s) => s?.name).forEach((s) => m.set(shiftKey(s), s));
-    return [...m.values()];
-  }, [state.users, extraShifts]);
+  // shifts are a Master (Master → Company Shifts, saved in the app settings), so a new one added here stays for everybody
+  const shifts = state.settings?.shifts || [];
   const [newShift, setNewShift] = useState(null); // null = closed
   const addShift = () => {
-    if (!newShift?.name.trim()) return;
-    const s = { name: newShift.name.trim(), from: newShift.from || '', to: newShift.to || '' };
-    setExtraShifts((x) => [...x, s]);
-    set('shift', shiftKey(s));
+    if (!newShift?.name.trim() || !newShift.from || !newShift.to) return;
+    const name = newShift.name.trim();
+    const same = shifts.find((x) => x.name.toLowerCase() === name.toLowerCase());
+    if (same) set('shift', same.id);
+    else {
+      const s = { id: `sh${Date.now()}`, name, from: newShift.from, to: newShift.to };
+      saveSettings({ shifts: [...shifts, s] });
+      set('shift', s.id);
+    }
     setNewShift(null);
   };
   const fmtShift = (s) => `${s.name}${s.from && s.to ? ` (${s.from} – ${s.to})` : ''}`;
@@ -101,13 +96,14 @@ export default function CreateUser({ onClose }) {
   const taken = state.users.some((u) => (u.username || '').toLowerCase() === username);
   const phoneOk = /^\d{10}$/.test(f.mobile.trim());
   const emailOk = !f.email.trim() || /^\S+@\S+\.\S+$/.test(f.email.trim());
-  const ok = f.name.trim() && username && !taken && phoneOk && emailOk;
+  const pwOk = pw.length >= MIN_PW && pw === again;
+  const ok = f.name.trim() && username && !taken && phoneOk && emailOk && pwOk;
   const backups = state.users.filter((u) => u.active !== false && !isAdminUser(u));
 
   const save = async () => {
     setErr('');
     setBusy(true);
-    const shift = shifts.find((s) => shiftKey(s) === f.shift);
+    const shift = shifts.find((s) => s.id === f.shift);
     // the backup assignee covers every page this user is given (Alternative User)
     const alt = !full && f.backup
       ? Object.fromEntries(Object.entries(perms).filter(([k, v]) => !k.startsWith('menu.') && v.includes('view')).map(([k]) => [k, [f.backup]]))
@@ -129,10 +125,10 @@ export default function CreateUser({ onClose }) {
     return (
       <div className="card cu-card">
         <h3>User created ✓</h3>
-        <p className="muted"><b>{done.name}</b> can log in now. This password is shown <b>only once</b> – copy it and share it securely. They must set their own password at first login.</p>
+        <p className="muted"><b>{done.name}</b> can log in now. Share the username and the password you set with them. They must set their own password at first login.</p>
         <div className="cu-cred">
           <div><span>Username</span><b>{done.username}</b></div>
-          <div><span>Temporary password</span><b>{done.password}</b></div>
+          <div><span>Password</span><b>{done.password}</b></div>
         </div>
         <div className="cu-actions">
           <button className="btn" onClick={copy}>{copied ? 'Copied ✓' : 'Copy username & password'}</button>
@@ -201,7 +197,7 @@ export default function CreateUser({ onClose }) {
           <div className="cu-with-add">
             <select className="cu-in" value={f.shift} onChange={(e) => set('shift', e.target.value)}>
               <option value="">Select shift</option>
-              {shifts.map((s) => <option key={shiftKey(s)} value={shiftKey(s)}>{fmtShift(s)}</option>)}
+              {shifts.map((s) => <option key={s.id} value={s.id}>{fmtShift(s)}</option>)}
             </select>
             <button type="button" className="cu-plus" title="Add shift" onClick={() => setNewShift(newShift ? null : { name: '', from: '', to: '' })}>+</button>
           </div>
@@ -210,7 +206,7 @@ export default function CreateUser({ onClose }) {
               <input className="cu-in" autoFocus placeholder="Morning / Night / General" value={newShift.name} onChange={(e) => setNewShift({ ...newShift, name: e.target.value })} />
               <input className="cu-in" type="time" value={newShift.from} onChange={(e) => setNewShift({ ...newShift, from: e.target.value })} />
               <input className="cu-in" type="time" value={newShift.to} onChange={(e) => setNewShift({ ...newShift, to: e.target.value })} />
-              <button type="button" className="btn primary" onClick={addShift}>Add</button>
+              <button type="button" className="btn primary" onClick={addShift} disabled={!newShift.name.trim() || !newShift.from || !newShift.to}>Add</button>
             </div>
           )}
         </div>
@@ -238,7 +234,22 @@ export default function CreateUser({ onClose }) {
 
       <div className="cu-note">
         <b>Login Password</b>
-        <p>A strong temporary password ({pw.length} characters, minimum {MIN_PW}) is generated automatically when you create this user. It is shown once, right after the account is created, so you can copy and share it securely. The user must set their own password on first login.</p>
+        <p>Set the password this user will log in with. They must change it to their own at first login.</p>
+        <div className="cu-grid" style={{ margin: '12px 0 0' }}>
+          <div>
+            <Lbl req>Password</Lbl>
+            <div className="cu-with-add">
+              <input className="cu-in" type={showPw ? 'text' : 'password'} autoComplete="new-password" placeholder={`At least ${MIN_PW} characters`} value={pw} onChange={(e) => setPw(e.target.value)} />
+              <button type="button" className="cu-plus" title={showPw ? 'Hide password' : 'Show password'} onClick={() => setShowPw(!showPw)}>{showPw ? '🙈' : '👁'}</button>
+            </div>
+            {pw && pw.length < MIN_PW && <small className="cu-err">At least {MIN_PW} characters</small>}
+          </div>
+          <div>
+            <Lbl req>Confirm Password</Lbl>
+            <input className="cu-in" type={showPw ? 'text' : 'password'} autoComplete="new-password" placeholder="Type the password again" value={again} onChange={(e) => setAgain(e.target.value)} />
+            {again && again !== pw && <small className="cu-err">Does not match</small>}
+          </div>
+        </div>
       </div>
 
       <div className="cu-sec">

@@ -16,7 +16,7 @@ import {
 import TatSettings from './pages/TatSettings.jsx';
 import Ico from './components/Icon.jsx';
 import ItemMaster from './pages/ItemMaster.jsx';
-import { DepartmentsPage, PaymentTermsPage, UomPage, VendorsPage } from './pages/MasterPages.jsx';
+import { DepartmentsPage, PaymentTermsPage, ShiftsPage, UomPage, VendorsPage } from './pages/MasterPages.jsx';
 import StockPage from './pages/Stock.jsx';
 import { IndentApprovalPage, IndentPage, OrderApprovalPage, OrderPage, PoPage } from './pages/Orders.jsx';
 
@@ -57,6 +57,8 @@ function pageFor(pathname) {
   if (pathname === '/') return { page: 'dashboard' };
   if (pathname === '/inventory') return { page: 'inventory' };
   if (pathname === '/master/tat') return { page: 'tat' };
+  // Company Shifts live in the app settings (sent with every page) – the light Profile request is enough
+  if (pathname === '/master/shifts') return { page: 'profile' };
   const menu = MENU_PAGES.find((m) => m.group === 'Master' && m.path === pathname);
   if (menu) return { page: `master:${menu.key}` };
   if (pathname.startsWith('/profile/permissions')) return { page: 'permissions' };
@@ -185,6 +187,7 @@ export default function App() {
           <Route path="/master/vendors" element={<MenuGuard k="vendors"><VendorsPage /></MenuGuard>} />
           <Route path="/master/payment-terms" element={<MenuGuard k="paymentTerms"><PaymentTermsPage /></MenuGuard>} />
           <Route path="/master/uom" element={<MenuGuard k="uom"><UomPage /></MenuGuard>} />
+          <Route path="/master/shifts" element={<MenuGuard k="shifts"><ShiftsPage /></MenuGuard>} />
           <Route path="/master/departments" element={<MenuGuard k="departments"><DepartmentsPage /></MenuGuard>} />
           <Route path="/inventory" element={<MenuGuard k="inventory"><StockPage /></MenuGuard>} />
           <Route path="/:sub/:module" element={<ModuleRoute />} />

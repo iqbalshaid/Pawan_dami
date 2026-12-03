@@ -343,3 +343,67 @@ export function PaymentTermsPage() {
     </>
   );
 }
+
+/* ═══════════ Company Shifts: Name, from, to – add, edit, delete. Kept in the app settings (settings.shifts);
+   a user keeps a copy ({ id, name, from, to }) that is updated when the shift is edited here. ═══════════ */
+const fmtShiftTime = (t) => {
+  if (!t) return '—';
+  const [h, m] = t.split(':').map(Number);
+  return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+};
+
+export function ShiftsPage() {
+  const { state, saveSettings, updateUser } = useStore();
+  const [edit, setEdit] = useState(null);
+  const list = state.settings?.shifts || [];
+  const usersOf = (s) => state.users.filter((u) => u.shift?.id === s.id);
+  const save = (data, old) => {
+    if (!old) return saveSettings({ shifts: [...list, { id: `sh${Date.now()}`, ...data }] });
+    saveSettings({ shifts: list.map((s) => (s.id === old.id ? { ...s, ...data } : s)) });
+    usersOf(old).forEach((u) => updateUser(u.id, { shift: { id: old.id, ...data } })); // users on this shift follow the change
+  };
+  const remove = (s) => {
+    const us = usersOf(s);
+    if (us.length) return alert(`Cannot delete ${s.name}: used by ${us.map((u) => u.name).join(', ')}. Move them to another shift first.`);
+    if (confirm(`Delete shift ${s.name}?`)) saveSettings({ shifts: list.filter((x) => x.id !== s.id) });
+  };
+  return (
+    <>
+      <PageHead
+        title="Master · Company Shifts" sub="Working shifts a user is put on (picked in Profile → Create User)."
+        right={<button className="btn primary" onClick={() => setEdit('new')}><Ico name="add" />Add Shift</button>}
+      />
+      <div className="card">
+        <DataTable
+          rows={list} empty="No shifts yet."
+          columns={[
+            ['Shift', (s) => <b>{s.name}</b>],
+            ['From', (s) => fmtShiftTime(s.from)],
+            ['To', (s) => fmtShiftTime(s.to)],
+            ['Users', (s) => { const us = usersOf(s); return us.length ? `${us.length} – ${us.slice(0, 3).map((u) => u.name.split(' (')[0]).join(', ')}${us.length > 3 ? '…' : ''}` : <span className="muted">—</span>; }],
+            actionsColumn((s) => setEdit(s.id), remove),
+          ]}
+        />
+      </div>
+      {edit && <ShiftModal shift={edit === 'new' ? null : list.find((s) => s.id === edit)} list={list} onClose={() => setEdit(null)} onSave={save} />}
+    </>
+  );
+}
+
+function ShiftModal({ shift, list, onClose, onSave }) {
+  const [f, setF] = useState({ name: shift?.name || '', from: shift?.from || '', to: shift?.to || '' });
+  const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
+  const dup = list.some((s) => s.id !== shift?.id && lc(s.name) === lc(f.name));
+  const { input } = formFields(f, set, { name: dup ? 'Already exists' : '' });
+  const save = () => { onSave({ name: f.name.trim(), from: f.from, to: f.to }, shift); onClose(); };
+  return (
+    <Modal title={shift ? `Edit Shift – ${shift.name}` : 'Add Shift'} onClose={onClose}
+      footer={<ModalFooter onClose={onClose} onSave={save} disabled={!f.name.trim() || !f.from || !f.to || dup} />}>
+      <div className="form-grid">
+        {input('Shift name *', 'name', { autoFocus: true, placeholder: 'Morning / Night / General' }, 2)}
+        {input('From *', 'from', { type: 'time' })}
+        {input('To *', 'to', { type: 'time' })}
+      </div>
+    </Modal>
+  );
+}
