@@ -32,7 +32,7 @@ export default function Login() {
       <form className="login-card" onSubmit={submit}>
         <div className="login-brand">
           <img src="/logo.jpg" alt="Pawan Putra Tubes" className="login-logo" />
-          <span>Dispatch System</span>
+          <span>Sales &amp; Purchase</span>
         </div>
         <h2>Sign in</h2>
         <label className="field">
@@ -63,7 +63,7 @@ export function ForcePassword() {
       <div className="login-card">
         <div className="login-brand">
           <img src="/logo.jpg" alt="Pawan Putra Tubes" className="login-logo" />
-          <span>Dispatch System</span>
+          <span>Sales &amp; Purchase</span>
         </div>
         <h2>Set your password</h2>
         <p className="muted" style={{ margin: 0 }}>Hi <b>{user.name}</b>, your password was set by the admin. Choose your own password to continue.</p>
@@ -93,7 +93,7 @@ export function SetupNeeded() {
       <div className="login-card">
         <div className="login-brand">
           <img src="/logo.jpg" alt="Pawan Putra Tubes" className="login-logo" />
-          <span>Dispatch System</span>
+          <span>Sales &amp; Purchase</span>
         </div>
         <h2>Database not connected</h2>
         <p className="muted" style={{ margin: 0 }}>

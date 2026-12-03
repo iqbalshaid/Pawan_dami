@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { Link, NavLink, Navigate, useParams } from 'react-router-dom';
 import { useStore } from '../store.jsx';
+import { MENU_PAGES } from '../data.js';
+import Ico from '../components/Icon.jsx';
 import { Empty, Field, Modal, fmtDT } from '../components/ui.jsx';
 import ModalFooter from '../components/ModalFooter.jsx';
 import { MIN_PW, ROLE_LABEL, canManage, isAdminUser, isSuperAdmin, rolesFor } from '../components/auth.js';
@@ -45,8 +47,9 @@ const RoleBadge = ({ role }) => <span className={`badge ${role === 'superadmin' 
  */
 export default function Profile() {
   const { section = 'me', uid } = useParams();
-  const { user, state } = useStore();
+  const { user, state, canMenu, logout } = useStore();
   const admin = isAdminUser(user);
+  const masterPages = MENU_PAGES.filter((m) => m.group === 'Master' && canMenu(m.key));
   const SECTIONS = [
     { key: 'me', icon: 'user', label: 'My Profile', sub: 'Identity and account details' },
     { key: 'security', icon: 'shield', label: 'Security', sub: 'Password and sign-in' },
@@ -82,6 +85,18 @@ export default function Profile() {
             </NavLink>
           ))}
         </nav>
+        {masterPages.length > 0 && (
+          <nav className="acc-nav acc-master">
+            <div className="acc-grp">Master</div>
+            {masterPages.map((m) => (
+              <NavLink key={m.key} to={m.path}>
+                <span className="acc-ic sm"><Ico name={m.icon} /></span>
+                <span className="acc-txt"><b>{m.label}</b></span>
+              </NavLink>
+            ))}
+          </nav>
+        )}
+        <button className="btn acc-logout" onClick={logout}>Logout</button>
       </aside>
 
       <section className="acc-main">

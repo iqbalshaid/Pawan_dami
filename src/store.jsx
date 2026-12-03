@@ -30,9 +30,11 @@ const toPatch = (patch) => Object.fromEntries(Object.entries(patch).filter(([k])
 const rowToUser = (r) => ({ ...(r.data || {}), id: r.id, username: r.username, role: r.role, active: r.active, perms: r.perms || {}, alt: r.alt || {} });
 const userToRow = ({ id, username, role, active, perms, alt, ...data }) => ({ username, role, active, perms, alt, data });
 
+const ADMIN_FN = 'smart-service';
 /** Calls the admin-users Edge Function → { err: error text ('' = ok), data } */
 async function invokeAdmin(body) {
-  const { data, error } = await supabase.functions.invoke('admin-users', { body });
+  // Deployed in Supabase under the name 'smart-service' (the code is supabase/functions/admin-users/index.ts)
+  const { data, error } = await supabase.functions.invoke(ADMIN_FN, { body });
   if (error) {
     try { return { err: (await error.context.json()).error || error.message }; } catch { return { err: error.message || 'Request failed' }; }
   }

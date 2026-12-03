@@ -565,3 +565,10 @@ td.tone-red, span.tone-red { color: #b91c1c; font-weight: 600; }
 @media (max-width: 900px) { .cu-grid { grid-template-columns: 1fr; } .cu-sec[style] { max-width: none !important; } .cu-card { padding: 16px; } }
 
 .topbar-logo { height: 28px; width: auto; border-radius: 4px; margin-right: 8px; vertical-align: middle; }
+
+/* Profile page: Master pages and Logout live under the profile menu */
+.acc-master { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.acc-grp { font-size: 12px; font-weight: 700; letter-spacing: .06em; color: var(--muted); text-transform: uppercase; padding: 2px 12px 6px; }
+.acc-master a.active { background: var(--brand); color: #fff; }
+.acc-master a.active .acc-ic.sm { background: rgba(255, 255, 255, .2); color: #fff; }
+.acc-logout { width: 100%; margin-top: 12px; }

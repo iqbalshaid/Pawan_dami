@@ -95,7 +95,7 @@ function Group({ title, icon, id, count, children, paths, nested }) {
 
 export default function App() {
   const { pathname } = useLocation();
-  const { state, user, can, canMenu, logout, status, syncError, clearSyncError, page, loadPage } = useStore();
+  const { state, user, can, canMenu, status, syncError, clearSyncError, page, loadPage } = useStore();
   // which page_data the open route needs
   const want = pageFor(pathname);
   const wantKey = `${want.page}|${want.sub || ''}`;
@@ -103,7 +103,6 @@ export default function App() {
     if (user && want.page) loadPage(want.page, want.sub);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wantKey, user?.id]);
-  const masterPages = MENU_PAGES.filter((m) => m.group === 'Master' && canMenu(m.key));
   const [menu, setMenu] = useState(false); // phone/tablet: sidebar is a slide-in drawer
   React.useEffect(() => setMenu(false), [pathname]);
   if (!supabaseReady) return <SetupNeeded />;
@@ -161,21 +160,12 @@ export default function App() {
             );
           })}
         </nav>
-        {/* logged-in user box at the bottom: Profile link, Master and Logout all sit inside it */}
+        {/* logged-in user: opens the Super Admin / Profile page, where Master and Logout are */}
         <div className="who">
           <NavLink to="/profile" className="who-link" title="Profile">
             <span className="avatar">{user.name.trim()[0]?.toUpperCase()}</span>
             <span className="who-txt"><b>{user.name}</b><small>{ROLE_LABEL[user.role]}</small></span>
           </NavLink>
-          {/* only the Master pages this user may open (all for Super Admin / Admin) */}
-          {masterPages.length > 0 && (
-            <div className="side-master">
-              <Group title="Master" icon="master" id="master">
-                {masterPages.map((m) => <NavLink key={m.key} to={m.path}><Ico name={m.icon} />{m.label}</NavLink>)}
-              </Group>
-            </div>
-          )}
-          <button className="btn sm who-out" onClick={logout} title="Logout">Logout</button>
         </div>
       </aside>
       <main className="main">
