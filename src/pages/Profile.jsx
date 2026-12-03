@@ -272,9 +272,9 @@ function Users() {
       </div>
 
       {edit && <UserModal target={edit === 'new' ? null : find(edit)} onClose={() => setEdit(null)} />}
-      {resetFor && <ResetModal target={find(resetFor)} onClose={() => setResetFor(null)} />}
-      {delFor && <DeleteModal target={find(delFor)} onClose={() => setDelFor(null)} />}
-      {actFor && <ActivityModal target={find(actFor)} onClose={() => setActFor(null)} />}
+      {resetFor && find(resetFor) && <ResetModal target={find(resetFor)} onClose={() => setResetFor(null)} />}
+      {delFor && find(delFor) && <DeleteModal target={find(delFor)} onClose={() => setDelFor(null)} />}
+      {actFor && find(actFor) && <ActivityModal target={find(actFor)} onClose={() => setActFor(null)} />}
     </>
   );
 }

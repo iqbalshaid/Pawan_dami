@@ -229,7 +229,12 @@ export function StoreProvider({ children }) {
         await supabase.from('profiles').update({ data: { ...me.data, lastLogin: new Date().toISOString() } }).eq('id', auth.user.id);
         return '';
       },
-      logout: () => supabase.auth.signOut(),
+      // local scope: always ends this browser's session, even if the server cannot be reached; clear() makes sure the screen resets
+      logout: async () => {
+        try { await supabase.auth.signOut({ scope: 'local' }); } catch { /* ignore */ }
+        clear();
+        window.location.replace('/'); // fresh start: nothing from the old session can come back
+      },
       /** Own password: checks the current one first. Returns an error message, or ''. */
       changeOwnPassword: async (current, next) => {
         const { data } = await supabase.auth.getUser();
@@ -248,7 +253,7 @@ export function StoreProvider({ children }) {
         const { err, data: made } = await invokeAdmin({ action: 'create', username, password, role, data, perms: admin ? allPermsNow() : (perms || {}) });
         // the Edge Function does not take Alternative Users; save them on the new profile right away
         if (!err && !admin && made?.id && alt && Object.keys(alt).length) await write(supabase.from('profiles').update({ alt }).eq('id', made.id));
-        if (!err) refresh();
+        if (!err) await refresh();
         return err;
       },
       resetPassword: async (id, password) => {
@@ -258,7 +263,7 @@ export function StoreProvider({ children }) {
       },
       deleteUser: async (id) => {
         const err = await callAdmin({ action: 'delete', id });
-        if (!err) refresh();
+        if (!err) await refresh(); // the list is up to date before the dialog closes
         return err;
       },
       updateUser: (id, patch) =>
