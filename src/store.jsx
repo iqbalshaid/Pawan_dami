@@ -229,9 +229,15 @@ export function StoreProvider({ children }) {
         await supabase.from('profiles').update({ data: { ...me.data, lastLogin: new Date().toISOString() } }).eq('id', auth.user.id);
         return '';
       },
-      // local scope: always ends this browser's session, even if the server cannot be reached; clear() makes sure the screen resets
+      // Always ends this browser's session: ask Supabase to sign out (local scope, max 3 s), then wipe the saved
+      // session from the browser ourselves – so even if signOut hangs or fails, a reload cannot log the user back in.
       logout: async () => {
-        try { await supabase.auth.signOut({ scope: 'local' }); } catch { /* ignore */ }
+        try {
+          await Promise.race([supabase.auth.signOut({ scope: 'local' }), new Promise((r) => setTimeout(r, 3000))]);
+        } catch { /* ignore */ }
+        try {
+          [localStorage, sessionStorage].forEach((st) => Object.keys(st).filter((k) => k.startsWith('sb-')).forEach((k) => st.removeItem(k)));
+        } catch { /* ignore */ }
         clear();
         window.location.replace('/'); // fresh start: nothing from the old session can come back
       },
