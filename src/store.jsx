@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { DEFAULT_TAT, MODULES, SUBSYSTEMS, deptNameOf, menuAllowed } from './data.js';
+import { DEFAULT_TAT, MODULES, SUBSYSTEMS, deptNameOf, menuAllowed, pendingFrom } from './data.js';
 import { isAdminUser } from './components/auth.js';
 import { supabase } from './lib/supabase.js';
 
@@ -16,6 +16,7 @@ import { supabase } from './lib/supabase.js';
 
 export const COLLECTIONS = ['advices', 'orders', 'items', 'uoms', 'vendors', 'paymentTerms', 'groupHeads', 'departments'];
 const PAGE_KEYS = [...COLLECTIONS, 'stockAdvices', 'userDir'];
+const mergeCounts = (base, extra = {}) => ({ ...base, ...Object.fromEntries(Object.keys(extra).map((k) => [k, { ...(base[k] || {}), ...extra[k] }])) });
 const EMPTY_PAGE = () => Object.fromEntries(PAGE_KEYS.map((c) => [c, c === 'stockAdvices' || c === 'userDir' ? null : []]));
 const EMPTY = () => ({
   users: [], myAccess: {}, counts: {}, settings: { tat: DEFAULT_TAT }, currentUserId: null, ...EMPTY_PAGE(),

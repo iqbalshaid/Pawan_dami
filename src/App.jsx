@@ -11,7 +11,7 @@ import { InventoryPage } from './pages/Inventory.jsx';
 import { BiltyPage } from './pages/Documents.jsx';
 import {
   BillingPage, ClearancePage, DocVerifyPage, FinalWeighmentPage, GateOutPage,
-  GrnPage, LoadingPage, VerificationPage, WeighmentPage,
+  GrnPage, LoadingPage, AccountsPage, VerificationPage, WeighmentPage,
 } from './pages/Stages.jsx';
 import TatSettings from './pages/TatSettings.jsx';
 import Ico from './components/Icon.jsx';
@@ -23,14 +23,14 @@ import { IndentApprovalPage, IndentPage, OrderApprovalPage, OrderPage, PoPage } 
 const PAGES = {
   order: OrderPage, orderapproval: OrderApprovalPage, indent: IndentPage, indentapproval: IndentApprovalPage, po: PoPage, inventory: InventoryPage, gatein: VerificationPage, weighin: WeighmentPage, loading: LoadingPage,
   weighout: FinalWeighmentPage, billing: BillingPage, docverify: DocVerifyPage,
-  clearance: ClearancePage, grn: GrnPage, gateout: GateOutPage, bilty: BiltyPage,
+  clearance: ClearancePage, grn: GrnPage, accounts: AccountsPage, gateout: GateOutPage, bilty: BiltyPage,
 };
 
 // Sales: the Gate Pass + our bilty are generated on Document Verification, so the bilty page sits right after it.
 // Purchase: no bilty page – the supplier's LR no. + photo are recorded at Gate-In.
 const ORDER = {
   sales: ['order', 'orderapproval', 'inventory', 'gatein', 'weighin', 'loading', 'weighout', 'billing', 'docverify', 'bilty', 'clearance', 'gateout'],
-  purchase: ['indent', 'indentapproval', 'po', 'inventory', 'gatein', 'weighin', 'loading', 'weighout', 'grn', 'gateout'],
+  purchase: ['indent', 'indentapproval', 'po', 'inventory', 'gatein', 'weighin', 'loading', 'weighout', 'grn', 'accounts', 'gateout'],
 };
 // Pages folded under one collapsible heading inside a subsystem (down arrow opens them).
 const SUB_GROUPS = {
@@ -65,7 +65,11 @@ function pageFor(pathname) {
   if (pathname.startsWith('/profile')) return { page: 'profile' };
   const m = pathname.match(/^\/(sales|purchase)\/([^/]+)/);
   const module = m && moduleOfSlug(m[1], m[2]);
-  return module ? { page: module, sub: m[1] } : { page: null };
+  // Accounts & Finance reads the same trucks as the GRN page (a truck with a GRN), so it loads that data
+  // Accounts & Finance reads the same trucks as GRN. The Advice page needs the orders / POs waiting for an advice (the database's
+  // 'inventory' page is the Stock page and has none), so it loads the PO page (Purchase) / Order page (Sales) – both also carry the advices.
+  const page = module === 'accounts' ? 'grn' : module === 'inventory' ? (m[1] === 'purchase' ? 'po' : 'order') : module;
+  return module ? { page, sub: m[1] } : { page: null };
 }
 
 function ModuleRoute() {
@@ -182,13 +186,13 @@ export default function App() {
           <Route path="/profile/:section/:uid" element={<Profile />} />
           {/* Permissions moved from Master to Profile */}
           <Route path="/master/permissions/*" element={<Navigate to="/profile/permissions" replace />} />
-          <Route path="/master/tat" element={<MenuGuard k="tat"><TatSettings /></MenuGuard>} />
-          <Route path="/master/products" element={<MenuGuard k="products"><ItemMaster /></MenuGuard>} />
-          <Route path="/master/vendors" element={<MenuGuard k="vendors"><VendorsPage /></MenuGuard>} />
-          <Route path="/master/payment-terms" element={<MenuGuard k="paymentTerms"><PaymentTermsPage /></MenuGuard>} />
-          <Route path="/master/uom" element={<MenuGuard k="uom"><UomPage /></MenuGuard>} />
-          <Route path="/master/shifts" element={<MenuGuard k="shifts"><ShiftsPage /></MenuGuard>} />
-          <Route path="/master/departments" element={<MenuGuard k="departments"><DepartmentsPage /></MenuGuard>} />
+          <Route path="/master/tat" element={<MenuGuard k="tat"><Profile><TatSettings /></Profile></MenuGuard>} />
+          <Route path="/master/products" element={<MenuGuard k="products"><Profile><ItemMaster /></Profile></MenuGuard>} />
+          <Route path="/master/vendors" element={<MenuGuard k="vendors"><Profile><VendorsPage /></Profile></MenuGuard>} />
+          <Route path="/master/payment-terms" element={<MenuGuard k="paymentTerms"><Profile><PaymentTermsPage /></Profile></MenuGuard>} />
+          <Route path="/master/uom" element={<MenuGuard k="uom"><Profile><UomPage /></Profile></MenuGuard>} />
+          <Route path="/master/shifts" element={<MenuGuard k="shifts"><Profile><ShiftsPage /></Profile></MenuGuard>} />
+          <Route path="/master/departments" element={<MenuGuard k="departments"><Profile><DepartmentsPage /></Profile></MenuGuard>} />
           <Route path="/inventory" element={<MenuGuard k="inventory"><StockPage /></MenuGuard>} />
           <Route path="/:sub/:module" element={<ModuleRoute />} />
           <Route path="*" element={<Navigate to="/" replace />} />

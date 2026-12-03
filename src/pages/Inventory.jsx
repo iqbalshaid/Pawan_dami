@@ -1,10 +1,13 @@
 import React, { useState } from 'react';
 import Ico from '../components/Icon.jsx';
 import { useStore } from '../store.jsx';
-import { actOf, labelsFor, lineIsItem, soApproved, termsText } from '../data.js';
+import { actOf, labelsFor, lineIsItem, pendingFrom, sourcesFor, termsText } from '../data.js';
 import { AdviceSummary, Badge, Empty, Field, Modal, PageHead, Timeline, biltyOf, biltyPending, fmtDT, materialText, plannedTotal, statusText } from '../components/ui.jsx';
 import { ExportButtons } from '../components/DataIO.jsx';
 import ModalFooter from '../components/ModalFooter.jsx';
+import Tabs from '../components/Tabs.jsx';
+import Combo from '../components/Combo.jsx';
+import { usePaged } from '../components/Pager.jsx';
 
 const emptyItem = { desc: '', size: '', grade: '', reqQty: '', planQty: '' };
 // Purpose is fixed by the subsystem: a Sales truck only comes for Loading, a Purchase truck only for Unloading.
@@ -25,20 +28,24 @@ const blank = (sub) => ({
 export function InventoryPage({ sub }) {
   const { state, can } = useStore();
   const L = labelsFor(sub);
-  const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState(null);
   const [view, setView] = useState(null);
   const [q, setQ] = useState('');
+  const [tab, setTab] = useState('pending');
+  const [acting, setActing] = useState(null); // pending order (source) the Action form is open for
+  const [peek, setPeek] = useState(null); // pending order shown in View
+  const pending = pendingFrom(sub, state.orders || [], state.advices).filter((x) => !q || [x.ref, x.party, x.o.no].join(' ').toLowerCase().includes(q.toLowerCase()));
   const rows = state.advices.filter((a) => a.type === sub).filter((a) =>
     !q || [a.no, a.party, a.transport.vehicle, a.transport.name].join(' ').toLowerCase().includes(q.toLowerCase())
   );
   const sel = view && state.advices.find((a) => a.id === view);
+  const { shown, pager } = usePaged(tab === 'pending' ? pending : rows);
 
   return (
     <>
       <PageHead
         title={`${sub === 'sales' ? 'Sales' : 'Purchase'} · ${L.advice}`}
-        sub={sub === 'purchase' ? `Create a ${L.advice}. The supplier's Bilty (LR) is recorded at Gate-In.` : `Create a ${L.advice}. The Bilty (LR) number is generated at Dispatch OK.`}
+        sub={sub === 'purchase' ? `Purchase Orders wait here – press Action to make the ${L.advice}. The supplier's Bilty (LR) is recorded at Gate-In.` : `Approved Sales Orders wait here – press Action to make the ${L.advice}. The Bilty (LR) number is generated at Dispatch OK.`}
         right={
           <>
             <ExportButtons
@@ -49,17 +56,39 @@ export function InventoryPage({ sub }) {
                 ['Route', (a) => `${a.transport.from} -> ${a.transport.to}`], ['Bilty', (a) => biltyOf(a) || biltyPending(a)], ['Status', statusText],
               ]}
             />
-            {can(sub, 'inventory', 'create') && <button className="btn primary" onClick={() => setCreating(true)}><Ico name="add" />Create {L.advice}</button>}
           </>
         }
       />
+      <Tabs value={tab} onChange={setTab} tabs={[
+        { key: 'pending', label: `${L.advice} Pending`, count: pendingFrom(sub, state.orders || [], state.advices).length },
+        { key: 'advices', label: `${L.advice}s Created`, count: state.advices.filter((a) => a.type === sub).length },
+      ]} />
       <div className="card">
         <div className="toolbar"><input placeholder="Search advice / party / truck / transporter…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
-        {rows.length === 0 ? <Empty text="No records found." /> : (
+        {tab === 'pending' ? (pending.length === 0 ? <Empty text={sub === 'purchase' ? 'No Purchase Order is waiting for an advice.' : 'No approved Sales Order is waiting for an advice.'} /> : (
+          <table className="tbl">
+            <thead><tr><th>{sub === 'purchase' ? 'PO' : 'Sales Order'}</th><th>{L.party}</th><th>Material</th><th>Order Qty</th><th>Left to Plan</th><th /></tr></thead>
+            <tbody>
+              {shown.map((x) => (
+                <tr key={x.ref}>
+                  <td><b>{x.ref}</b>{sub === 'purchase' && <div className="muted">Indent {x.o.no}</div>}</td>
+                  <td>{x.party}</td>
+                  <td className="clip">{x.items.map((i) => i.desc).join(', ')}</td>
+                  <td>{x.total} MT</td>
+                  <td><b>{x.left} MT</b></td>
+                  <td className="acts">
+                    <button className="btn sm" onClick={() => setPeek(x)}><Ico name="view" />View</button>
+                    <button className="btn primary sm" disabled={!can(sub, 'inventory', 'create')} title={can(sub, 'inventory', 'create') ? '' : 'You do not have permission for this step'} onClick={() => setActing(x)}><Ico name="action" />Action</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )) : rows.length === 0 ? <Empty text="No records found." /> : (
           <table className="tbl">
             <thead><tr><th>Advice</th><th>{L.party}</th><th>Material</th><th>Plan Qty</th><th>Truck</th><th>Transporter</th><th>Bilty</th><th>Status</th><th /></tr></thead>
             <tbody>
-              {rows.map((a) => (
+              {shown.map((a) => (
                 <tr key={a.id}>
                   <td><b>{a.no}</b><div className="muted">{fmtDT(a.date)}</div></td>
                   <td>{a.party}</td>
@@ -78,6 +107,7 @@ export function InventoryPage({ sub }) {
             </tbody>
           </table>
         )}
+        {pager}
       </div>
 
       {sel && (
@@ -87,19 +117,26 @@ export function InventoryPage({ sub }) {
           <Timeline a={sel} />
         </Modal>
       )}
-      {creating && <CreateModal sub={sub} onClose={() => setCreating(false)} />}
+      {peek && (
+        <Modal title={`${peek.ref} – Details`} wide onClose={() => setPeek(null)}>
+          <div className="kv"><span>{L.party}</span><b>{peek.party}</b></div>
+          <div className="kv"><span>{sub === 'purchase' ? 'Purchase Order' : 'Sales Order'}</span><b>{peek.ref}</b></div>
+          {sub === 'purchase' && <div className="kv"><span>Indent</span><b>{peek.o.no}</b></div>}
+          <h4>Items</h4>
+          <table className="tbl mini">
+            <thead><tr><th>Product</th><th>Size</th><th>Ordered (MT)</th><th>Left to plan (MT)</th></tr></thead>
+            <tbody>{peek.items.map((i, n) => <tr key={n}><td>{i.desc}</td><td>{i.size}</td><td>{i.qty}</td><td>{i.left}</td></tr>)}</tbody>
+          </table>
+          {can(sub, 'inventory', 'create') && <div style={{ marginTop: 12 }}><button className="btn primary" onClick={() => { setActing(peek); setPeek(null); }}><Ico name="action" />Action</button></div>}
+        </Modal>
+      )}
+      {acting && <CreateModal sub={sub} source={acting} onClose={() => setActing(null)} />}
       {editing && state.advices.find((a) => a.id === editing && canEditAdvice(a)) && (
         <CreateModal sub={sub} advice={state.advices.find((a) => a.id === editing)} onClose={() => setEditing(null)} />
       )}
     </>
   );
 }
-
-// Sales: any Sales Order. Purchase: only indents that already have a PO (the PO no. is the advice's order ref).
-const sourcesFor = (sub, orders) =>
-  sub === 'purchase'
-    ? orders.filter((o) => o.type === 'purchase' && o.status === 'po').map((o) => ({ ref: o.po.no, label: `${o.po.no} – ${o.po.supplier} (Indent ${o.no})`, o }))
-    :orders.filter((o) => o.type === 'sales' && soApproved(o)).map((o) => ({ ref: o.no, label: `${o.no} – ${o.party}`, o }));
 
 // Fields an advice takes over from the chosen Sales Order / PO.
 const fromOrder = (sub, o, f) => {
@@ -131,15 +168,16 @@ const fromAdvice = (sub, a) => {
 };
 
 /** `advice` given = edit that advice (number, stage and history stay as they are). */
-function CreateModal({ sub, onClose, advice }) {
+function CreateModal({ sub, onClose, advice, source }) {
   const { createAdvice, updateAdvice, state, user } = useStore();
   const L = labelsFor(sub);
-  const [f, setF] = useState(() => (advice ? fromAdvice(sub, advice) : blank(sub)));
-  const sources = sourcesFor(sub, state.orders || []);
-  const pickOrder = (ref) => {
-    const src = sources.find((x) => x.ref === ref);
-    if (src) setF((s) => fromOrder(sub, src.o, s));
-  };
+  const [f, setF] = useState(() => {
+    if (advice) return fromAdvice(sub, advice);
+    if (!source) return blank(sub);
+    // new advice from a pending order: only what is still left to plan
+    const o = { ...source.o, items: source.items.filter((i) => i.left > 0).map((i) => ({ ...i, qty: i.left })) };
+    return fromOrder(sub, o, blank(sub));
+  });
   const act = L.act; // Sales = Loading, Purchase = Unloading
   // does the freight cost sit with us? (Sales FOR / Purchase EX)
   const weBear = sub === 'purchase' ? f.freightTerms === 'ex' : f.freightTerms === 'for';
@@ -170,27 +208,17 @@ function CreateModal({ sub, onClose, advice }) {
   };
 
   const I = (label, value, onChange, props = {}, span = 1) => (
-    <Field label={label} span={span}><input value={value} onChange={(e) => onChange(e.target.value)} {...props} /></Field>
+    <Field label={label} span={span}>{props.options ? <Combo value={value} onChange={onChange} {...props} /> : <input value={value} onChange={(e) => onChange(e.target.value)} {...props} />}</Field>
   );
 
   return (
-    <Modal title={advice ? `Edit ${L.advice} – ${advice.no}` : `Create ${L.advice}`} wide onClose={onClose}
+    <Modal title={advice ? `Edit ${L.advice} – ${advice.no}` : `Create ${L.advice}${source ? ` – ${source.ref}` : ''}`} wide onClose={onClose}
       footer={<ModalFooter onClose={onClose} onSave={save} disabled={!valid} label={advice ? 'Save Changes' : 'Create Advice'} />}>
       <h4>1. {L.party} Details</h4>
       <div className="form-grid">
-        <Field label={sub === 'purchase' ? 'Fill from PO (Indent)' : 'Fill from Sales Order'} span={2}
-          hint={sources.length ? 'Party, items, rate and billing are filled in on selection – you can edit them later' : sub === 'purchase' ? 'No indent has reached PO stage yet' : 'No Sales Order available yet'}>
-          <select value={sources.some((x) => x.ref === f.orderRef) ? f.orderRef : ''} onChange={(e) => pickOrder(e.target.value)} disabled={!sources.length}>
-            <option value="">— Enter manually —</option>
-            {sources.map((x) => <option key={x.ref} value={x.ref}>{x.label}</option>)}
-          </select>
-        </Field>
-        {I(`${L.party} / Party Name *`, f.party, (v) => set('party', v), { list: 'advice-parties' })}
-        <datalist id="advice-parties">
-          {(state.vendors || []).filter((v) => v.type === (sub === 'purchase' ? 'Purchase' : 'Sales')).map((v) => <option key={v.id} value={v.name} />)}
-        </datalist>
+        {I(`${L.party} / Party Name *`, f.party, (v) => set('party', v), { options: (state.vendors || []).filter((v) => v.type === (sub === 'purchase' ? 'Purchase' : 'Sales')).map((v) => v.name) })}
         {I('A/c Name', f.acName, (v) => set('acName', v))}
-        {I('Order / Sales Order Ref *', f.orderRef, (v) => set('orderRef', v))}
+        {I('Order / Sales Order Ref *', f.orderRef, (v) => set('orderRef', v), { readOnly: !!(source || advice?.orderRef) })}
         {I('Rate (₹/MT)', f.rate, (v) => set('rate', v), { type: 'number' })}
         {I('Required Quantity (MT)', f.reqQty, (v) => set('reqQty', v), { type: 'number' })}
       </div>
@@ -223,17 +251,17 @@ function CreateModal({ sub, onClose, advice }) {
 
       <h4>4. Item-wise {act} Details</h4>
       <table className="tbl mini">
-        <thead><tr><th>Item Master</th><th>Item Description *</th><th>Size</th><th>Grade / Spec</th><th>Required (MT)</th><th>Planned (MT) *</th><th /></tr></thead>
+        <thead><tr><th>Product *</th><th>Size</th><th>Required (MT)</th><th>Planned (MT) *</th><th /></tr></thead>
         <tbody>
           {f.items.map((it, i) => (
             <tr key={i}>
               <td>
                 <select value={master.find((m) => lineIsItem(it, m))?.id || ''} onChange={(e) => pickItem(i, e.target.value)}>
-                  <option value="">— Pick item —</option>
+                  <option value="">{master.length ? '— Pick product —' : '— No products —'}</option>
                   {master.map((m) => <option key={m.id} value={m.id}>{m.code} – {m.name} {m.size}</option>)}
                 </select>
               </td>
-              {['desc', 'size', 'grade', 'reqQty', 'planQty'].map((k) => (
+              {['size', 'reqQty', 'planQty'].map((k) => (
                 <td key={k}><input type={k.endsWith('Qty') ? 'number' : 'text'} value={it[k]} onChange={(e) => setItem(i, k, e.target.value)} /></td>
               ))}
               <td>{f.items.length > 1 && <button className="icon-btn" onClick={() => set('items', f.items.filter((_, x) => x !== i))}>✕</button>}</td>
@@ -241,6 +269,11 @@ function CreateModal({ sub, onClose, advice }) {
           ))}
         </tbody>
       </table>
+      {master.length === 0 && (
+        <div className="alert warn">
+          No {sub === 'sales' ? 'Sales' : 'Purchase'} products yet. Add one in <b>Master → Products ({sub === 'sales' ? 'Sales' : 'Purchase'} tab)</b> – products added under the other tab are not listed here.
+        </div>
+      )}
       <button className="btn sm" onClick={() => set('items', [...f.items, { ...emptyItem }])}><Ico name="add" />Add item</button>
 
       <h4>5. Special Size / Remarks</h4>

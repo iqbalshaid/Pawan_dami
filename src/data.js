@@ -28,6 +28,7 @@ export const MODULES = [
   { key: 'docverify', label: 'Document Verification', actions: ['view', 'action'], only: 'sales' },
   { key: 'clearance', label: 'Security Clearance', actions: ['view', 'action'], only: 'sales' },
   { key: 'grn', label: 'Material Receipt (GRN)', actions: ['view', 'action'], only: 'purchase' },
+  { key: 'accounts', label: 'Accounts & Finance', actions: ['view', 'action'], only: 'purchase' },
   { key: 'gateout', label: 'Gate-Out', actions: ['view', 'action'] },
   // Purchase has no bilty page: the driver's LR no. + photo are recorded at Gate-In.
   { key: 'bilty', label: 'Bilty / LR', actions: ['view'], only: 'sales' },
@@ -116,6 +117,7 @@ export const nameOf = (sub, key) => {
     docverify: 'Document Verification',
     clearance: 'Security Clearance',
     grn: 'Material Receipt (GRN)',
+    accounts: 'Accounts & Finance',
     gateout: 'Gate-Out',
     bilty: 'Bilty / LR',
   }[key];
@@ -489,3 +491,24 @@ export function impactOf(kind, row, state) {
   if (kind === 'groupHeads') add((state.items || []).filter((x) => x.groupHead === row.id), 'product(s)');
   return out;
 }
+
+
+// Orders that can become an advice. Sales: any approved Sales Order. Purchase: only indents that already have a PO (the PO no. is the advice's order ref).
+export const sourcesFor = (sub, orders) =>
+  sub === 'purchase'
+    ? orders.filter((o) => o.type === 'purchase' && o.status === 'po').map((o) => ({ ref: o.po.no, label: `${o.po.no} – ${o.po.supplier} (Indent ${o.no})`, o }))
+    :orders.filter((o) => o.type === 'sales' && soApproved(o)).map((o) => ({ ref: o.no, label: `${o.no} – ${o.party}`, o }));
+
+// Orders still waiting for an advice: per product, what is ordered minus what earlier advices of the same order already planned.
+const keyOf = (i) => `${i.desc}|${i.size}`;
+export function pendingFrom(sub, orders, advices) {
+  return sourcesFor(sub, orders).map((src) => {
+    const done = advices.filter((a) => a.type === sub && a.orderRef === src.ref);
+    const items = src.o.items.map((i) => {
+      const used = done.reduce((t, a) => t + a.items.filter((x) => keyOf(x) === keyOf(i)).reduce((n, x) => n + Number(x.planQty || 0), 0), 0);
+      return { ...i, left: r3(Math.max(0, Number(i.qty || 0) - used)) };
+    });
+    return { ...src, party: sub === 'purchase' ? src.o.po.supplier : src.o.party, items, total: r3(items.reduce((t, i) => t + Number(i.qty || 0), 0)), left: r3(items.reduce((t, i) => t + i.left, 0)) };
+  }).filter((x) => x.left > 0);
+}
+

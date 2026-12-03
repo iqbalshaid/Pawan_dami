@@ -3,6 +3,7 @@ import Ico from '../components/Icon.jsx';
 import { useStore } from '../store.jsx';
 import { INDENT_STATUS, lineIsItem, orderProgress, termsText } from '../data.js';
 import { Empty, Field, Modal, PageHead } from '../components/ui.jsx';
+import Combo from '../components/Combo.jsx';
 import DataTable from '../components/DataTable.jsx';
 import ModalFooter from '../components/ModalFooter.jsx';
 import Tabs from '../components/Tabs.jsx';
@@ -31,14 +32,7 @@ const Row = ({ k, v }) => (
 const emptyLine = { desc: '', size: '', grade: '', qty: '', rate: '' };
 
 // Party suggestions from Master: type 'Purchase' = Suppliers (PO / indent), 'Sales' = Customers (Sales Order).
-export function VendorList({ id, type = 'Purchase' }) {
-  const { state } = useStore();
-  return (
-    <datalist id={id}>
-      {(state.vendors || []).filter((v) => v.type === type).map((v) => <option key={v.id} value={v.name} />)}
-    </datalist>
-  );
-}
+const names = (state, type) => (state.vendors || []).filter((v) => v.type === type).map((v) => v.name);
 
 /**
  * Editable item rows shared by both forms. `cols` = [key, label, type][]
@@ -57,13 +51,13 @@ function ItemTable({ items, cols, onChange, use }) {
   return (
     <>
       <table className="tbl mini">
-        <thead><tr><th>Product</th>{cols.map(([k, label]) => <th key={k}>{label}</th>)}<th /></tr></thead>
+        <thead><tr><th>Product *</th>{cols.map(([k, label]) => <th key={k}>{label}</th>)}<th /></tr></thead>
         <tbody>
           {items.map((it, i) => (
             <tr key={i}>
               <td>
                 <select value={products.find((m) => lineIsItem(it, m))?.id || ''} onChange={(e) => pick(i, e.target.value)}>
-                  <option value="">— Pick product —</option>
+                  <option value="">{products.length ? '— Pick product —' : '— No products —'}</option>
                   {products.map((m) => <option key={m.id} value={m.id}>{m.code} – {m.name} {m.size}</option>)}
                 </select>
               </td>
@@ -75,6 +69,11 @@ function ItemTable({ items, cols, onChange, use }) {
           ))}
         </tbody>
       </table>
+      {products.length === 0 && (
+        <div className="alert warn">
+          No {use === 'sales' ? 'Sales' : 'Purchase'} products yet. Add one in <b>Master → Products ({use === 'sales' ? 'Sales' : 'Purchase'} tab)</b> – products added under the other tab are not listed here.
+        </div>
+      )}
       <button className="btn sm" onClick={() => onChange([...items, { ...emptyLine }])}><Ico name="add" />Add item</button>
     </>
   );
@@ -404,7 +403,7 @@ function SalesOrderForm({ onClose, order }) {
     onClose();
   };
   const I = (label, value, onChange, props = {}, span = 1) => (
-    <Field label={label} span={span}><input value={value} onChange={(e) => onChange(e.target.value)} {...props} /></Field>
+    <Field label={label} span={span}>{props.options ? <Combo value={value} onChange={onChange} {...props} /> : <input value={value} onChange={(e) => onChange(e.target.value)} {...props} />}</Field>
   );
 
   return (
@@ -414,8 +413,7 @@ function SalesOrderForm({ onClose, order }) {
       <h4>1. Customer Details</h4>
       <div className="form-grid">
         {I('Order Date *', f.date, (v) => set('date', v), { type: 'date' })}
-        {I('Customer / Party Name *', f.party, (v) => set('party', v), { list: 'so-customers' })}
-        <VendorList id="so-customers" type="Sales" />
+        {I('Customer / Party Name *', f.party, (v) => set('party', v), { options: names(state, 'Sales') })}
         {I('A/c Name', f.acName, (v) => set('acName', v))}
         {I('Customer PO / Reference No.', f.custRef, (v) => set('custRef', v))}
         {I('Sales Person', f.salesPerson, (v) => set('salesPerson', v))}
@@ -448,7 +446,7 @@ function SalesOrderForm({ onClose, order }) {
         use="sales"
         items={f.items}
         onChange={(v) => set('items', v)}
-        cols={[['desc', 'Item Description *'], ['size', 'Size'], ['grade', 'Grade / Spec'], ['qty', 'Qty (MT) *', 'number'], ['rate', 'Rate (₹/MT)', 'number']]}
+        cols={[['size', 'Size'], ['qty', 'Qty (MT) *', 'number'], ['rate', 'Rate (₹/MT)', 'number']]}
       />
       <p className="muted">Total (excluding GST / freight): <b>{inr(total)}</b></p>
 
@@ -656,8 +654,7 @@ function IndentView({ o, act, onClose }) {
           <div className="form-grid">
             <Field label="PO No. *"><input value={po.no} placeholder="PO/26/060" onChange={(e) => setPo({ ...po, no: e.target.value.toUpperCase() })} /></Field>
             <Field label="Supplier *" hint="Pick from Master → Vendors (Suppliers) or type a name">
-              <input list="po-vendors" value={po.supplier} placeholder={o.suggestedSupplier} onChange={(e) => setPo({ ...po, supplier: e.target.value })} />
-              <VendorList id="po-vendors" />
+              <Combo options={names(state, 'Purchase')} value={po.supplier} placeholder={o.suggestedSupplier} onChange={(v) => setPo({ ...po, supplier: v })} />
             </Field>
             <Field label="A/c Name"><input value={po.acName} onChange={(e) => setPo({ ...po, acName: e.target.value })} /></Field>
             <Field label="Rate (₹/MT)"><input type="number" value={po.rate} onChange={(e) => setPo({ ...po, rate: e.target.value })} /></Field>
@@ -699,7 +696,7 @@ function IndentForm({ onClose, order }) {
     onClose();
   };
   const I = (label, value, onChange, props = {}, span = 1) => (
-    <Field label={label} span={span}><input value={value} onChange={(e) => onChange(e.target.value)} {...props} /></Field>
+    <Field label={label} span={span}>{props.options ? <Combo value={value} onChange={onChange} {...props} /> : <input value={value} onChange={(e) => onChange(e.target.value)} {...props} />}</Field>
   );
 
   return (
@@ -710,16 +707,14 @@ function IndentForm({ onClose, order }) {
       <div className="form-grid">
         {I('Indent Date *', f.date, (v) => set('date', v), { type: 'date' })}
         <Field label="Indented By"><input value={user.name} disabled /></Field>
-        {I('Department *', f.dept, (v) => set('dept', v), { placeholder: 'Production / Store / Maintenance…', list: 'indent-depts' })}
-        <datalist id="indent-depts">{(state.departments || []).map((d) => <option key={d.id} value={d.name} />)}</datalist>
+        {I('Department *', f.dept, (v) => set('dept', v), { placeholder: 'Production / Store / Maintenance…', options: (state.departments || []).map((d) => d.name) })}
         {I('Required By *', f.requiredBy, (v) => set('requiredBy', v), { type: 'date' })}
         <Field label="Priority">
           <select value={f.priority} onChange={(e) => set('priority', e.target.value)}>
             {PRIORITIES.map((p) => <option key={p}>{p}</option>)}
           </select>
         </Field>
-        {I('Suggested Supplier', f.suggestedSupplier, (v) => set('suggestedSupplier', v), { list: 'indent-vendors' })}
-        <VendorList id="indent-vendors" />
+        {I('Suggested Supplier', f.suggestedSupplier, (v) => set('suggestedSupplier', v), { options: names(state, 'Purchase') })}
         {I('Purpose / Reason for request', f.purpose, (v) => set('purpose', v), {}, 2)}
       </div>
       <h4>2. Material Required</h4>
@@ -727,7 +722,7 @@ function IndentForm({ onClose, order }) {
         use="purchase"
         items={f.items}
         onChange={(v) => set('items', v)}
-        cols={[['desc', 'Item Description *'], ['size', 'Size'], ['grade', 'Grade / Spec'], ['qty', 'Qty (MT) *', 'number']]}
+        cols={[['size', 'Size'], ['qty', 'Qty (MT) *', 'number']]}
       />
     </Modal>
   );

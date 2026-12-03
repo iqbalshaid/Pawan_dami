@@ -3,6 +3,7 @@ import Ico from '../components/Icon.jsx';
 import { useStore } from '../store.jsx';
 import { ITEM_CATEGORIES, blankItem, impactOf, itemErrors, nextSku } from '../data.js';
 import { Field, Modal, PageHead } from '../components/ui.jsx';
+import ChoiceModal from '../components/ChoiceModal.jsx';
 import DataTable, { actionsColumn } from '../components/DataTable.jsx';
 import ModalFooter from '../components/ModalFooter.jsx';
 import Tabs from '../components/Tabs.jsx';
@@ -31,6 +32,8 @@ export default function ItemMaster() {
   const [type, setType] = useState(''); // Item Type filter ('' = all)
   const purchase = use === 'purchase';
   const [edit, setEdit] = useState(null); // null | 'new' | item id
+  const [picking, setPicking] = useState(false); // popup: Sales or Purchase?
+  const [newUse, setNewUse] = useState(''); // its answer, used by the Add form
   const [heads, setHeads] = useState(false);
   const [msg, setMsg] = useState(null); // { tone, text } after import / blocked delete
 
@@ -88,7 +91,7 @@ export default function ItemMaster() {
                 ['Location', (x) => x.location], ['Active', (x) => (x.active ? 'Yes' : 'No')],
               ]}
             />
-            <button className="btn primary" onClick={() => setEdit('new')}><Ico name="add" />Add Product</button>
+            <button className="btn primary" onClick={() => setPicking(true)}><Ico name="add" />Add Product</button>
           </>
         }
       />
@@ -127,12 +130,20 @@ export default function ItemMaster() {
           ]}
         />
       </div>
-      {edit && <ItemModal use={use} item={edit === 'new' ? null : items.find((x) => x.id === edit)} onClose={() => setEdit(null)} />}
+      {picking && (
+        <ChoiceModal
+          title="Add Product" question="This product is for…" onClose={() => setPicking(false)}
+          options={[['sales', 'Sales', 'what we sell'], ['purchase', 'Purchase', 'what we buy']]}
+          onPick={(u) => { setPicking(false); setNewUse(u); setEdit('new'); }}
+        />
+      )}
+      {edit && <ItemModal use={edit === 'new' ? newUse : items.find((x) => x.id === edit)?.use} item={edit === 'new' ? null : items.find((x) => x.id === edit)} onClose={() => setEdit(null)} />}
       {heads && <GroupHeadsModal onClose={() => setHeads(false)} />}
     </>
   );
 }
 
+// `use` = 'sales' | 'purchase' – chosen in the popup before this form opened (or the saved product's own list)
 function ItemModal({ use, item, onClose }) {
   const { state, addRows, updateRow } = useStore();
   const items = state.items || [];
@@ -154,18 +165,13 @@ function ItemModal({ use, item, onClose }) {
   const { input: I, select: S } = formFields(f, set, err);
   return (
     <Modal title={item ? `Edit ${purchase ? 'Purchase' : 'Sales'} Product – ${item.code}` : `Add ${purchase ? 'Purchase' : 'Sales'} Product`} wide onClose={onClose}
-      footer={<ModalFooter onClose={onClose} onSave={save} disabled={Object.keys(err).length > 0} label="Save Product" />}>
+      footer={<ModalFooter onClose={onClose} onSave={save} disabled={!use || Object.keys(err).length > 0} label="Save Product" />}>
       <h4>1. Product Details</h4>
       <div className="form-grid">
         {I('Name * (2–100 characters)', 'name', { placeholder: 'e.g. MS Square Tube', maxLength: 100 })}
-        <Field label="SKU" hint={err.code || `Leave blank for auto: ${autoSku}`}>
-          <input value={f.code} placeholder={autoSku} onChange={(e) => set('code', e.target.value)} />
-        </Field>
         {S('Item / Service', 'kind', [['item', 'Item'], ['service', 'Service']])}
         {S('Item Type', 'category', ITEM_CATEGORIES.map((c) => [c, c]))}
-        {S('Group Head', 'groupHead', [['', '— None —'], ...(state.groupHeads || []).map((g) => [g.id, g.name])], 'Add more from "Group Heads" on the Products page')}
         {I('Size / Specification', 'size', { placeholder: 'e.g. 40x40x2.0 mm' })}
-        {I('Grade', 'grade', { placeholder: 'e.g. YST-210' })}
       </div>
       <h4>2. Unit, Price & Tax</h4>
       <div className="form-grid">

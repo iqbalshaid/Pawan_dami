@@ -45,8 +45,11 @@ const RoleBadge = ({ role }) => <span className={`badge ${role === 'superadmin' 
  *  My Profile · Security (password) · Create User + Permissions (Super Admin / Admin only).
  * Super Admin adds / changes Super Admins, Admins and Users; Admin adds / changes Users only.
  */
-export default function Profile() {
-  const { section = 'me', uid } = useParams();
+// children = a Master page (Products, Vendors…): it opens on the right of the same Account Center menu.
+export default function Profile({ children }) {
+  const params = useParams();
+  const section = children ? '' : params.section || 'me';
+  const uid = params.uid;
   const { user, state, canMenu, logout } = useStore();
   const admin = isAdminUser(user);
   const masterPages = MENU_PAGES.filter((m) => m.group === 'Master' && canMenu(m.key));
@@ -58,8 +61,8 @@ export default function Profile() {
       { key: 'permissions', icon: 'lock', label: 'Permissions', sub: 'Systems and page access' },
     ] : []),
   ];
-  if (!SECTIONS.some((x) => x.key === section) || (uid && section !== 'permissions')) return <Navigate to="/profile" replace />;
-  const cur = SECTIONS.find((x) => x.key === section);
+  if (!children && !SECTIONS.some((x) => x.key === section) || (uid && section !== 'permissions')) return <Navigate to="/profile" replace />;
+  const cur = SECTIONS.find((x) => x.key === section) || SECTIONS[0];
 
   return (
     <div className="acc">
@@ -100,10 +103,11 @@ export default function Profile() {
       </aside>
 
       <section className="acc-main">
-        <div className="acc-head">
+        {children}
+        {!children && <div className="acc-head">
           <span className="acc-ic"><I n={cur.icon} /></span>
           <div><h1>{cur.label}</h1><p>{cur.sub}</p></div>
-        </div>
+        </div>}
         {section === 'me' && <MyProfile />}
         {section === 'security' && <Security />}
         {section === 'users' && <Users />}
@@ -404,7 +408,7 @@ function DeleteModal({ target, onClose }) {
 // What this user has done: their sign-in info plus the truck steps recorded under their name.
 const STEPS = [
   ['gateIn', 'Gate-In verification'], ['tare', '1st weighment'], ['loading', 'Loading / unloading'], ['final', 'Final weighment'],
-  ['billing', 'Billing'], ['docVerify', 'Document verification'], ['clearance', 'Security clearance'], ['grn', 'Material receipt (GRN)'], ['gateOut', 'Gate-Out'],
+  ['billing', 'Billing'], ['docVerify', 'Document verification'], ['clearance', 'Security clearance'], ['grn', 'Material receipt (GRN)'], ['accounts', 'Accounts & Finance'], ['gateOut', 'Gate-Out'],
 ];
 function ActivityModal({ target, onClose }) {
   const { state } = useStore();

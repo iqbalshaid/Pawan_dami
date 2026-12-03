@@ -6,6 +6,7 @@ import { Field, Modal, PageHead } from '../components/ui.jsx';
 import DataTable, { actionsColumn } from '../components/DataTable.jsx';
 import ModalFooter from '../components/ModalFooter.jsx';
 import Tabs from '../components/Tabs.jsx';
+import ChoiceModal from '../components/ChoiceModal.jsx';
 import formFields from '../components/formFields.jsx';
 import { lc } from '../components/format.js';
 import { downloadCsv, parseCsv, readFileText } from '../components/csv.js';
@@ -180,6 +181,8 @@ export function VendorsPage() {
   const label = PARTY_LABEL[type];
   const [q, setQ] = useState('');
   const [edit, setEdit] = useState(null);
+  const [picking, setPicking] = useState(false); // popup: Customer or Supplier?
+  const [newType, setNewType] = useState('Sales');
   const [msg, setMsg] = useState(null);
   const list = state.vendors || [];
   const rows = list
@@ -222,7 +225,7 @@ export function VendorsPage() {
                 ['Contact Persons', (v) => (v.contacts || []).map((c) => [c.name, c.mobile].filter(Boolean).join(' ')).join('; ')],
               ]}
             />
-            <button className="btn primary" onClick={() => setEdit('new')}><Ico name="add" />Add {label}</button>
+            <button className="btn primary" onClick={() => setPicking(true)}><Ico name="add" />Add {label}</button>
           </>
         }
       />
@@ -245,15 +248,23 @@ export function VendorsPage() {
           ]}
         />
       </div>
-      {edit && <VendorModal type={type} vendor={edit === 'new' ? null : list.find((v) => v.id === edit)} onClose={() => setEdit(null)} />}
+      {picking && (
+        <ChoiceModal
+          title="Add Customer / Supplier" question="Who is this?" onClose={() => setPicking(false)}
+          options={[['Sales', 'Customer', 'we sell to them'], ['Purchase', 'Supplier', 'we buy from them']]}
+          onPick={(t) => { setPicking(false); setNewType(t); setEdit('new'); }}
+        />
+      )}
+      {edit && <VendorModal type={edit === 'new' ? newType : list.find((v) => v.id === edit)?.type} vendor={edit === 'new' ? null : list.find((v) => v.id === edit)} onClose={() => setEdit(null)} />}
     </>
   );
 }
 
+// type = 'Sales' (Customer) | 'Purchase' (Supplier), chosen in the popup before this form opened
 function VendorModal({ type, vendor, onClose }) {
   const { state, addRows, updateRow } = useStore();
-  const label = PARTY_LABEL[type];
-  const [f, setF] = useState(vendor ? { ...blankVendor(type), ...vendor } : blankVendor(type));
+  const label = PARTY_LABEL[type] || 'Customer / Supplier';
+  const [f, setF] = useState(vendor ? { ...blankVendor(vendor.type), ...vendor } : blankVendor(type));
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
   const err = vendorErrors(f);
   if ((state.vendors || []).some((v) => v.id !== vendor?.id && v.type === type && lc(v.name) === lc(f.name))) err.name = `A ${label.toLowerCase()} with this name already exists`;

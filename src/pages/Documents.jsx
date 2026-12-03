@@ -4,6 +4,7 @@ import { useStore } from '../store.jsx';
 import { labelsFor, termsOf, termsText, weBearFreight } from '../data.js';
 import { Empty, Modal, PageHead, biltyOf, biltyPending, fmtDT, netText, materialText, plannedTotal } from '../components/ui.jsx';
 import { ExportButtons } from '../components/DataIO.jsx';
+import { usePaged } from '../components/Pager.jsx';
 
 // Bilty freight cell: amount when the cost is on our side, otherwise just the terms.
 const freightText = (a) =>
@@ -28,6 +29,7 @@ export function BiltyPage({ sub }) {
   const L = labelsFor(sub);
   const [sel, setSel] = useState(null);
   const rows = state.advices.filter((a) => a.type === sub);
+  const { shown, pager } = usePaged(rows);
   const a = sel && rows.find((x) => x.id === sel);
   const lr = (x) => biltyOf(x) || 'Pending';
   return (
@@ -49,7 +51,7 @@ export function BiltyPage({ sub }) {
           <table className="tbl">
             <thead><tr><th>LR No.</th><th>Date</th><th>Transporter</th><th>Truck</th><th>Route</th><th>Freight</th><th /></tr></thead>
             <tbody>
-              {rows.map((x) => (
+              {shown.map((x) => (
                 <tr key={x.id}>
                   <td>{biltyOf(x) ? <b>{lr(x)}</b> : <span className="badge gray">{biltyPending(x)}</span>}</td><td>{fmtDT(x.dispatch?.time) || fmtDT(x.date)}</td><td>{x.transport.name}</td>
                   <td><span className="truck sm">{x.transport.vehicle}</span></td>
@@ -60,6 +62,7 @@ export function BiltyPage({ sub }) {
             </tbody>
           </table>
         )}
+        {pager}
       </div>
       {a && (
         <Modal title={`Bilty ${lr(a)}`} onClose={() => setSel(null)}>

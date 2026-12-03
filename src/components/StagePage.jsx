@@ -6,6 +6,7 @@ import { fmtWeekDT } from './format.js';
 import { AdviceSummary, Badge, Empty, Modal, PageHead, Timeline, fmtDT, materialText, statusText } from './ui.jsx';
 import { ExportButtons } from './DataIO.jsx';
 import Tabs from './Tabs.jsx';
+import { usePaged } from './Pager.jsx';
 
 /**
  * Generic queue page. tabs: [{ key, label, stages:[...], filter?, title, Form, readOnly?, cols? }]
@@ -38,6 +39,7 @@ export default function StagePage({ sub, module, title, subtitle, tabs }) {
 
   const all = state.advices.filter((a) => a.type === sub);
   const rows = all.filter((a) => match(tab, a));
+  const { shown, pager } = usePaged(rows);
   const selected = sel && state.advices.find((a) => a.id === sel.id);
   const close = () => setSel(null);
 
@@ -70,7 +72,7 @@ export default function StagePage({ sub, module, title, subtitle, tabs }) {
               <tr><th>Advice</th><th>Truck No.</th><th>{L.party}</th><th>Material</th><th>Route</th><th>Status</th>{cols.map((c) => <th key={c.label}>{c.label}</th>)}<th /></tr>
             </thead>
             <tbody>
-              {rows.map((a) => (
+              {shown.map((a) => (
                 <tr key={a.id}>
                   <td><b>{a.no}</b><div className="muted">{fmtDT(a.date)}</div></td>
                   <td><span className="truck sm">{a.transport.vehicle}</span></td>
@@ -96,6 +98,7 @@ export default function StagePage({ sub, module, title, subtitle, tabs }) {
             </tbody>
           </table>
         )}
+        {pager}
       </div>
 
       {selected && (

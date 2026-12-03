@@ -7,6 +7,7 @@ import { lc } from '../components/format.js';
 import { ExportButtons, ImportButtons, ImportMsg } from '../components/DataIO.jsx';
 import { Kpi } from './Dashboard.jsx';
 import { downloadCsv, parseCsv, readFileText } from '../components/csv.js';
+import { usePaged } from '../components/Pager.jsx';
 
 // Inventory import format. "Current Stock" = physical stock today; the product's Opening Qty is worked back
 // from it (Current Stock − received + dispatched) so In Stock on this page shows exactly that number.
@@ -96,6 +97,7 @@ export default function StockPage() {
     .filter((x) => !head || x.groupHead === head)
     .filter((x) => !q || [x.code, x.name, x.size, x.grade].join(' ').toLowerCase().includes(q.toLowerCase()))
     .map((x) => ({ ...x, s: stock(x) }));
+  const { shown, pager } = usePaged(rows);
 
   const salesRows = items.filter((x) => inTab(x, 'sales')).map(stock);
   const buyRows = items.filter((x) => inTab(x, 'purchase')).map(stock);
@@ -199,7 +201,7 @@ export default function StockPage() {
               </tr>
             </thead>
             <tbody>
-              {rows.map((x) => (
+              {shown.map((x) => (
                 <tr key={x.id}>
                   <td><b>{x.code}</b></td>
                   <td>{x.name}<div className="muted">{headName(x.groupHead) || ''}</div></td>
@@ -221,6 +223,7 @@ export default function StockPage() {
             </tbody>
           </table>
         )}
+        {pager}
       </div>
     </>
   );

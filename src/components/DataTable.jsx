@@ -1,6 +1,7 @@
 import React from 'react';
 import Ico from './Icon.jsx';
 import { Empty } from './ui.jsx';
+import { usePaged } from './Pager.jsx';
 
 /**
  * List table.
@@ -13,18 +14,22 @@ import { Empty } from './ui.jsx';
  */
 export default function DataTable({ rows, columns, empty, rowStyle, mini }) {
   const cols = columns.filter(Boolean);
+  const { shown, pager } = usePaged(rows, mini ? Infinity : undefined);
   if (!rows.length && empty) return <Empty text={empty} />;
   return (
+    <>
     <table className={`tbl${mini ? ' mini' : ''}`}>
       <thead><tr>{cols.map(([h], i) => <th key={i}>{h}</th>)}</tr></thead>
       <tbody>
-        {rows.map((r, n) => (
+        {shown.map((r, n) => (
           <tr key={r.id ?? n} style={rowStyle?.(r)}>
             {cols.map(([, cell, cls], i) => <td key={i} className={cls}>{cell(r)}</td>)}
           </tr>
         ))}
       </tbody>
     </table>
+    {pager}
+    </>
   );
 }
 

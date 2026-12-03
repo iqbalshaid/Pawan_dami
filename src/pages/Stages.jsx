@@ -921,6 +921,91 @@ function GrnHistory({ a }) {
   );
 }
 
+/* ═══════════ Purchase – Accounts & Finance (supplier bill + payment, after the GRN) ═══════════ */
+const PAY_MODES = ['Bank transfer (NEFT / RTGS)', 'UPI', 'Cheque', 'Cash'];
+const PAY_STATUS = ['Pending', 'Part paid', 'Paid'];
+
+function AccountsForm({ a, sub, done, edit }) {
+  const { updateAdvice } = useStore();
+  const [who, whoField] = useIncharge(sub, 'accounts');
+  const old = edit ? a.accounts || {} : {};
+  const [f, setF] = useState({
+    billNo: old.billNo ?? a.gateIn?.invoiceNo ?? '', billDate: old.billDate || '', amount: old.amount ?? '',
+    status: old.status || 'Pending', paid: old.paid ?? '', payDate: old.payDate || '', mode: old.mode || PAY_MODES[0], ref: old.ref || '', remark: old.remark || '',
+  });
+  const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
+  const amount = Number(f.amount) || 0;
+  const paid = f.status === 'Paid' ? amount : f.status === 'Part paid' ? Number(f.paid) || 0 : 0;
+  const hasPay = f.status !== 'Pending';
+  const ok = f.billNo.trim() && f.billDate && amount > 0
+    && (f.status !== 'Part paid' || (paid > 0 && paid < amount)) && (!hasPay || f.payDate);
+  return (
+    <>
+      <div className="alert info">GRN <b>{a.grn?.grnNo}</b> · Received {a.grn?.netQty != null ? `${Number(a.grn.netQty).toFixed(3)} MT` : 'see slip photo'} · Quality {a.grn?.quality}</div>
+      {whoField}
+      <h4>Supplier Bill</h4>
+      <div className="form-grid">
+        <Field label="Supplier bill / invoice no. *"><input value={f.billNo} onChange={(e) => set('billNo', e.target.value)} /></Field>
+        <Field label="Bill date *"><input type="date" value={f.billDate} onChange={(e) => set('billDate', e.target.value)} /></Field>
+        <Field label="Bill amount (₹) *"><input type="number" min="0" step="0.01" value={f.amount} onChange={(e) => set('amount', e.target.value)} /></Field>
+      </div>
+      <h4>Payment</h4>
+      <div className="form-grid">
+        <Field label="Payment status *">
+          <select value={f.status} onChange={(e) => set('status', e.target.value)}>{PAY_STATUS.map((x) => <option key={x}>{x}</option>)}</select>
+        </Field>
+        {f.status === 'Part paid' && <Field label="Amount paid (₹) *"><input type="number" min="0" step="0.01" value={f.paid} onChange={(e) => set('paid', e.target.value)} /></Field>}
+        {hasPay && <>
+          <Field label="Payment date *"><input type="date" value={f.payDate} onChange={(e) => set('payDate', e.target.value)} /></Field>
+          <Field label="Payment mode"><select value={f.mode} onChange={(e) => set('mode', e.target.value)}>{PAY_MODES.map((x) => <option key={x}>{x}</option>)}</select></Field>
+          <Field label="Reference / UTR / cheque no."><input value={f.ref} onChange={(e) => set('ref', e.target.value)} /></Field>
+        </>}
+        <Field label="Remark" span={2}><textarea rows={2} value={f.remark} onChange={(e) => set('remark', e.target.value)} /></Field>
+      </div>
+      {amount > 0 && <div className="alert ok">Bill {inr(amount)} · Paid {inr(paid)} · Balance <b>{inr(amount - paid)}</b></div>}
+      <button className="btn primary" disabled={!ok} onClick={() => {
+        const accounts = {
+          billNo: f.billNo.trim(), billDate: f.billDate, amount, status: f.status, paid, balance: amount - paid,
+          payDate: hasPay ? f.payDate : '', mode: hasPay ? f.mode : '', ref: hasPay ? f.ref.trim() : '', remark: f.remark.trim(), time: nowISO(), by: who,
+        };
+        updateAdvice(a.id, { accounts: edit ? { ...accounts, time: old.time, by: old.by, editedBy: who, editedAt: nowISO() } : accounts });
+        done();
+      }}>{edit ? 'Save Changes' : 'Save Bill & Payment'}</button>
+    </>
+  );
+}
+
+function AccountsHistory({ a }) {
+  return (
+    <History
+      rec={a.accounts} notDone="Supplier bill is not entered yet." title="Accounts & Finance History"
+      rows={(c) => [
+        ['Supplier bill', <b>{c.billNo}</b>], ['Bill date', c.billDate], ['Bill amount', inr(c.amount)],
+        ['Payment', c.status], ['Paid', inr(c.paid)], ['Balance', inr(c.balance)],
+        c.payDate && ['Payment date', c.payDate], c.mode && ['Mode', c.mode], c.ref && ['Reference', c.ref],
+        c.remark && ['Remark', c.remark],
+        ['Entered', doneBy(c.time, c.by)],
+        c.editedAt && ['Last edited', doneBy(c.editedAt, c.editedBy)],
+      ]}
+    />
+  );
+}
+
+// Does not hold the truck: the GRN already sent it to Gate-Out, so accounts work runs in parallel with it.
+export function AccountsPage({ sub }) {
+  const has = (a) => !!a.grn;
+  return (
+    <StagePage
+      sub={sub} module="accounts" title="Accounts & Finance" subtitle="Enter the supplier bill and payment for every truck whose material is received (GRN done)."
+      tabs={[
+        { key: 'p', label: 'Bill / Payment Pending', stages: ['CLEARED', 'OUT'], filter: (a) => has(a) && !a.accounts, title: 'Supplier Bill & Payment', Form: AccountsForm },
+        { key: 'due', label: 'Part Paid / Unpaid', stages: ['CLEARED', 'OUT'], filter: (a) => has(a) && a.accounts && a.accounts.status !== 'Paid', title: 'Payment', readOnly: true, Form: AccountsHistory, Edit: AccountsForm, editable: (a) => !!a.accounts },
+        { key: 'history', label: 'Paid', stages: ['CLEARED', 'OUT'], filter: (a) => has(a) && a.accounts?.status === 'Paid', title: 'Accounts History', Form: AccountsHistory, readOnly: true, Edit: AccountsForm, editable: (a) => !!a.accounts },
+      ]}
+    />
+  );
+}
+
 export function GrnPage({ sub }) {
   return (
     <StagePage
