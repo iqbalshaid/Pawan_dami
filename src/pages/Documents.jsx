@@ -93,7 +93,7 @@ export function GatePassSheet({ a }) {
         <KV k="Party" v={a.party} /><KV k="Vehicle No." v={a.transport.vehicle} /><KV k="Transporter" v={a.transport.name} />
         <KV k="Material" v={materialText(a)} /><KV k="Net Weight" v={netText(a)} />
         <KV k="Invoice No." v={a.billing?.invoiceNo} /><KV k="E-Way Bill" v={a.billing?.ewayBill} />
-        <KV k="Invoice Value" v={a.billing ? '₹ ' + Math.round(a.billing.total).toLocaleString('en-IN') : ''} />
+        <KV k="Invoice Value" v={a.billing?.total != null ? '₹ ' + Math.round(a.billing.total).toLocaleString('en-IN') : ''} />
         <KV k="Destination" v={a.transport.to} /><KV k="Issued by" v={a.dispatch.by} />
       </tbody></table>
     </Sheet>

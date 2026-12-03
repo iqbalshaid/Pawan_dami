@@ -1,7 +1,11 @@
 ﻿import React, { useState } from 'react';
 import { NavLink, Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { useStore } from './store.jsx';
-import { MODULES, ROLES, SUBSYSTEMS, exitTat, moduleOfSlug, nameOf, pendingCount, slugOf } from './data.js';
+import { MENU_PAGES, MODULES, SUBSYSTEMS, exitTat, moduleOfSlug, nameOf, pendingCount, slugOf } from './data.js';
+import { ROLE_LABEL, isAdminUser } from './components/auth.js';
+import Login, { ForcePassword, LoadingScreen, SetupNeeded } from './pages/Login.jsx';
+import { supabaseReady } from './lib/supabase.js';
+import Profile from './pages/Profile.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import { InventoryPage } from './pages/Inventory.jsx';
 import { BiltyPage } from './pages/Documents.jsx';
@@ -9,11 +13,10 @@ import {
   BillingPage, ClearancePage, DocVerifyPage, FinalWeighmentPage, GateOutPage,
   GrnPage, LoadingPage, VerificationPage, WeighmentPage,
 } from './pages/Stages.jsx';
-import Permissions from './pages/Permissions.jsx';
 import TatSettings from './pages/TatSettings.jsx';
 import Ico from './components/Icon.jsx';
 import ItemMaster from './pages/ItemMaster.jsx';
-import { PaymentTermsPage, UomPage, VendorsPage } from './pages/MasterPages.jsx';
+import { DepartmentsPage, PaymentTermsPage, UomPage, VendorsPage } from './pages/MasterPages.jsx';
 import StockPage from './pages/Stock.jsx';
 import { IndentApprovalPage, IndentPage, OrderApprovalPage, OrderPage, PoPage } from './pages/Orders.jsx';
 
@@ -35,13 +38,41 @@ const SUB_GROUPS = {
   purchase: [{ title: 'Indent & PO', keys: ['indent', 'indentapproval', 'po'] }],
 };
 
+/** A sidebar page outside Sales / Purchase – only when Profile → Permissions → Sidebar Menu Access allows it. */
+function MenuGuard({ k, children }) {
+  const { canMenu, can } = useStore();
+  if (canMenu(k)) return children;
+  // no Dashboard (the page after login) → go to the first page this user does have
+  if (k === 'dashboard') {
+    const firstMenu = MENU_PAGES.find((m) => m.key !== 'dashboard' && canMenu(m.key));
+    const firstSub = SUBSYSTEMS.flatMap((s) => ORDER[s.key].filter((m) => can(s.key, m, 'view')).map((m) => `/${s.key}/${slugOf(s.key, m)}`))[0];
+    return <Navigate to={firstMenu?.path || firstSub || '/profile'} replace />;
+  }
+  const label = MENU_PAGES.find((m) => m.key === k)?.label;
+  return <div className="alert">You do not have access to {label}. Ask the admin to grant it in Profile → Permissions → Sidebar Menu Access.</div>;
+}
+
+/** Route → the page_data request it needs ({ page, sub }); page null = nothing to load. */
+function pageFor(pathname) {
+  if (pathname === '/') return { page: 'dashboard' };
+  if (pathname === '/inventory') return { page: 'inventory' };
+  if (pathname === '/master/tat') return { page: 'tat' };
+  const menu = MENU_PAGES.find((m) => m.group === 'Master' && m.path === pathname);
+  if (menu) return { page: `master:${menu.key}` };
+  if (pathname.startsWith('/profile/permissions')) return { page: 'permissions' };
+  if (pathname.startsWith('/profile')) return { page: 'profile' };
+  const m = pathname.match(/^\/(sales|purchase)\/([^/]+)/);
+  const module = m && moduleOfSlug(m[1], m[2]);
+  return module ? { page: module, sub: m[1] } : { page: null };
+}
+
 function ModuleRoute() {
   const { sub, module: slug } = useParams();
   const { can } = useStore();
   const module = SUBSYSTEMS.some((s) => s.key === sub) ? moduleOfSlug(sub, slug) : null;
   const Page = module && PAGES[module];
   if (!Page) return <Navigate to="/" replace />;
-  if (!can(sub, module, 'view')) return <div className="alert">You do not have access to this page. Ask the admin to grant access in Master → Permissions.</div>;
+  if (!can(sub, module, 'view')) return <div className="alert">You do not have access to this page. Ask the admin to grant access in Profile → Permissions.</div>;
   return <Page sub={sub} />;
 }
 
@@ -63,10 +94,22 @@ function Group({ title, icon, id, count, children, paths, nested }) {
 }
 
 export default function App() {
-  const { state, user, can, setCurrentUser } = useStore();
-  const [menu, setMenu] = useState(false); // phone/tablet: sidebar is a slide-in drawer
   const { pathname } = useLocation();
+  const { state, user, can, canMenu, logout, status, syncError, clearSyncError, page, loadPage } = useStore();
+  // which page_data the open route needs
+  const want = pageFor(pathname);
+  const wantKey = `${want.page}|${want.sub || ''}`;
+  React.useEffect(() => {
+    if (user && want.page) loadPage(want.page, want.sub);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wantKey, user?.id]);
+  const masterPages = MENU_PAGES.filter((m) => m.group === 'Master' && canMenu(m.key));
+  const [menu, setMenu] = useState(false); // phone/tablet: sidebar is a slide-in drawer
   React.useEffect(() => setMenu(false), [pathname]);
+  if (!supabaseReady) return <SetupNeeded />;
+  if (status === 'loading') return <LoadingScreen />;
+  if (!user) return <Login />;
+  if (user.mustChange) return <ForcePassword />;
   return (
     <div className="layout">
       <header className="topbar">
@@ -77,22 +120,15 @@ export default function App() {
       <aside className={`side${menu ? ' open' : ''}`}>
         <div className="brand"><b>Pawan Putra Tubes</b><span>Dispatch System</span></div>
         <nav>
-          <NavLink to="/" end><Ico name="dashboard" />Dashboard</NavLink>
-          <NavLink to="/inventory"><Ico name="stock" />Inventory</NavLink>
+          {canMenu('dashboard') && <NavLink to="/" end><Ico name="dashboard" />Dashboard</NavLink>}
+          {canMenu('inventory') && <NavLink to="/inventory"><Ico name="stock" />Inventory</NavLink>}
           {SUBSYSTEMS.map((s) => {
             const order = ORDER[s.key];
             const mods = order.map((k) => MODULES.find((m) => m.key === k)).filter((m) => can(s.key, m.key, 'view'));
             if (!mods.length) return null;
             // Approval / PO badges = indents waiting at that step; truck pages count trucks.
-            const count = (m) => {
-              const st = { orderapproval: 'pending', indentapproval: 'pending', po: 'approved' }[m.key];
-              if (st) return state.orders.filter((o) => o.type === s.key && o.status === st).length;
-              if (['order', 'indent'].includes(m.key)) return 0;
-              // Final Weighment also owes a re-weighment to every truck that crossed the exit TAT at Gate-Out.
-              const reweigh = m.key === 'weighout'
-                ? state.advices.filter((a) => a.type === s.key && a.stage === 'CLEARED' && exitTat(a, state.settings)?.late).length : 0;
-              return pendingCount(state.advices, s.key, m.key) + reweigh;
-            };
+            // pending-work numbers from the database (sidebar_counts) – no truck data needed for the badges
+            const count = (m) => Number(state.counts?.[s.key]?.[m.key]) || 0;
             const counts = Object.fromEntries(mods.map((m) => [m.key, count(m)]));
             const total = Object.values(counts).reduce((x, y) => x + y, 0);
             const link = (m) => (
@@ -121,38 +157,48 @@ export default function App() {
               </Group>
             );
           })}
-          {user.role === 'admin' && (
-            <Group title="Master" icon="master" id="master">
-              <NavLink to="/master/products"><Ico name="products" />Products</NavLink>
-              <NavLink to="/master/vendors"><Ico name="vendors" />Vendors</NavLink>
-              <NavLink to="/master/payment-terms"><Ico name="payterms" />Payment Terms</NavLink>
-              <NavLink to="/master/uom"><Ico name="uom" />UOM</NavLink>
-              <NavLink to="/master/tat"><Ico name="tat" />TAT Settings</NavLink>
-              <NavLink to="/master/permissions"><Ico name="permissions" />Permissions</NavLink>
-            </Group>
-          )}
         </nav>
+        {/* Master sits at the bottom of the sidebar, just above the login box */}
+        {/* only the Master pages this user may open (all for Super Admin / Admin) */}
+        {masterPages.length > 0 && (
+          <div className="side-master">
+            <Group title="Master" icon="master" id="master">
+              {masterPages.map((m) => <NavLink key={m.key} to={m.path}><Ico name={m.icon} />{m.label}</NavLink>)}
+            </Group>
+          </div>
+        )}
+        {/* logged-in user: opens Profile (own details, password, and – for admins – Users) */}
         <div className="who">
-          <small>Logged in as (demo)</small>
-          <select value={user.id} onChange={(e) => setCurrentUser(e.target.value)}>
-            {state.users.map((u) => <option key={u.id} value={u.id}>{u.name} – {ROLES[u.role]}</option>)}
-          </select>
+          <button className="btn sm who-out" onClick={logout} title="Logout">Logout</button>
+          <NavLink to="/profile" className="who-link" title="Profile">
+            <span className="avatar">{user.name.trim()[0]?.toUpperCase()}</span>
+            <span className="who-txt"><b>{user.name}</b><small>{ROLE_LABEL[user.role]}</small></span>
+          </NavLink>
         </div>
       </aside>
       <main className="main">
+        {syncError && <div className="alert danger sync-err" onClick={clearSyncError} title="Click to close">{syncError}</div>}
+        {want.page && page.key !== wantKey || (want.page && !page.ready)
+          ? <div className="page-loading"><span />Loading…</div>
+          : (
         <Routes>
-          <Route path="/" element={<Dashboard />} />
-          <Route path="/master/permissions" element={<Permissions />} />
-          <Route path="/master/permissions/:uid" element={<Permissions />} />
-          <Route path="/master/tat" element={<TatSettings />} />
-          <Route path="/master/products" element={<ItemMaster />} />
-          <Route path="/master/vendors" element={<VendorsPage />} />
-          <Route path="/master/payment-terms" element={<PaymentTermsPage />} />
-          <Route path="/master/uom" element={<UomPage />} />
-          <Route path="/inventory" element={<StockPage />} />
+          <Route path="/" element={<MenuGuard k="dashboard"><Dashboard /></MenuGuard>} />
+          <Route path="/profile" element={<Profile />} />
+          <Route path="/profile/:section" element={<Profile />} />
+          <Route path="/profile/:section/:uid" element={<Profile />} />
+          {/* Permissions moved from Master to Profile */}
+          <Route path="/master/permissions/*" element={<Navigate to="/profile/permissions" replace />} />
+          <Route path="/master/tat" element={<MenuGuard k="tat"><TatSettings /></MenuGuard>} />
+          <Route path="/master/products" element={<MenuGuard k="products"><ItemMaster /></MenuGuard>} />
+          <Route path="/master/vendors" element={<MenuGuard k="vendors"><VendorsPage /></MenuGuard>} />
+          <Route path="/master/payment-terms" element={<MenuGuard k="paymentTerms"><PaymentTermsPage /></MenuGuard>} />
+          <Route path="/master/uom" element={<MenuGuard k="uom"><UomPage /></MenuGuard>} />
+          <Route path="/master/departments" element={<MenuGuard k="departments"><DepartmentsPage /></MenuGuard>} />
+          <Route path="/inventory" element={<MenuGuard k="inventory"><StockPage /></MenuGuard>} />
           <Route path="/:sub/:module" element={<ModuleRoute />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+          )}
       </main>
     </div>
   );

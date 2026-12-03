@@ -4,6 +4,7 @@ import { useStore } from '../store.jsx';
 import { actOf, labelsFor, lineIsItem, soApproved, termsText } from '../data.js';
 import { AdviceSummary, Badge, Empty, Field, Modal, PageHead, Timeline, biltyOf, biltyPending, fmtDT, materialText, plannedTotal, statusText } from '../components/ui.jsx';
 import { ExportButtons } from '../components/DataIO.jsx';
+import ModalFooter from '../components/ModalFooter.jsx';
 
 const emptyItem = { desc: '', size: '', grade: '', reqQty: '', planQty: '' };
 // Purpose is fixed by the subsystem: a Sales truck only comes for Loading, a Purchase truck only for Unloading.
@@ -98,7 +99,7 @@ export function InventoryPage({ sub }) {
 const sourcesFor = (sub, orders) =>
   sub === 'purchase'
     ? orders.filter((o) => o.type === 'purchase' && o.status === 'po').map((o) => ({ ref: o.po.no, label: `${o.po.no} – ${o.po.supplier} (Indent ${o.no})`, o }))
-    : orders.filter((o) => o.type === 'sales' && soApproved(o)).map((o) => ({ ref: o.no, label: `${o.no} – ${o.party}`, o }));
+    :orders.filter((o) => o.type === 'sales' && soApproved(o)).map((o) => ({ ref: o.no, label: `${o.no} – ${o.party}`, o }));
 
 // Fields an advice takes over from the chosen Sales Order / PO.
 const fromOrder = (sub, o, f) => {
@@ -174,7 +175,7 @@ function CreateModal({ sub, onClose, advice }) {
 
   return (
     <Modal title={advice ? `Edit ${L.advice} – ${advice.no}` : `Create ${L.advice}`} wide onClose={onClose}
-      footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!valid} onClick={save}>{advice ? 'Save Changes' : 'Create Advice'}</button></>}>
+      footer={<ModalFooter onClose={onClose} onSave={save} disabled={!valid} label={advice ? 'Save Changes' : 'Create Advice'} />}>
       <h4>1. {L.party} Details</h4>
       <div className="form-grid">
         <Field label={sub === 'purchase' ? 'Fill from PO (Indent)' : 'Fill from Sales Order'} span={2}

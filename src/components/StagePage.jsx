@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
 import Ico from './Icon.jsx';
 import { useStore } from '../store.jsx';
-import { labelsFor } from '../data.js';
+import { labelsFor, stepTat, tatRuleFor, tatStatusText } from '../data.js';
+import { fmtWeekDT } from './format.js';
 import { AdviceSummary, Badge, Empty, Modal, PageHead, Timeline, fmtDT, materialText, statusText } from './ui.jsx';
 import { ExportButtons } from './DataIO.jsx';
+import Tabs from './Tabs.jsx';
 
 /**
  * Generic queue page. tabs: [{ key, label, stages:[...], filter?, title, Form, readOnly?, cols? }]
@@ -26,6 +28,14 @@ export default function StagePage({ sub, module, title, subtitle, tabs }) {
   const canAct = can(sub, module, 'action');
   const match = (t, a) => t.stages.includes(a.stage) && (!t.filter || t.filter(a));
 
+  // a TAT rule on this step (Master → TAT Settings) adds a "TAT" column – red when late
+  const tatCol = tatRuleFor(state.settings, sub, module) && {
+    label: 'TAT',
+    value: (a) => tatStatusText(stepTat(a, state.settings, module), fmtWeekDT),
+    danger: (a) => !!stepTat(a, state.settings, module)?.late,
+  };
+  const cols = [...(tab.cols || []), ...(tatCol ? [tatCol] : [])];
+
   const all = state.advices.filter((a) => a.type === sub);
   const rows = all.filter((a) => match(tab, a));
   const selected = sel && state.advices.find((a) => a.id === sel.id);
@@ -44,19 +54,12 @@ export default function StagePage({ sub, module, title, subtitle, tabs }) {
             columns={[
               ['Advice', (a) => a.no], ['Date', (a) => fmtDT(a.date)], ['Truck No.', (a) => a.transport.vehicle], [L.party, (a) => a.party],
               ['Material', materialText], ['Route', (a) => `${a.transport.from} -> ${a.transport.to}`], ['Status', statusText],
-              ...(tab.cols || []).map((c) => [c.label, c.value]),
+              ...cols.map((c) => [c.label, c.value]),
             ]}
           />
         }
       />
-      <div className="tabs">
-        {tabs.map((t) => (
-          <button key={t.key} className={t.key === tabKey ? 'on' : ''} onClick={() => setTabKey(t.key)}>
-            {t.label}
-            <i>{all.filter((a) => match(t, a)).length}</i>
-          </button>
-        ))}
-      </div>
+      <Tabs value={tabKey} onChange={setTabKey} tabs={tabs.map((t) => ({ key: t.key, label: t.label, count: all.filter((a) => match(t, a)).length }))} />
 
       <div className="card">
         {rows.length === 0 ? (
@@ -64,7 +67,7 @@ export default function StagePage({ sub, module, title, subtitle, tabs }) {
         ) : (
           <table className="tbl">
             <thead>
-              <tr><th>Advice</th><th>Truck No.</th><th>{L.party}</th><th>Material</th><th>Route</th><th>Status</th>{(tab.cols || []).map((c) => <th key={c.label}>{c.label}</th>)}<th /></tr>
+              <tr><th>Advice</th><th>Truck No.</th><th>{L.party}</th><th>Material</th><th>Route</th><th>Status</th>{cols.map((c) => <th key={c.label}>{c.label}</th>)}<th /></tr>
             </thead>
             <tbody>
               {rows.map((a) => (
@@ -75,7 +78,7 @@ export default function StagePage({ sub, module, title, subtitle, tabs }) {
                   <td className="clip">{materialText(a)}</td>
                   <td>{a.transport.from} ➜ {a.transport.to}</td>
                   <td><Badge a={a} /></td>
-                  {(tab.cols || []).map((c) => (
+                  {cols.map((c) => (
                     <td key={c.label}>{c.danger?.(a) ? <span className="badge red">{c.value(a)}</span> : c.value(a)}</td>
                   ))}
                   <td className="acts">

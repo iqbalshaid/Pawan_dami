@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { useStore } from '../store.jsx';
-import { STAGES, SUBSYSTEMS, actOf, moduleAt, slugOf, stageLabel, stagesFor } from '../data.js';
+import { STAGES, SUBSYSTEMS, actOf, moduleAt, slugOf, stageLabel, stagesFor, stepTat, tatRulesOf } from '../data.js';
 import { Badge, Empty, fmtDT, plannedTotal, statusText } from '../components/ui.jsx';
 import { ExportButtons } from '../components/DataIO.jsx';
 
@@ -174,6 +174,9 @@ export default function Dashboard() {
   const adv = state.advices.filter((a) => canSee(a.type, a.stage));
   const visibleSubs = SUBSYSTEMS.filter((s) => stagesFor(s.key).some((k) => canSee(s.key, k)));
   const inside = adv.filter((a) => INSIDE.includes(a.stage));
+  // trucks whose current step has crossed its TAT rule (Master → TAT Settings)
+  const hasTat = tatRulesOf(state.settings).length > 0;
+  const tatLate = adv.filter((a) => a.stage !== 'OUT' && stepTat(a, state.settings, moduleAt(a.stage, a.type))?.late);
   const done = adv.filter((a) => a.stage === 'OUT');
   const waiting = adv.filter((a) => a.stage === 'CREATED');
   const inProcessMT = adv.filter((a) => a.stage !== 'OUT').reduce((s, a) => s + plannedTotal(a), 0);
@@ -210,13 +213,14 @@ export default function Dashboard() {
       </div>
 
       {visibleSubs.length === 0 && (
-        <div className="alert">You do not have access to any subsystem (Sales / Purchase) yet. Ask the admin to grant access in Master → Permissions.</div>
+        <div className="alert">You do not have access to any subsystem (Sales / Purchase) yet. Ask the admin to grant access in Profile → Permissions.</div>
       )}
 
       <div className="kpis">
         <Kpi icon={KPI_ICON.total} label="Total trucks" value={adv.length} note={visibleSubs.map((s) => `${adv.filter((a) => a.type === s.key).length} ${s.label.toLowerCase()}`).join(' · ') || '—'} />
         <Kpi icon={KPI_ICON.wait} label="Waiting for Gate-In" value={waiting.length} note="advice created, truck yet to arrive" tone="gray" />
         <Kpi icon={KPI_ICON.inside} label="Currently inside plant" value={inside.length} note="Gate-In done, Gate-Out pending" tone="amber" />
+        {hasTat && <Kpi icon="⏱️" label="Late on TAT" value={tatLate.length} note="current step past its TAT" tone={tatLate.length ? 'red' : 'green'} />}
         <Kpi icon={KPI_ICON.done} label="Dispatch complete" value={done.length} note="Gate-Out completed" tone="green" />
         <Kpi icon={KPI_ICON.qty} label="In process qty" value={inProcessMT} unit=" MT" note="planned, not yet dispatched" tone="blue" />
       </div>

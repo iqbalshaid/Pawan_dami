@@ -1,187 +1,310 @@
-import React, { createContext, useContext, useEffect, useMemo, useState, useCallback } from 'react';
-import {
-  DEFAULT_TAT, MODULES, SEED_ADVICES, SEED_GROUP_HEADS, SEED_ITEMS, SEED_ORDERS, SEED_PAYMENT_TERMS, SEED_UOMS, SEED_VENDORS, blankItem,
-  SEED_USERS, SEED_VERSION, SUBSYSTEMS, issueLegacyGatePasses, labelsFor, modulesFor, normalizeAdvice, userCan } from './data.js';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { DEFAULT_TAT, MODULES, SUBSYSTEMS, deptNameOf, menuAllowed } from './data.js';
+import { isAdminUser } from './components/auth.js';
+import { supabase } from './lib/supabase.js';
 
-// Next running number for a Sales Order (SO/26/141) or Indent (IND/26/004) – one series per prefix + year.
-const nextOrderNo = (orders, type) => {
-  const prefix = `${type === 'purchase' ? 'IND' : 'SO'}/${String(new Date().getFullYear()).slice(-2)}/`;
-  const max = orders.filter((o) => o.no.startsWith(prefix)).reduce((m, o) => Math.max(m, Number(o.no.slice(prefix.length)) || 0), 0);
-  return prefix + String(max + 1).padStart(3, '0');
-};
+/*
+ * Data comes from Supabase page by page (see supabase/schema.sql):
+ *   page_data(page, sub)  – only what the open page needs; money left out on pages that do not show it
+ *   sidebar_counts()      – the pending-work badges (numbers only)
+ *   my_access()           – this user's page access (own + as Alternative User)
+ *   profiles              – a User reads only their own row; Super Admin / Admin read all (user management)
+ * Writes send only the changed fields (merge_record / insert_record / delete_record / set_settings),
+ * so a page never overwrites fields it was not given. Other users' changes arrive as a bare
+ * "something changed" signal (change_log) – the open page then asks page_data again.
+ */
 
-// Advices created in the app get id 'a' + Date.now(); everything else is demo data.
-const isUserCreated = (a) => /^a\d{13}$/.test(a.id);
+export const COLLECTIONS = ['advices', 'orders', 'items', 'uoms', 'vendors', 'paymentTerms', 'groupHeads', 'departments'];
+const PAGE_KEYS = [...COLLECTIONS, 'stockAdvices', 'userDir'];
+const EMPTY_PAGE = () => Object.fromEntries(PAGE_KEYS.map((c) => [c, c === 'stockAdvices' || c === 'userDir' ? null : []]));
+const EMPTY = () => ({
+  users: [], myAccess: {}, counts: {}, settings: { tat: DEFAULT_TAT }, currentUserId: null, ...EMPTY_PAGE(),
+});
+const allPermsNow = () => Object.fromEntries(MODULES.flatMap((m) => SUBSYSTEMS.filter((s) => !m.only || m.only === s.key).map((s) => [`${s.key}.${m.key}`, m.actions.slice()])));
+const newId = (prefix) => `${prefix}${Date.now()}${Math.random().toString(36).slice(2, 6)}`;
+const withTat = (v) => ({ ...(v || {}), tat: { ...DEFAULT_TAT, ...(v?.tat || {}) } });
+// JSON drops `undefined`; send null instead so the database removes that field
+const toPatch = (patch) => Object.fromEntries(Object.entries(patch).filter(([k]) => k !== 'id').map(([k, v]) => [k, v === undefined ? null : v]));
 
-const KEY = 'pp_erp_ui_v1';
+// profile row ⇄ user object used by the pages
+const rowToUser = (r) => ({ ...(r.data || {}), id: r.id, username: r.username, role: r.role, active: r.active, perms: r.perms || {}, alt: r.alt || {} });
+const userToRow = ({ id, username, role, active, perms, alt, ...data }) => ({ username, role, active, perms, alt, data });
 
-// Sales & Purchase masters kept in state (products, customers / suppliers, payment terms, UOM, product group heads).
-const MASTER_SEEDS = { items: SEED_ITEMS, uoms: SEED_UOMS, vendors: SEED_VENDORS, paymentTerms: SEED_PAYMENT_TERMS, groupHeads: SEED_GROUP_HEADS };
-// Bump when the demo master rows change; rows the user added (id = prefix + Date.now()) are kept.
-const MASTER_VERSION = 2;
-const isUserRow = (x) => /\d{13}$/.test(x.id);
+/** Error text from the admin-users Edge Function ('' = ok). */
+async function callAdmin(body) {
+  const { data, error } = await supabase.functions.invoke('admin-users', { body });
+  if (error) {
+    try { return (await error.context.json()).error || error.message; } catch { return error.message || 'Request failed'; }
+  }
+  return data?.error || '';
+}
+
 const Ctx = createContext(null);
 
-const allPermKeys = () => {
-  const keys = [];
-  SUBSYSTEMS.forEach((s) => modulesFor(s.key).forEach((m) => keys.push(`${s.key}.${m.key}`)));
-  return keys;
-};
-
-/**
- * Migrate a saved snapshot so new modules (added after the user's data was saved)
- * show up without needing a manual reset. Admin always gets full access to every
- * current module. New seed users (e.g. a later-added Accounts role) are added in.
- * Existing users keep whatever permissions they already have on old module keys.
- */
-const migrate = (saved) => {
-  const keys = allPermKeys();
-  const byId = new Map(saved.users.map((u) => [u.id, u]));
-  SEED_USERS.forEach((seedUser) => {
-    if (!byId.has(seedUser.id)) byId.set(seedUser.id, seedUser); // bring in users added later
-  });
-  const users = [...byId.values()].map((u) => {
-    const perms = { ...u.perms };
-    keys.forEach((k) => {
-      // A page added after this user was saved: admin gets everything, others their default (seed) access.
-      if (!perms[k]) perms[k] = u.role === 'admin' ? MODULES.find((m) => k.endsWith('.' + m.key)).actions.slice() : (SEED_USERS.find((x) => x.id === u.id)?.perms?.[k] || []).slice();
-    });
-    return { ...u, perms };
-  });
-  // New demo set? Swap in the fresh demo trucks but keep advices the user created.
-  const advices = saved.seedVersion === SEED_VERSION
-    ? saved.advices
-    : [...saved.advices.filter(isUserCreated), ...SEED_ADVICES];
-  // Saves from before Sales Order / Indent existed get the demo orders.
-  const orders = saved.orders || SEED_ORDERS;
-  const settings = { ...saved.settings, tat: { ...DEFAULT_TAT, ...(saved.settings?.tat || {}) } };
-  // Masters: missing ones get the demo rows; a new demo set replaces old demo rows but keeps the user's own.
-  const masters = Object.fromEntries(Object.entries(MASTER_SEEDS).map(([k, seed]) => [
-    k, !saved[k] ? seed : saved.masterVersion === MASTER_VERSION ? saved[k] : [...saved[k].filter(isUserRow), ...seed],
-  ]));
-  // Products saved before newer fields existed; only Sales / Purchase now ("Both" → Sales).
-  masters.items = masters.items.map((x) => ({ ...blankItem(), ...x, use: x.use === 'purchase' ? 'purchase' : 'sales' }));
-  // Parties are only Customers (Sales) or Suppliers (Purchase); older Store / Service / Transport / Other → Supplier.
-  masters.vendors = masters.vendors.map((v) => ({ ...v, type: v.type === 'Sales' ? 'Sales' : 'Purchase' }));
-  delete saved.boms; // BOM (production) is no longer part of the Sales / Purchase master
-  return { ...saved, users, settings, ...masters, masterVersion: MASTER_VERSION, advices: issueLegacyGatePasses(advices.map(normalizeAdvice)), orders, seedVersion: SEED_VERSION };
-};
-
-const fresh = () => ({ users: SEED_USERS, advices: SEED_ADVICES, orders: SEED_ORDERS, ...MASTER_SEEDS, masterVersion: MASTER_VERSION, settings: { tat: DEFAULT_TAT }, currentUserId: 'u1', seedVersion: SEED_VERSION });
-
-const load = () => {
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) return migrate(JSON.parse(raw));
-  } catch {}
-  return fresh();
-};
-
 export function StoreProvider({ children }) {
-  const [state, setState] = useState(load);
+  const [state, setState] = useState(EMPTY);
+  const [status, setStatus] = useState('loading'); // session: loading | ready
+  const [page, setPage] = useState({ key: null, ready: false }); // data of the open page
+  const [syncError, setSyncError] = useState('');
+  const loadedFor = useRef(null);
+  const pageReq = useRef({ key: null, page: null, sub: null, n: 0 });
+
+  // ── session: own profile (all profiles for admins), access, badge counts ──
+  const loadSession = useCallback(async (uid) => {
+    const { data: me, error } = await supabase.from('profiles').select('*').eq('id', uid).maybeSingle();
+    if (error || !me) { if (error) setSyncError(`Could not load your profile: ${error.message}`); return; }
+    const [all, access, counts] = await Promise.all([
+      isAdminUser(me) ? supabase.from('profiles').select('*') : Promise.resolve({ data: [me] }),
+      supabase.rpc('my_access'),
+      supabase.rpc('sidebar_counts'),
+    ]);
+    loadedFor.current = uid;
+    setState((s) => ({
+      ...s, currentUserId: uid, users: (all.data || [me]).map(rowToUser), myAccess: access.data || {}, counts: counts.data || {},
+    }));
+  }, []);
+
+  const clear = useCallback(() => {
+    loadedFor.current = null;
+    pageReq.current = { key: null, page: null, sub: null, n: pageReq.current.n + 1 };
+    setState(EMPTY());
+    setPage({ key: null, ready: false });
+    setStatus('ready');
+  }, []);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(KEY, JSON.stringify(state));
-    } catch {}
-  }, [state]);
+    if (!supabase) { setStatus('ready'); return undefined; }
+    supabase.auth.getSession().then(async ({ data }) => {
+      if (data.session) await loadSession(data.session.user.id);
+      setStatus('ready');
+    });
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_OUT' || !session) clear();
+      // deferred: Supabase advises against awaiting other Supabase calls inside this callback
+      else if (event === 'SIGNED_IN' && loadedFor.current !== session.user.id) {
+        setTimeout(async () => { setStatus('loading'); await loadSession(session.user.id); setStatus('ready'); }, 0);
+      }
+    });
+    return () => sub.subscription.unsubscribe();
+  }, [loadSession, clear]);
 
-  const user = state.users.find((u) => u.id === state.currentUserId) || state.users[0];
+  // ── page data ──
+  /** Ask page_data for one page. quiet = refresh in the background (keep showing the current data). */
+  const loadPage = useCallback(async (pageName, sub = null, quiet = false) => {
+    const key = `${pageName}|${sub || ''}`;
+    const n = pageReq.current.n + 1;
+    pageReq.current = { key, page: pageName, sub, n };
+    if (!quiet) setPage({ key, ready: false });
+    const { data, error } = await supabase.rpc('page_data', { p_page: pageName, p_sub: sub });
+    if (pageReq.current.n !== n) return; // the user has already moved to another page
+    if (error) setSyncError(`Could not load this page: ${error.message}`);
+    else {
+      setState((s) => ({
+        ...s, ...EMPTY_PAGE(),
+        ...Object.fromEntries(PAGE_KEYS.filter((k) => data[k] !== undefined).map((k) => [k, data[k]])),
+        settings: withTat(data.settings),
+      }));
+    }
+    setPage({ key, ready: true });
+  }, []);
+
+  /** Re-read everything the open screen shows (after another user's change, or a refused save). */
+  const refresh = useCallback(async () => {
+    const uid = loadedFor.current;
+    if (!uid) return;
+    const { page: pg, sub } = pageReq.current;
+    await Promise.all([loadSession(uid), pg ? loadPage(pg, sub, true) : null]);
+  }, [loadSession, loadPage]);
+
+  // ── live: other users' changes arrive as a bare signal (no data); refresh shortly after ──
+  useEffect(() => {
+    if (!supabase || !state.currentUserId) return undefined;
+    let timer;
+    const ch = supabase
+      .channel('changes')
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'change_log' }, () => {
+        clearTimeout(timer);
+        timer = setTimeout(refresh, 600);
+      })
+      .subscribe();
+    return () => { clearTimeout(timer); supabase.removeChannel(ch); };
+  }, [state.currentUserId, refresh]);
+
+  /** Run a write; on error show it and reload what is really saved. Returns the result, or null. */
+  const write = useCallback(async (call) => {
+    const { data, error } = await call;
+    if (error) {
+      setSyncError(`Not saved: ${error.message}`);
+      refresh();
+      return null;
+    }
+    return data ?? true;
+  }, [refresh]);
+
+  // Logged-in user (null = show the login page). A deactivated / deleted user is signed out.
+  const user = state.users.find((u) => u.id === state.currentUserId && u.active !== false) || null;
+  useEffect(() => {
+    if (supabase && status === 'ready' && state.currentUserId && !user) supabase.auth.signOut();
+  }, [status, state.currentUserId, user]);
 
   const can = useCallback(
-    (sub, module, action = 'view') => userCan(state.users, user, `${sub}.${module}`, action),
-    [user, state.users]
+    (sub, module, action = 'view') => isAdminUser(user) || !!state.myAccess?.[`${sub}.${module}`]?.includes(action),
+    [user, state.myAccess]
   );
-  const canAny = useCallback((sub) => Object.keys(user?.perms || {}).some((k) => k.startsWith(sub + '.') && user.perms[k].length), [user]);
+  const canAny = useCallback(
+    (sub) => isAdminUser(user) || Object.entries(state.myAccess || {}).some(([k, v]) => k.startsWith(sub + '.') && v.length),
+    [user, state.myAccess]
+  );
 
-  const api = useMemo(
-    () => ({
+  const api = useMemo(() => {
+    const patchList = (key, id, patch) => setState((s) => ({ ...s, [key]: (s[key] || []).map((x) => (x.id === id ? { ...x, ...patch } : x)) }));
+    const merge = (key, id, patch) => {
+      patchList(key, id, patch);
+      write(supabase.rpc('merge_record', { p_collection: key, p_id: id, p_patch: toPatch(patch) }));
+    };
+    // add locally at once, then let the database store it (and give an advice / order its number)
+    const insert = async (key, rec) => {
+      setState((s) => ({ ...s, [key]: [rec, ...(s[key] || [])] }));
+      const { id, ...data } = rec;
+      const res = await write(supabase.rpc('insert_record', { p_collection: key, p_id: id, p_data: data }));
+      if (res?.no) patchList(key, id, { no: res.no });
+      return res;
+    };
+    const patchUser = (id, fn) => {
+      const cur = state.users.find((u) => u.id === id);
+      if (!cur) return;
+      const next = fn(cur);
+      setState((s) => ({ ...s, users: s.users.map((u) => (u.id === id ? next : u)) }));
+      write(supabase.from('profiles').update(userToRow(next)).eq('id', id));
+    };
+
+    return {
       state,
       user,
+      status,
+      page,
+      loadPage,
+      syncError,
+      clearSyncError: () => setSyncError(''),
       can,
       canAny,
-      setCurrentUser: (id) => setState((s) => ({ ...s, currentUserId: id })),
-      togglePerm: (userId, key, action, on) =>
-        setState((s) => ({
-          ...s,
-          users: s.users.map((u) => {
-            if (u.id !== userId) return u;
-            let list = new Set(u.perms[key] || []);
-            on ? list.add(action) : list.delete(action);
-            // action/create implies view
-            if (on && action !== 'view') list.add('view');
-            if (!on && action === 'view') list = new Set();
-            return { ...u, perms: { ...u.perms, [key]: [...list] } };
-          }),
-        })),
-      // Alternative Users: every id in `altIds` can cover `userId` on page `key` (empty = none)
-      setAlt: (userId, key, altIds) =>
-        setState((s) => ({
-          ...s,
-          users: s.users.map((u) => {
-            if (u.id !== userId) return u;
-            const alt = { ...(u.alt || {}) };
-            if (altIds.length) alt[key] = altIds;
-            else delete alt[key];
-            return { ...u, alt };
-          }),
-        })),
-      setAllPerms: (userId, keys, on) =>
-        setState((s) => ({
-          ...s,
-          users: s.users.map((u) => {
-            if (u.id !== userId) return u;
-            const perms = { ...u.perms };
-            keys.forEach(({ key, actions }) => (perms[key] = on ? actions.slice() : []));
-            return { ...u, perms };
-          }),
-        })),
-      createAdvice: (type, data) => {
-        let created;
-        setState((s) => {
-          const L = labelsFor(type);
-          const n = s.advices.filter((a) => a.type === type).length + 1;
-          const no = `${L.prefix}-${String(n).padStart(4, '0')}`;
-          created = { ...data, id: 'a' + Date.now(), type, no, stage: 'CREATED', date: new Date().toISOString() };
-          return { ...s, advices: [created, ...s.advices] };
-        });
-        return created;
+      canMenu: (key) => menuAllowed(user, key),
+
+      // ── login ──
+      /** Username (or email) + password. Returns an error message, or '' on success. */
+      login: async (username, password) => {
+        const name = username.trim();
+        let email = name.includes('@') ? name : null;
+        if (!email) {
+          const { data, error } = await supabase.rpc('login_email', { p_username: name });
+          if (error) return `Login failed: ${error.message}`;
+          email = data;
+        }
+        if (!email) return 'Wrong username or password.';
+        // 4 wrong passwords → locked for 15 minutes (see login_failed in schema.sql)
+        const lockMsg = (until) => {
+          const min = Math.max(1, Math.ceil((new Date(until) - Date.now()) / 60000));
+          return `Too many wrong attempts. This user is locked – try again in ${min} minute${min > 1 ? 's' : ''}.`;
+        };
+        const { data: lockedUntil } = await supabase.rpc('login_check', { p_login: name });
+        if (lockedUntil) return lockMsg(lockedUntil);
+        const { data: auth, error } = await supabase.auth.signInWithPassword({ email, password });
+        if (error) {
+          if (/banned/i.test(error.message)) return lockMsg(Date.now() + 15 * 60000);
+          if (error.message !== 'Invalid login credentials') return error.message;
+          const { data: f } = await supabase.rpc('login_failed', { p_login: name });
+          if (f?.locked_until) return lockMsg(f.locked_until);
+          return f?.left ? `Wrong username or password. ${f.left} attempt${f.left > 1 ? 's' : ''} left.` : 'Wrong username or password.';
+        }
+        await supabase.rpc('login_succeeded');
+        const { data: me } = await supabase.from('profiles').select('active, data').eq('id', auth.user.id).maybeSingle();
+        if (!me?.active) {
+          await supabase.auth.signOut();
+          return me ? 'This user is deactivated. Contact the admin.' : 'This login has no user profile. Contact the admin.';
+        }
+        await supabase.from('profiles').update({ data: { ...me.data, lastLogin: new Date().toISOString() } }).eq('id', auth.user.id);
+        return '';
       },
-      // Sales Order (type 'sales') or Purchase Indent (type 'purchase'); number is assigned here.
-      createOrder: (type, data) =>
-        setState((s) => ({
-          ...s,
-          orders: [{ ...data, id: 'o' + Date.now(), type, no: nextOrderNo(s.orders, type) }, ...s.orders],
-        })),
-      // Many orders at once (CSV import): one running number each, ids kept unique within the same millisecond.
-      createOrders: (type, list) =>
-        setState((s) => {
-          let orders = s.orders;
-          list.forEach((data, i) => {
-            orders = [{ ...data, id: 'o' + (Date.now() + i), type, no: nextOrderNo(orders, type) }, ...orders];
-          });
-          return { ...s, orders };
+      logout: () => supabase.auth.signOut(),
+      /** Own password: checks the current one first. Returns an error message, or ''. */
+      changeOwnPassword: async (current, next) => {
+        const { data } = await supabase.auth.getUser();
+        const check = await supabase.auth.signInWithPassword({ email: data?.user?.email, password: current });
+        if (check.error) return 'Current password is wrong.';
+        const { error } = await supabase.auth.updateUser({ password: next });
+        if (error) return error.message;
+        patchUser(user.id, (u) => ({ ...u, mustChange: false, pwChangedAt: new Date().toISOString() }));
+        return '';
+      },
+
+      // ── user management (Edge Function – needs the service role). Each returns an error message, or ''. ──
+      // The password given here is temporary: the user must set their own at first login.
+      addUser: async ({ password, username, role, ...data }) => {
+        const err = await callAdmin({ action: 'create', username, password, role, data, perms: isAdminUser({ role }) ? allPermsNow() : {} });
+        if (!err) refresh();
+        return err;
+      },
+      resetPassword: async (id, password) => {
+        const err = await callAdmin({ action: 'set_password', id, password });
+        if (!err) refresh();
+        return err;
+      },
+      deleteUser: async (id) => {
+        const err = await callAdmin({ action: 'delete', id });
+        if (!err) refresh();
+        return err;
+      },
+      updateUser: (id, patch) =>
+        patchUser(id, (u) => {
+          const next = { ...u, ...patch };
+          if (isAdminUser(next) && !isAdminUser(u)) next.perms = allPermsNow(); // promoted → full access
+          return next;
         }),
-      updateOrder: (id, patch) =>
-        setState((s) => ({ ...s, orders: s.orders.map((o) => (o.id === id ? { ...o, ...patch } : o)) })),
-      updateAdvice: (id, patch) =>
-        setState((s) => ({ ...s, advices: s.advices.map((a) => (a.id === id ? { ...a, ...patch } : a)) })),
-      // Masters (key = 'items' | 'uoms' | 'vendors' | 'paymentTerms' | 'groupHeads' | 'boms').
-      // addRows takes a list so a CSV import lands in one go; ids are prefix + Date.now() + index.
-      addRows: (key, rows) =>
-        setState((s) => ({ ...s, [key]: [...(s[key] || []), ...rows.map((r, i) => ({ ...r, id: key.slice(0, 2) + (Date.now() + i) }))] })),
-      updateRow: (key, id, patch) => setState((s) => ({ ...s, [key]: s[key].map((x) => (x.id === id ? { ...x, ...patch } : x)) })),
-      deleteRow: (key, id) => setState((s) => ({ ...s, [key]: s[key].filter((x) => x.id !== id) })),
-      // Master → TAT Settings: patch one subsystem's TAT, e.g. setTat('sales', { exitMin: 60 })
-      setTat: (sub, patch) =>
-        setState((s) => ({ ...s, settings: { ...s.settings, tat: { ...s.settings?.tat, [sub]: { ...s.settings?.tat?.[sub], ...patch } } } })),
-      resetDemo: () => {
-        localStorage.removeItem(KEY);
-        setState(fresh());
+
+      // ── records ──
+      // The number (SLS-0001, SO/26/001 …) is given by the database and filled in when it arrives.
+      createAdvice: (type, data) => {
+        const rec = { ...data, id: newId('a'), type, no: '', stage: 'CREATED', date: new Date().toISOString() };
+        insert('advices', rec);
+        return rec;
       },
-    }),
-    [state, user, can, canAny]
-  );
+      // Sales Order (type 'sales') or Purchase Indent (type 'purchase').
+      createOrder: (type, data) => { insert('orders', { ...data, id: newId('o'), type, no: '' }); },
+      // Many orders at once (CSV import): one after the other, so the numbers stay in order.
+      createOrders: async (type, list) => {
+        for (const data of list) await insert('orders', { ...data, id: newId('o'), type, no: '' });
+      },
+      updateOrder: (id, patch) => merge('orders', id, patch),
+      updateAdvice: (id, patch) => merge('advices', id, patch),
+      // Masters (key = 'items' | 'uoms' | 'vendors' | 'paymentTerms' | 'groupHeads' | 'departments').
+      addRows: async (key, rows) => {
+        for (const r of rows) await insert(key, { ...r, id: newId(key.slice(0, 2)) });
+      },
+      updateRow: (key, id, patch) => merge(key, id, patch),
+      deleteRow: (key, id) => {
+        setState((s) => ({ ...s, [key]: (s[key] || []).filter((x) => x.id !== id) }));
+        write(supabase.rpc('delete_record', { p_collection: key, p_id: id }));
+      },
+      deptName: (id) => deptNameOf(state.departments, id),
+      // Master → TAT Settings: patch one subsystem's TAT, e.g. setTat('sales', { exitMin: 60 })
+      setTat: (sub, patch) => {
+        const next = { ...state.settings, tat: { ...state.settings?.tat, [sub]: { ...state.settings?.tat?.[sub], ...patch } } };
+        setState((s) => ({ ...s, settings: next }));
+        write(supabase.rpc('set_settings', { p_value: next }));
+      },
+      // Master → TAT Settings: other settings keys, e.g. saveSettings({ calendar }) or saveSettings({ tatRules })
+      saveSettings: (patch) => {
+        const next = { ...state.settings, ...patch };
+        setState((s) => ({ ...s, settings: next }));
+        write(supabase.rpc('set_settings', { p_value: next }));
+      },
+      /** People who may do a step (Incharge dropdown) – id + name only. */
+      fetchIncharges: async (key) => {
+        const { data } = await supabase.rpc('incharges', { p_key: key });
+        return data || [];
+      },
+    };
+  }, [state, user, status, page, loadPage, syncError, can, canAny, write, refresh]);
 
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>;
 }

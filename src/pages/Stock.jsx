@@ -2,14 +2,15 @@ import React, { useState } from 'react';
 import { useStore } from '../store.jsx';
 import { ITEM_CATEGORIES, blankItem, itemErrors, nextSku, stockOf } from '../data.js';
 import { Empty, PageHead } from '../components/ui.jsx';
-import { ExportButtons, ImportButtons } from '../components/DataIO.jsx';
+import Tabs from '../components/Tabs.jsx';
+import { lc } from '../components/format.js';
+import { ExportButtons, ImportButtons, ImportMsg } from '../components/DataIO.jsx';
 import { Kpi } from './Dashboard.jsx';
 import { downloadCsv, parseCsv, readFileText } from '../components/csv.js';
 
 // Inventory import format. "Current Stock" = physical stock today; the product's Opening Qty is worked back
 // from it (Current Stock − received + dispatched) so In Stock on this page shows exactly that number.
 const IMPORT_COLS = ['SKU', 'Name', 'Size', 'Grade', 'Item Type', 'Unit', 'Current Stock', 'MOQ', 'Safety Stock', 'Max Level', 'Location'];
-const lc = (v) => String(v || '').trim().toLowerCase();
 const r3 = (v) => Math.round(v * 1000) / 1000;
 
 /**
@@ -56,7 +57,7 @@ export function planImport(rows, use, state) {
     if (!found) next.code = sku || nextSku([...items, ...added], next.category);
     if (cur !== undefined) {
       // Opening Qty that makes In Stock = Current Stock, given this product's truck movements so far.
-      const moved = stockOf({ ...next, openingStock: 0 }, state.advices).inStock;
+      const moved = stockOf({ ...next, openingStock: 0 }, state.stockAdvices || state.advices).inStock;
       next.openingStock = r3(cur - moved);
     }
     const e = itemErrors(next, [...items, ...added], found?.id);
@@ -77,14 +78,16 @@ const n = (v) => Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits:
  * (Safety Stock / Max Level / MOQ).
  */
 export default function StockPage() {
-  const { state, user, addRows, updateRow } = useStore();
+  const { state, user, addRows, updateRow, canMenu } = useStore();
   const [msg, setMsg] = useState(null); // { tone, text } after an import
-  const isAdmin = user.role === 'admin';
+  const isAdmin = canMenu('products'); // importing stock changes products
   const [tab, setTab] = useState('sales');
   const [q, setQ] = useState('');
   const [head, setHead] = useState('');
+  // every truck's quantities (no party / price) – sent with the Inventory page data (stock_lines)
+  const moves = state.stockAdvices || [];
   const items = (state.items || []).filter((x) => x.active && x.kind !== 'service');
-  const stock = (x) => stockOf(x, state.advices);
+  const stock = (x) => stockOf(x, moves);
   const inTab = (x, t) => x.use === t;
   const headName = (id) => state.groupHeads?.find((g) => g.id === id)?.name;
   const vendorNames = (x) => (x.vendorIds || []).map((id) => state.vendors?.find((v) => v.id === id)?.name).filter(Boolean);
@@ -125,7 +128,7 @@ export default function StockPage() {
     if (!rows.length || missing.length) {
       return setMsg({ tone: 'danger', text: rows.length ? `Wrong format – column(s) missing: ${missing.join(', ')}. Use Import → Download Format.` : 'The file has no rows.' });
     }
-    const { updates, added, errors } = planImport(rows, tab, state);
+    const { updates, added, errors } = planImport(rows, tab, { ...state, stockAdvices: moves });
     const what = `${updates.length} product(s) will be updated, ${added.length} new product(s) added${errors.length ? `, ${errors.length} row(s) skipped` : ''}.`;
     if (!updates.length && !added.length) return setMsg({ tone: 'danger', text: `Nothing imported. ${errors.slice(0, 5).join(' · ')}` });
     if (!confirm(`Import into ${purchase ? 'Purchase' : 'Sales'} items?\n\n${what}\n\nCurrent Stock replaces the stock shown here.`)) return;
@@ -153,7 +156,7 @@ export default function StockPage() {
           </>
         }
       />
-      {msg && <div className={`alert ${msg.tone}`} onClick={() => setMsg(null)} title="Click to close">{msg.text}</div>}
+      <ImportMsg msg={msg} clear={() => setMsg(null)} />
       {isAdmin && (
         <p className="muted">
           Import: click <b>Import → Download Format</b> (the {purchase ? 'Purchase' : 'Sales'} tab's products with today's stock), change <b>Current Stock</b>, MOQ, Safety Stock, Max Level or Location in Excel, save as CSV and use <b>Import → Upload CSV</b>.
@@ -167,10 +170,13 @@ export default function StockPage() {
         <Kpi icon="🚚" label="Incoming (GRN pending)" value={n(incoming)} note="qty on purchase trucks" tone="gray" />
       </div>
 
-      <div className="tabs">
-        <button className={tab === 'sales' ? 'on' : ''} onClick={() => { setTab('sales'); setMsg(null); }}>Sales Items – what we can sell<i>{salesRows.length}</i></button>
-        <button className={purchase ? 'on' : ''} onClick={() => { setTab('purchase'); setMsg(null); }}>Purchase Items – what we must buy<i>{buyRows.length}</i></button>
-      </div>
+      <Tabs
+        value={tab} onChange={(k) => { setTab(k); setMsg(null); }}
+        tabs={[
+          { key: 'sales', label: 'Sales Items – what we can sell', count: salesRows.length },
+          { key: 'purchase', label: 'Purchase Items – what we must buy', count: buyRows.length },
+        ]}
+      />
 
       <div className="card">
         <div className="toolbar" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>

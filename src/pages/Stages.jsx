@@ -1,12 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Ico from '../components/Icon.jsx';
 import StagePage from '../components/StagePage.jsx';
-import { Field, PhotoInput, biltyOf, fmtDT, kg, loadedTotal, netOf, netText, plannedTotal } from '../components/ui.jsx';
+import { Field, PhotoInput, kg, loadedTotal, netOf, netText, plannedTotal } from '../components/ui.jsx';
+import History from '../components/History.jsx';
+import { doneBy, fmtDT, inr, nowISO } from '../components/format.js';
 import { GatePassSheet } from './Documents.jsx';
 import { useStore } from '../store.jsx';
-import { actOf, afterStage, exitTat, labelsFor, minText, nextDispatchNos, termsOf, termsText, userCan, weBearFreight } from '../data.js';
-
-const nowISO = () => new Date().toISOString();
+import { actOf, afterStage, exitTat, labelsFor, minText, nextDispatchNos, termsOf, termsText, weBearFreight } from '../data.js';
 
 // Sales truck comes empty and leaves loaded; Purchase truck comes loaded and leaves empty.
 // Either way net material = difference of the two weighments.
@@ -14,13 +14,23 @@ const weightName = (sub, which) =>
   sub === 'purchase'
     ? which === 'first' ? '1st Weight – Loaded vehicle' : 'Final Weight – Empty vehicle'
     : which === 'first' ? '1st Weight – Empty vehicle (tare)' : 'Final Weight – Loaded vehicle';
-const rs = (v) => '₹ ' + Math.round(v || 0).toLocaleString('en-IN');
 
 /** Dropdown of incharges who have action permission on this module (defaults to logged-in user). */
 function useIncharge(sub, module) {
-  const { state, user } = useStore();
-  const list = state.users.filter((u) => userCan(state.users, u, `${sub}.${module}`, 'action')); // includes alternative users
-  const [id, setId] = useState(list.find((u) => u.id === user.id)?.id || list[0]?.id || '');
+  const { user, fetchIncharges } = useStore();
+  // who may do this step (incl. alternative users) – the database sends only id + name
+  const [list, setList] = useState([{ id: user.id, name: user.name }]);
+  const [id, setId] = useState(user.id);
+  useEffect(() => {
+    let live = true;
+    fetchIncharges(`${sub}.${module}`).then((l) => {
+      if (!live || !l.length) return;
+      setList(l);
+      setId((cur) => (l.some((u) => u.id === cur) ? cur : l[0].id));
+    });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sub, module]);
   const name = list.find((u) => u.id === id)?.name || user.name;
   const field = (
     <div className="form-grid">
@@ -146,29 +156,23 @@ function GateInForm({ a, sub, done }) {
 
 /** Read-only record once Gate-In is done – kept visible on every later stage. */
 function GateInHistory({ a }) {
-  if (!a.gateIn) return <div className="alert">Gate-In is not done for this truck yet.</div>;
   return (
-    <>
-      <h4>Gate-In History</h4>
-      <table className="kvt"><tbody>
-        <tr><th>Gate-In Time</th><td>{fmtDT(a.gateIn.time)} · {a.gateIn.by}</td></tr>
-        {a.type === 'purchase' && (
-          <>
-            <tr><th>Supplier Bilty No.</th><td>{a.gateIn.biltyNo || '—'}</td></tr>
-            <tr><th>Supplier Invoice No.</th><td>{a.gateIn.invoiceNo || '—'}</td></tr>
-            <tr><th>E-Way Bill No.</th><td>{a.gateIn.ewayBill || '—'}</td></tr>
-          </>
-        )}
-      </tbody></table>
+    <History
+      rec={a.gateIn} notDone="Gate-In is not done for this truck yet." title="Gate-In History"
+      rows={(g) => [
+        ['Gate-In Time', doneBy(g.time, g.by)],
+        ...(a.type === 'purchase' ? [['Supplier Bilty No.', g.biltyNo || '—'], ['Supplier Invoice No.', g.invoiceNo || '—'], ['E-Way Bill No.', g.ewayBill || '—']] : []),
+      ]}
+    >
       <h4>Driver's Belongings</h4>
       <BelongingsTable a={a} />
-      {a.gateIn.biltyPhoto && (
+      {a.gateIn?.biltyPhoto && (
         <>
           <h4>Bilty photo</h4>
           <img src={a.gateIn.biltyPhoto} alt="Bilty" style={{ maxWidth: 280, borderRadius: 6, border: '1px solid #e3e8ef' }} />
         </>
       )}
-    </>
+    </History>
   );
 }
 
@@ -242,20 +246,20 @@ function WeightForm({ a, sub, done, mode }) {
 /** Read-only record of a weighment – kept visible on every later stage. */
 function WeightHistory({ a, mode }) {
   const r = mode === 'first' ? a.tare : a.final;
-  if (!r) return <div className="alert">This weighment is not done yet.</div>;
   return (
-    <>
-      <h4>{weightName(a.type, mode)} – History</h4>
-      <table className="kvt"><tbody>
-        <tr><th>Method</th><td>{r.method === 'photo' ? 'Slip photo' : 'Manual entry'}</td></tr>
-        <tr><th>Weight</th><td>{r.method === 'photo' ? 'In slip photo (see below)' : kg(r.weight)}</td></tr>
-        <tr><th>Time</th><td>{fmtDT(r.time)} · {r.by}</td></tr>
-        {r.remark && <tr><th>Remark</th><td>{r.remark}</td></tr>}
-        {mode === 'final' && netOf(a) != null && <tr><th>Net Weight</th><td>{netText(a)}</td></tr>}
-      </tbody></table>
-      {r.photo && <img src={r.photo} alt="Weighment slip" style={{ maxWidth: 260, marginTop: 10, borderRadius: 6, border: '1px solid #e3e8ef' }} />}
+    <History
+      rec={r} notDone="This weighment is not done yet." title={`${weightName(a.type, mode)} – History`}
+      rows={(w) => [
+        ['Method', w.method === 'photo' ? 'Slip photo' : 'Manual entry'],
+        ['Weight', w.method === 'photo' ? 'In slip photo (see below)' : kg(w.weight)],
+        ['Time', doneBy(w.time, w.by)],
+        w.remark && ['Remark', w.remark],
+        mode === 'final' && netOf(a) != null && ['Net Weight', netText(a)],
+      ]}
+    >
+      {r?.photo && <img src={r.photo} alt="Weighment slip" style={{ maxWidth: 260, marginTop: 10, borderRadius: 6, border: '1px solid #e3e8ef' }} />}
       {mode === 'final' && <ReweighList a={a} />}
-    </>
+    </History>
   );
 }
 
@@ -330,7 +334,7 @@ function ReweighList({ a }) {
         <tbody>
           {a.reweighs.map((r, i) => (
             <tr key={i}>
-              <td>{i + 1}</td><td>{fmtDT(r.time)} · {r.by}</td>
+              <td>{i + 1}</td><td>{doneBy(r.time, r.by)}</td>
               <td>{r.method === 'photo' ? (r.photo ? <a href={r.photo} target="_blank" rel="noreferrer">Slip photo</a> : 'Slip photo') : kg(r.weight)}</td>
               <td>{minText(r.lateMin || 0)}</td><td>{r.remark || '—'}</td>
             </tr>
@@ -478,18 +482,18 @@ function LoadForm({ a, sub, done, edit }) {
 /** Read-only record once loading/unloading is saved – kept visible on every later stage. */
 function LoadingHistory({ a }) {
   const act = actOf(a);
-  if (!a.loading?.end) return <div className="alert">{act} is not complete for this truck yet.</div>;
   return (
-    <>
-      <h4>{act} History</h4>
-      <table className="kvt"><tbody>
-        <tr><th>Recorded</th><td>{fmtDT(a.loading.end)} · {a.loading.endBy || a.loading.by}</td></tr>
-        <tr><th>Qty</th><td>Advice {plannedTotal(a)} MT → {act === 'Loading' ? 'Loaded' : 'Unloaded'} {loadedTotal(a)} MT</td></tr>
-        {a.loading.changeNote && <tr><th>Item change</th><td><span className="tone-amber">{a.loading.changeNote}</span></td></tr>}
-        {a.loading.editedAt && <tr><th>Last edited</th><td>{fmtDT(a.loading.editedAt)} · {a.loading.editedBy}</td></tr>}
-      </tbody></table>
+    <History
+      rec={a.loading?.end && a.loading} notDone={`${act} is not complete for this truck yet.`} title={`${act} History`}
+      rows={(l) => [
+        ['Recorded', doneBy(l.end, l.endBy || l.by)],
+        ['Qty', `Advice ${plannedTotal(a)} MT → ${act === 'Loading' ? 'Loaded' : 'Unloaded'} ${loadedTotal(a)} MT`],
+        l.changeNote && ['Item change', <span className="tone-amber">{l.changeNote}</span>],
+        l.editedAt && ['Last edited', doneBy(l.editedAt, l.editedBy)],
+      ]}
+    >
       <AdviceVsActual a={a} />
-    </>
+    </History>
   );
 }
 
@@ -627,14 +631,14 @@ function BillingForm({ a, sub, done, edit }) {
 
       <table className="tbl mini amt">
         <tbody>
-          <tr><td>Basic value ({f.qty || 0} MT × ₹ {Number(f.rate || 0).toLocaleString('en-IN')})</td><td>{rs(basic)}</td></tr>
-          <tr><td>Gauge / size difference</td><td>{rs(n('gauge'))}</td></tr>
-          <tr><td>Additional charges</td><td>{rs(n('extra'))}</td></tr>
-          <tr><td>Freight {exWorks && <span className="muted">(Ex-Works – not added)</span>}</td><td>{rs(freightAmt)}</td></tr>
-          <tr><td>Other adjustments</td><td>{rs(n('other'))}</td></tr>
-          <tr className="sum"><td>Taxable value</td><td>{rs(taxable)}</td></tr>
-          <tr><td>GST <input className="pct" type="number" value={f.gstPct} onChange={set('gstPct')} /> %</td><td>{rs(gstAmt)}</td></tr>
-          <tr className="grand"><td>Invoice total</td><td>{rs(total)}</td></tr>
+          <tr><td>Basic value ({f.qty || 0} MT × ₹ {Number(f.rate || 0).toLocaleString('en-IN')})</td><td>{inr(basic)}</td></tr>
+          <tr><td>Gauge / size difference</td><td>{inr(n('gauge'))}</td></tr>
+          <tr><td>Additional charges</td><td>{inr(n('extra'))}</td></tr>
+          <tr><td>Freight {exWorks && <span className="muted">(Ex-Works – not added)</span>}</td><td>{inr(freightAmt)}</td></tr>
+          <tr><td>Other adjustments</td><td>{inr(n('other'))}</td></tr>
+          <tr className="sum"><td>Taxable value</td><td>{inr(taxable)}</td></tr>
+          <tr><td>GST <input className="pct" type="number" value={f.gstPct} onChange={set('gstPct')} /> %</td><td>{inr(gstAmt)}</td></tr>
+          <tr className="grand"><td>Invoice total</td><td>{inr(total)}</td></tr>
         </tbody>
       </table>
 
@@ -666,25 +670,24 @@ function BillingForm({ a, sub, done, edit }) {
 
 /** Read-only billing record – kept visible on every later stage. */
 function BillingHistory({ a }) {
-  const b = a.billing;
-  if (!b) return <div className="alert">Billing is not complete yet.</div>;
   return (
-    <>
-      <h4>Billing History</h4>
-      <table className="kvt"><tbody>
-        <tr><th>Qty × Rate</th><td>{b.qty} MT × {rs(b.rate)}</td></tr>
-        <tr><th>Basic Value</th><td>{rs(b.basic)}</td></tr>
-        <tr><th>Taxable Value</th><td>{rs(b.taxable)}</td></tr>
-        <tr><th>GST ({b.gstPct}%)</th><td>{rs(b.gstAmt)}</td></tr>
-        <tr><th>Invoice Total</th><td><b>{rs(b.total)}</b></td></tr>
-        <tr><th>Tax Invoice No.</th><td>{b.invoiceNo}</td></tr>
-        <tr><th>E-Way Bill No.</th><td>{b.ewayBill}</td></tr>
-        <tr><th>Billed</th><td>{fmtDT(b.time)} · {b.by}</td></tr>
-        {b.remark && <tr><th>Remark</th><td>{b.remark}</td></tr>}
-        {b.editedAt && <tr><th>Last edited</th><td>{fmtDT(b.editedAt)} · {b.editedBy}</td></tr>}
-      </tbody></table>
+    <History
+      rec={a.billing} notDone="Billing is not complete yet." title="Billing History"
+      rows={(b) => [
+        ['Qty × Rate', `${b.qty} MT × ${inr(b.rate)}`],
+        ['Basic Value', inr(b.basic)],
+        ['Taxable Value', inr(b.taxable)],
+        [`GST (${b.gstPct}%)`, inr(b.gstAmt)],
+        ['Invoice Total', <b>{inr(b.total)}</b>],
+        ['Tax Invoice No.', b.invoiceNo],
+        ['E-Way Bill No.', b.ewayBill],
+        ['Billed', doneBy(b.time, b.by)],
+        b.remark && ['Remark', b.remark],
+        b.editedAt && ['Last edited', doneBy(b.editedAt, b.editedBy)],
+      ]}
+    >
       <AdviceVsActual a={a} />
-    </>
+    </History>
   );
 }
 
@@ -716,7 +719,7 @@ function DocVerifyForm({ a, sub, done }) {
   return (
     <>
       <div className="alert info">
-        Invoice <b>{b.invoiceNo}</b> · E-Way Bill <b>{b.ewayBill}</b> · Qty <b>{b.qty} MT</b> · Total <b>{rs(b.total)}</b> · Billing by {b.by}
+        Invoice <b>{b.invoiceNo}</b> · E-Way Bill <b>{b.ewayBill}</b> · Qty <b>{b.qty} MT</b> · Total <b>{inr(b.total)}</b> · Billing by {b.by}
       </div>
       <div className="alert ok">On verifying, these will be created: Bilty No. <b>{biltyNo}</b> · Gate Pass <b>{gatePassNo}</b></div>
       <AdviceVsActual a={a} />
@@ -743,17 +746,14 @@ function DocVerifyForm({ a, sub, done }) {
 
 /** Read-only record once documents are verified (with the gate pass issued on verification). */
 function DocVerifyHistory({ a }) {
-  if (!a.docVerify) return <div className="alert">Document verification is not done yet.</div>;
   return (
-    <>
-      <h4>Document Verification History</h4>
-      <table className="kvt"><tbody>
-        <tr><th>Verified</th><td>{fmtDT(a.docVerify.time)} · {a.docVerify.by}</td></tr>
-        {a.docVerify.remark && <tr><th>Remark</th><td>{a.docVerify.remark}</td></tr>}
-      </tbody></table>
+    <History
+      rec={a.docVerify} notDone="Document verification is not done yet." title="Document Verification History"
+      rows={(d) => [['Verified', doneBy(d.time, d.by)], d.remark && ['Remark', d.remark]]}
+    >
       <AdviceVsActual a={a} />
       <GatePassSheet a={a} />
-    </>
+    </History>
   );
 }
 
@@ -811,14 +811,11 @@ function ClearanceForm({ a, sub, done }) {
 
 /** Read-only record once security clearance is given – kept visible on every later stage. */
 function ClearanceHistory({ a }) {
-  if (!a.clearance) return <div className="alert">Security clearance is not done yet.</div>;
   return (
-    <>
-      <h4>Security Clearance History</h4>
-      <table className="kvt"><tbody>
-        <tr><th>Cleared</th><td>{fmtDT(a.clearance.time)} · {a.clearance.by}</td></tr>
-      </tbody></table>
-    </>
+    <History
+      rec={a.clearance} notDone="Security clearance is not done yet." title="Security Clearance History"
+      rows={(c) => [['Cleared', doneBy(c.time, c.by)]]}
+    />
   );
 }
 
@@ -905,23 +902,22 @@ function GrnForm({ a, sub, done, edit }) {
 }
 
 function GrnHistory({ a }) {
-  const g = a.grn;
-  if (!g) return <div className="alert">GRN is not created yet.</div>;
   return (
-    <>
-      <h4>Material Receipt (GRN) History</h4>
-      <table className="kvt"><tbody>
-        <tr><th>GRN No.</th><td><b>{g.grnNo}</b></td></tr>
-        <tr><th>Ordered</th><td>{(g.orderedQty ?? (Number(a.reqQty) || plannedTotal(a)))} MT</td></tr>
-        <tr><th>Net received</th><td>{g.netQty != null ? `${Number(g.netQty).toFixed(3)} MT` : 'In slip photo'}</td></tr>
-        <tr><th>Invoice qty</th><td>{g.invoiceQty != null ? `${g.invoiceQty} MT` : '—'}</td></tr>
-        <tr><th>Quality</th><td>{g.quality}</td></tr>
-        {g.remark && <tr><th>Remark</th><td>{g.remark}</td></tr>}
-        <tr><th>Received</th><td>{fmtDT(g.time)} · {g.by}</td></tr>
-        {g.editedAt && <tr><th>Last edited</th><td>{fmtDT(g.editedAt)} · {g.editedBy}</td></tr>}
-      </tbody></table>
+    <History
+      rec={a.grn} notDone="GRN is not created yet." title="Material Receipt (GRN) History"
+      rows={(g) => [
+        ['GRN No.', <b>{g.grnNo}</b>],
+        ['Ordered', `${g.orderedQty ?? (Number(a.reqQty) || plannedTotal(a))} MT`],
+        ['Net received', g.netQty != null ? `${Number(g.netQty).toFixed(3)} MT` : 'In slip photo'],
+        ['Invoice qty', g.invoiceQty != null ? `${g.invoiceQty} MT` : '—'],
+        ['Quality', g.quality],
+        g.remark && ['Remark', g.remark],
+        ['Received', doneBy(g.time, g.by)],
+        g.editedAt && ['Last edited', doneBy(g.editedAt, g.editedBy)],
+      ]}
+    >
       <AdviceVsActual a={a} />
-    </>
+    </History>
   );
 }
 
@@ -983,16 +979,16 @@ function GateOutForm({ a, sub, done }) {
 
 /** Read-only record once the vehicle is released – final entry of the whole chain. */
 function GateOutHistory({ a }) {
-  if (!a.gateOut) return <div className="alert">Gate-Out is not done yet.</div>;
   return (
-    <>
-      <h4>Gate-Out History</h4>
-      <table className="kvt"><tbody>
-        <tr><th>Released</th><td>{fmtDT(a.gateOut.time)} · {a.gateOut.by}</td></tr>
-        {a.final?.time && <tr><th>Final weighment → Gate-Out</th><td>{minText(Math.floor((new Date(a.gateOut.time) - new Date(a.final.time)) / 60000))}</td></tr>}
-      </tbody></table>
+    <History
+      rec={a.gateOut} notDone="Gate-Out is not done yet." title="Gate-Out History"
+      rows={(g) => [
+        ['Released', doneBy(g.time, g.by)],
+        a.final?.time && ['Final weighment → Gate-Out', minText(Math.floor((new Date(g.time) - new Date(a.final.time)) / 60000))],
+      ]}
+    >
       <ReweighList a={a} />
-    </>
+    </History>
   );
 }
 

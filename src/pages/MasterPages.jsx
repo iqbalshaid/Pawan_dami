@@ -1,81 +1,79 @@
-import React, { useRef, useState } from 'react';
+import React, { useState } from 'react';
 import Ico from '../components/Icon.jsx';
 import { useStore } from '../store.jsx';
 import { PARTY_LABEL, blankUom, blankVendor, impactOf, vendorErrors } from '../data.js';
-import { Empty, Field, Modal, PageHead } from '../components/ui.jsx';
+import { Field, Modal, PageHead } from '../components/ui.jsx';
+import DataTable, { actionsColumn } from '../components/DataTable.jsx';
+import ModalFooter from '../components/ModalFooter.jsx';
+import Tabs from '../components/Tabs.jsx';
+import formFields from '../components/formFields.jsx';
+import { lc } from '../components/format.js';
 import { downloadCsv, parseCsv, readFileText } from '../components/csv.js';
-import { ExportButtons, ImportButtons } from '../components/DataIO.jsx';
+import { ExportButtons, ImportButtons, ImportMsg } from '../components/DataIO.jsx';
+import { importMessage, importRows } from '../components/importRows.js';
+import useSafeDelete from '../components/useSafeDelete.js';
 
-const lc = (s) => String(s || '').trim().toLowerCase();
-const AdminOnly = ({ user, children }) => (user.role === 'admin' ? children : <div className="alert">Only the admin can view this Master page.</div>);
-const Msg = ({ msg, clear }) => msg && <div className={`alert ${msg.tone}`} onClick={clear} title="Click to close">{msg.text}</div>;
+const dash = (v) => v || '—';
 
 /* ═══════════ UOM: Name, abbreviation, description – add, edit, delete ═══════════ */
 export function UomPage() {
-  const { state, user, addRows, updateRow, deleteRow } = useStore();
+  const { state, addRows, updateRow } = useStore();
   const [edit, setEdit] = useState(null);
   const [msg, setMsg] = useState(null);
   const list = state.uoms || [];
-  const remove = (u) => {
-    const used = impactOf('uoms', u, state);
-    if (used.length) return setMsg({ tone: 'danger', text: `Cannot delete ${u.abbr}: used by ${used.join(', ')}.` });
-    if (confirm(`Delete unit ${u.abbr}?`)) { deleteRow('uoms', u.id); setMsg(null); }
+  const remove = useSafeDelete('uoms', setMsg);
+  const onImport = (rows) => {
+    const { added, errors } = importRows(rows, list, (r, pool) => {
+      const d = { name: String(r.Name || '').trim(), abbr: String(r.Abbreviation || '').trim(), description: String(r.Description || '').trim() };
+      if (!d.name || !d.abbr) return 'Name and Abbreviation are required';
+      if (pool.some((u) => lc(u.abbr) === lc(d.abbr))) return `${d.abbr} already exists`;
+      return d;
+    });
+    if (added.length) addRows('uoms', added);
+    setMsg(importMessage(added.length, errors, 'unit'));
   };
   return (
-    <AdminOnly user={user}>
+    <>
       <PageHead
         title="Master · UOM" sub="Units of measure used by Products (e.g. MT, Kg, Nos)."
         right={
           <>
             <ImportButtons
               format={{ filename: 'uom-format.csv', required: ['Name', 'Abbreviation'], headers: ['Name', 'Abbreviation', 'Description'], sample: [['Metric Ton', 'MT', 'Steel – 1000 kg']] }}
-              onImport={(rows) => {
-                const added = [];
-                const errors = [];
-                rows.forEach((r, i) => {
-                  const d = { name: String(r.Name || '').trim(), abbr: String(r.Abbreviation || '').trim(), description: String(r.Description || '').trim() };
-                  if (!d.name || !d.abbr) errors.push(`Row ${i + 2}: Name and Abbreviation are required`);
-                  else if ([...list, ...added].some((u) => lc(u.abbr) === lc(d.abbr))) errors.push(`Row ${i + 2}: ${d.abbr} already exists`);
-                  else added.push(d);
-                });
-                if (added.length) addRows('uoms', added);
-                setMsg({ tone: errors.length ? 'warn' : 'ok', text: `${added.length} unit(s) imported.${errors.length ? ` ${errors.length} skipped – ${errors.slice(0, 5).join(' · ')}` : ''}` });
-              }}
+              onImport={onImport}
             />
             <ExportButtons title="UOM" filename="uom" rows={list} columns={[['Name', (u) => u.name], ['Abbreviation', (u) => u.abbr], ['Description', (u) => u.description]]} />
             <button className="btn primary" onClick={() => setEdit('new')}><Ico name="add" />Add Unit</button>
           </>
         }
       />
-      <Msg msg={msg} clear={() => setMsg(null)} />
+      <ImportMsg msg={msg} clear={() => setMsg(null)} />
       <div className="card">
-        {list.length === 0 ? <Empty text="No units." /> : (
-          <table className="tbl">
-            <thead><tr><th>Name</th><th>Abbreviation</th><th>Description</th><th>Used by</th><th /></tr></thead>
-            <tbody>
-              {list.map((u) => (
-                <tr key={u.id}>
-                  <td>{u.name}</td><td><b>{u.abbr}</b></td><td>{u.description || '—'}</td><td>{impactOf('uoms', u, state)[0] || '—'}</td>
-                  <td className="acts"><button className="btn sm" onClick={() => setEdit(u.id)}><Ico name="edit" />Edit</button><button className="btn sm danger" onClick={() => remove(u)}><Ico name="delete" />Delete</button></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
+        <DataTable
+          rows={list} empty="No units."
+          columns={[
+            ['Name', (u) => u.name],
+            ['Abbreviation', (u) => <b>{u.abbr}</b>],
+            ['Description', (u) => dash(u.description)],
+            ['Used by', (u) => dash(impactOf('uoms', u, state)[0])],
+            actionsColumn((u) => setEdit(u.id), (u) => remove(u, `unit ${u.abbr}`)),
+          ]}
+        />
       </div>
       {edit && (
         <UomModal uom={edit === 'new' ? null : list.find((u) => u.id === edit)} list={list} onClose={() => setEdit(null)}
           onSave={(d, old) => (old ? updateRow('uoms', old.id, d) : addRows('uoms', [d]))} />
       )}
-    </AdminOnly>
+    </>
   );
 }
 
 function UomModal({ uom, list, onClose, onSave }) {
   const { state, updateRow } = useStore();
   const [f, setF] = useState(uom || blankUom());
+  const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
   const dup = list.some((u) => u.id !== uom?.id && lc(u.abbr) === lc(f.abbr));
-  const valid = f.name.trim() && f.abbr.trim() && !dup;
+  const { input } = formFields(f, set, { abbr: dup ? 'Already used' : '' });
   const save = () => {
     const d = { name: f.name.trim(), abbr: f.abbr.trim(), description: f.description.trim() };
     // Renaming an abbreviation carries the products that use it along.
@@ -85,11 +83,84 @@ function UomModal({ uom, list, onClose, onSave }) {
   };
   return (
     <Modal title={uom ? `Edit Unit – ${uom.abbr}` : 'Add Unit'} onClose={onClose}
-      footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!valid} onClick={save}>Save</button></>}>
+      footer={<ModalFooter onClose={onClose} onSave={save} disabled={!(f.name.trim() && f.abbr.trim() && !dup)} />}>
       <div className="form-grid">
-        <Field label="Name *"><input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. Metric Ton" /></Field>
-        <Field label="Abbreviation *" hint={dup ? 'Already used' : ''}><input value={f.abbr} onChange={(e) => setF({ ...f, abbr: e.target.value })} placeholder="e.g. MT" /></Field>
-        <Field label="Description" span={2}><input value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
+        {input('Name *', 'name', { placeholder: 'e.g. Metric Ton' })}
+        {input('Abbreviation *', 'abbr', { placeholder: 'e.g. MT' })}
+        {input('Description', 'description', {}, 2)}
+      </div>
+    </Modal>
+  );
+}
+
+/* ═══════════ Departments: Name, description – add, edit, delete (picked on users and indents) ═══════════ */
+export function DepartmentsPage() {
+  const { state, addRows, updateRow } = useStore();
+  const [edit, setEdit] = useState(null);
+  const [msg, setMsg] = useState(null);
+  const list = state.departments || [];
+  const usersOf = (d) => (state.userDir || []).filter((u) => u.dept === d.id);
+  const remove = useSafeDelete('departments', setMsg);
+  const onImport = (rows) => {
+    const { added, errors } = importRows(rows, list, (r, pool) => {
+      const d = { name: String(r.Name || '').trim(), description: String(r.Description || '').trim() };
+      if (!d.name) return 'Name is required';
+      if (pool.some((x) => lc(x.name) === lc(d.name))) return `${d.name} already exists`;
+      return d;
+    });
+    if (added.length) addRows('departments', added);
+    setMsg(importMessage(added.length, errors, 'department'));
+  };
+  const usersCell = (d) => {
+    const us = usersOf(d);
+    if (!us.length) return <span className="muted">—</span>;
+    return <span title={us.map((u) => u.name).join(', ')}>{us.length} – {us.slice(0, 3).map((u) => u.name.split(' (')[0]).join(', ')}{us.length > 3 ? '…' : ''}</span>;
+  };
+  return (
+    <>
+      <PageHead
+        title="Master · Departments" sub="Departments a user belongs to (picked in Profile → Create User) and suggested on Purchase Indents."
+        right={
+          <>
+            <ImportButtons
+              format={{ filename: 'departments-format.csv', required: ['Name'], headers: ['Name', 'Description'], sample: [['Production', 'Tube mill lines'], ['Maintenance', '']] }}
+              onImport={onImport}
+            />
+            <ExportButtons title="Departments" filename="departments" rows={list} columns={[['Name', (d) => d.name], ['Description', (d) => d.description], ['Users', (d) => usersOf(d).length]]} />
+            <button className="btn primary" onClick={() => setEdit('new')}><Ico name="add" />Add Department</button>
+          </>
+        }
+      />
+      <ImportMsg msg={msg} clear={() => setMsg(null)} />
+      <div className="card">
+        <DataTable
+          rows={list} empty="No departments."
+          columns={[
+            ['Department', (d) => <b>{d.name}</b>],
+            ['Description', (d) => dash(d.description)],
+            ['Users', usersCell],
+            actionsColumn((d) => setEdit(d.id), (d) => remove(d, `department ${d.name}`, 'Move those users to another department first.')),
+          ]}
+        />
+      </div>
+      {edit && <DeptModal dept={edit === 'new' ? null : list.find((d) => d.id === edit)} list={list} onClose={() => setEdit(null)}
+        onSave={(d, old) => (old ? updateRow('departments', old.id, d) : addRows('departments', [d]))} />}
+    </>
+  );
+}
+
+function DeptModal({ dept, list, onClose, onSave }) {
+  const [f, setF] = useState({ name: dept?.name || '', description: dept?.description || '' });
+  const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
+  const dup = list.some((d) => d.id !== dept?.id && lc(d.name) === lc(f.name));
+  const { input } = formFields(f, set, { name: dup ? 'Already exists' : 'Renaming updates every user in this department' });
+  const save = () => { onSave({ name: f.name.trim(), description: f.description.trim() }, dept); onClose(); };
+  return (
+    <Modal title={dept ? `Edit Department – ${dept.name}` : 'Add Department'} onClose={onClose}
+      footer={<ModalFooter onClose={onClose} onSave={save} disabled={!f.name.trim() || dup} />}>
+      <div className="form-grid">
+        {input('Department name *', 'name', { autoFocus: true, placeholder: 'e.g. Production' }, 2)}
+        {input('Description', 'description', {}, 2)}
       </div>
     </Modal>
   );
@@ -104,7 +175,7 @@ const VENDOR_CSV = [
 
 /** Master → Vendors: Customers (type 'Sales') and Suppliers (type 'Purchase') as tabs. */
 export function VendorsPage() {
-  const { state, user, addRows, deleteRow } = useStore();
+  const { state, addRows } = useStore();
   const [type, setType] = useState('Sales');
   const label = PARTY_LABEL[type];
   const [q, setQ] = useState('');
@@ -114,33 +185,25 @@ export function VendorsPage() {
   const rows = list
     .filter((v) => v.type === type)
     .filter((v) => !q || [v.name, v.contactName, v.mobile, v.gst, v.state].join(' ').toLowerCase().includes(q.toLowerCase()));
+  const remove = useSafeDelete('vendors', setMsg);
 
-  const remove = (v) => {
-    const used = impactOf('vendors', v, state);
-    if (used.length) return setMsg({ tone: 'danger', text: `Cannot delete ${v.name}: still used in ${used.join(', ')}.` });
-    if (confirm(`Delete ${label.toLowerCase()} ${v.name}?`)) { deleteRow('vendors', v.id); setMsg(null); }
-  };
   const importCsv = async (file) => {
-    const data = parseCsv(await readFileText(file));
-    const added = [];
-    const errors = [];
-    data.forEach((r, i) => {
+    const { added, errors } = importRows(parseCsv(await readFileText(file)), list, (r, pool) => {
       const f = blankVendor(type);
       VENDOR_CSV.forEach(([h, k]) => { if (r[h]) f[k] = r[h]; });
       f.tds = lc(f.tds) === 'yes' ? 'Yes' : 'No';
       f.gst = f.gst.toUpperCase();
       f.pan = f.pan.toUpperCase();
       const e = vendorErrors(f);
-      if ([...list, ...added].some((v) => v.type === type && lc(v.name) === lc(f.name))) e.name = 'Name already exists';
-      if (Object.keys(e).length) errors.push(`Row ${i + 2}: ${Object.values(e).join(', ')}`);
-      else added.push(f);
+      if (pool.some((v) => v.type === type && lc(v.name) === lc(f.name))) e.name = 'Name already exists';
+      return Object.keys(e).length ? Object.values(e).join(', ') : f;
     });
     if (added.length) addRows('vendors', added);
-    setMsg({ tone: errors.length ? 'warn' : 'ok', text: `${added.length} ${label.toLowerCase()}(s) imported.${errors.length ? ` ${errors.length} row(s) skipped – ${errors.slice(0, 5).join(' · ')}` : ''}` });
+    setMsg(importMessage(added.length, errors, label.toLowerCase()));
   };
 
   return (
-    <AdminOnly user={user}>
+    <>
       <PageHead
         title="Master · Vendors"
         sub={type === 'Sales'
@@ -155,8 +218,7 @@ export function VendorsPage() {
             <ExportButtons
               title={`${label}s`} filename={`${label.toLowerCase()}s`} rows={rows}
               columns={[
-                ['Name', (v) => v.name], ['Address', (v) => v.address], ['Mobile', (v) => v.mobile], ['Contact Name', (v) => v.contactName], ['GST', (v) => v.gst],
-                ['PAN', (v) => v.pan], ['Email', (v) => v.email], ['State', (v) => v.state], ['TDS', (v) => v.tds],
+                ...VENDOR_CSV.map(([h, k]) => [h, (v) => v[k]]),
                 ['Contact Persons', (v) => (v.contacts || []).map((c) => [c.name, c.mobile].filter(Boolean).join(' ')).join('; ')],
               ]}
             />
@@ -164,33 +226,27 @@ export function VendorsPage() {
           </>
         }
       />
-      <Msg msg={msg} clear={() => setMsg(null)} />
-      <div className="tabs">
-        {[['Sales', 'Customers (Sales)'], ['Purchase', 'Suppliers (Purchase)']].map(([k, l]) => (
-          <button key={k} className={type === k ? 'on' : ''} onClick={() => { setType(k); setMsg(null); }}>{l}<i>{list.filter((v) => v.type === k).length}</i></button>
-        ))}
-      </div>
+      <ImportMsg msg={msg} clear={() => setMsg(null)} />
+      <Tabs
+        value={type} onChange={(k) => { setType(k); setMsg(null); }}
+        tabs={[['Sales', 'Customers (Sales)'], ['Purchase', 'Suppliers (Purchase)']].map(([k, l]) => ({ key: k, label: l, count: list.filter((v) => v.type === k).length }))}
+      />
       <div className="card">
         <div className="toolbar"><input placeholder="Search name / contact / mobile / GST / state…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
-        {rows.length === 0 ? <Empty text={`No ${label.toLowerCase()}s.`} /> : (
-          <table className="tbl">
-            <thead><tr><th>Name</th><th>Contact</th><th>Mobile</th><th>GST</th><th>PAN</th><th>Email</th><th>State</th><th>TDS</th>{type === 'Purchase' && <th>Products</th>}<th /></tr></thead>
-            <tbody>
-              {rows.map((v) => (
-                <tr key={v.id}>
-                  <td><b>{v.name}</b><div className="muted clip">{v.address}</div></td>
-                  <td>{v.contactName || '—'}{v.contacts?.length > 0 && <div className="muted">+{v.contacts.length} more</div>}</td>
-                  <td>{v.mobile || '—'}</td><td>{v.gst || '—'}</td><td>{v.pan || '—'}</td><td>{v.email || '—'}</td><td>{v.state || '—'}</td><td>{v.tds}</td>
-                  {type === 'Purchase' && <td>{(state.items || []).filter((x) => x.vendorIds?.includes(v.id)).length || '—'}</td>}
-                  <td className="acts"><button className="btn sm" onClick={() => setEdit(v.id)}><Ico name="edit" />Edit</button><button className="btn sm danger" onClick={() => remove(v)}><Ico name="delete" />Delete</button></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
+        <DataTable
+          rows={rows} empty={`No ${label.toLowerCase()}s.`}
+          columns={[
+            ['Name', (v) => <><b>{v.name}</b><div className="muted clip">{v.address}</div></>],
+            ['Contact', (v) => <>{dash(v.contactName)}{v.contacts?.length > 0 && <div className="muted">+{v.contacts.length} more</div>}</>],
+            ['Mobile', (v) => dash(v.mobile)], ['GST', (v) => dash(v.gst)], ['PAN', (v) => dash(v.pan)],
+            ['Email', (v) => dash(v.email)], ['State', (v) => dash(v.state)], ['TDS', (v) => v.tds],
+            type === 'Purchase' && ['Products', (v) => dash((state.items || []).filter((x) => x.vendorIds?.includes(v.id)).length)],
+            actionsColumn((v) => setEdit(v.id), (v) => remove(v, `${label.toLowerCase()} ${v.name}`)),
+          ]}
+        />
       </div>
       {edit && <VendorModal type={type} vendor={edit === 'new' ? null : list.find((v) => v.id === edit)} onClose={() => setEdit(null)} />}
-    </AdminOnly>
+    </>
   );
 }
 
@@ -201,44 +257,36 @@ function VendorModal({ type, vendor, onClose }) {
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
   const err = vendorErrors(f);
   if ((state.vendors || []).some((v) => v.id !== vendor?.id && v.type === type && lc(v.name) === lc(f.name))) err.name = `A ${label.toLowerCase()} with this name already exists`;
+  const { input, select } = formFields(f, set, err);
   const setContact = (i, k, v) => set('contacts', f.contacts.map((c, x) => (x === i ? { ...c, [k]: v } : c)));
   const save = () => {
     const d = { ...f, type, name: f.name.trim(), gst: f.gst.trim().toUpperCase(), pan: f.pan.trim().toUpperCase(), contacts: f.contacts.filter((c) => c.name.trim()) };
     vendor ? updateRow('vendors', vendor.id, d) : addRows('vendors', [d]);
     onClose();
   };
-  const I = (label, k, props = {}, span = 1) => (
-    <Field label={label} span={span} hint={err[k]}><input value={f[k]} onChange={(e) => set(k, e.target.value)} {...props} /></Field>
-  );
   return (
     <Modal title={vendor ? `Edit ${label} – ${vendor.name}` : `Add ${label}`} wide onClose={onClose}
-      footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={Object.keys(err).length > 0} onClick={save}>Save {label}</button></>}>
+      footer={<ModalFooter onClose={onClose} onSave={save} disabled={Object.keys(err).length > 0} label={`Save ${label}`} />}>
       <div className="form-grid">
-        {I(`${label} Name *`, 'name')}
-        {I('Address', 'address', {}, 2)}
-        {I('Mobile (10 digits)', 'mobile', { inputMode: 'numeric', maxLength: 10 })}
-        {I('Contact Name', 'contactName')}
-        {I('GST (15 characters)', 'gst', { maxLength: 15 })}
-        {I('PAN (10 characters)', 'pan', { maxLength: 10 })}
-        {I('Email', 'email', { type: 'email' })}
-        {I('State', 'state')}
-        <Field label="TDS">
-          <select value={f.tds} onChange={(e) => set('tds', e.target.value)}><option>No</option><option>Yes</option></select>
-        </Field>
+        {input(`${label} Name *`, 'name')}
+        {input('Address', 'address', {}, 2)}
+        {input('Mobile (10 digits)', 'mobile', { inputMode: 'numeric', maxLength: 10 })}
+        {input('Contact Name', 'contactName')}
+        {input('GST (15 characters)', 'gst', { maxLength: 15 })}
+        {input('PAN (10 characters)', 'pan', { maxLength: 10 })}
+        {input('Email', 'email', { type: 'email' })}
+        {input('State', 'state')}
+        {select('TDS', 'tds', [['No', 'No'], ['Yes', 'Yes']])}
       </div>
       <h4>Contact Persons</h4>
       {f.contacts.length > 0 && (
-        <table className="tbl mini">
-          <thead><tr><th>Name *</th><th>Designation</th><th>Mobile</th><th>Email</th><th /></tr></thead>
-          <tbody>
-            {f.contacts.map((c, i) => (
-              <tr key={i}>
-                {['name', 'designation', 'mobile', 'email'].map((k) => <td key={k}><input value={c[k]} onChange={(e) => setContact(i, k, e.target.value)} /></td>)}
-                <td><button className="icon-btn" onClick={() => set('contacts', f.contacts.filter((_, x) => x !== i))}>✕</button></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <DataTable
+          mini rows={f.contacts.map((c, i) => ({ ...c, i }))}
+          columns={[
+            ...[['name', 'Name *'], ['designation', 'Designation'], ['mobile', 'Mobile'], ['email', 'Email']].map(([k, h]) => [h, (c) => <input value={c[k]} onChange={(e) => setContact(c.i, k, e.target.value)} />]),
+            ['', (c) => <button className="icon-btn" onClick={() => set('contacts', f.contacts.filter((_, x) => x !== c.i))}>✕</button>],
+          ]}
+        />
       )}
       <button className="btn sm" onClick={() => set('contacts', [...f.contacts, { name: '', designation: '', mobile: '', email: '' }])}><Ico name="add" />Add contact person</button>
     </Modal>
@@ -247,56 +295,51 @@ function VendorModal({ type, vendor, onClose }) {
 
 /* ═══════════ Payment Terms: Value (text) – add and delete only (no edit) ═══════════ */
 export function PaymentTermsPage() {
-  const { state, user, addRows, deleteRow } = useStore();
+  const { state, addRows, deleteRow } = useStore();
   const [value, setValue] = useState('');
   const [msg, setMsg] = useState(null);
   const list = state.paymentTerms || [];
   const dup = list.some((p) => lc(p.value) === lc(value));
   const usedBy = (p) => (state.orders || []).filter((o) => lc(o.paymentTerms) === lc(p.value)).length;
+  const onImport = (rows) => {
+    const { added, errors } = importRows(rows, list, (r, pool) => {
+      const v = String(r.Value || '').trim();
+      if (!v) return 'Value is blank';
+      if (pool.some((p) => lc(p.value) === lc(v))) return `"${v}" already exists`;
+      return { value: v };
+    });
+    if (added.length) addRows('paymentTerms', added);
+    setMsg(importMessage(added.length, errors, 'payment term'));
+  };
   return (
-    <AdminOnly user={user}>
+    <>
       <PageHead
         title="Master · Payment Terms" sub="Commercial terms and credit days, picked on the Sales Order. Terms can only be added or deleted (no edit)."
         right={
           <>
             <ImportButtons
               format={{ filename: 'payment-terms-format.csv', required: ['Value'], headers: ['Value'], sample: [['60 days credit'], ['50% advance, 50% on delivery']] }}
-              onImport={(rows) => {
-                const added = [];
-                const skipped = [];
-                rows.forEach((r) => {
-                  const v = String(r.Value || '').trim();
-                  if (!v || [...list, ...added].some((p) => lc(p.value) === lc(v))) skipped.push(v || '(blank)');
-                  else added.push({ value: v });
-                });
-                if (added.length) addRows('paymentTerms', added);
-                setMsg({ tone: skipped.length ? 'warn' : 'ok', text: `${added.length} payment term(s) imported.${skipped.length ? ` ${skipped.length} skipped (blank or already exists).` : ''}` });
-              }}
+              onImport={onImport}
             />
             <ExportButtons title="Payment Terms" filename="payment-terms" rows={list} columns={[['Value', (p) => p.value], ['Used on Sales Orders', usedBy]]} />
           </>
         }
       />
-      <Msg msg={msg} clear={() => setMsg(null)} />
+      <ImportMsg msg={msg} clear={() => setMsg(null)} />
       <div className="card">
         <div className="form-grid">
           <Field label="New Payment Term" hint={dup ? 'Already exists' : ''}><input value={value} onChange={(e) => setValue(e.target.value)} placeholder="e.g. 60 days credit" /></Field>
           <Field label="&nbsp;"><button className="btn primary" disabled={!value.trim() || dup} onClick={() => { addRows('paymentTerms', [{ value: value.trim() }]); setValue(''); }}><Ico name="add" />Add</button></Field>
         </div>
-        {list.length === 0 ? <Empty text="No payment terms." /> : (
-          <table className="tbl">
-            <thead><tr><th>Value</th><th>Used on Sales Orders</th><th /></tr></thead>
-            <tbody>
-              {list.map((p) => (
-                <tr key={p.id}>
-                  <td><b>{p.value}</b></td><td>{usedBy(p) || '—'}</td>
-                  <td className="acts"><button className="btn sm danger" onClick={() => confirm(`Delete payment term "${p.value}"? Orders already saved keep their text.`) && deleteRow('paymentTerms', p.id)}><Ico name="delete" />Delete</button></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
+        <DataTable
+          rows={list} empty="No payment terms."
+          columns={[
+            ['Value', (p) => <b>{p.value}</b>],
+            ['Used on Sales Orders', (p) => dash(usedBy(p))],
+            actionsColumn(null, (p) => confirm(`Delete payment term "${p.value}"? Orders already saved keep their text.`) && deleteRow('paymentTerms', p.id)),
+          ]}
+        />
       </div>
-    </AdminOnly>
+    </>
   );
 }

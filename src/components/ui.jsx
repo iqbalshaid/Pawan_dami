@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { STAGES, actOf, labelsFor, stageLabel, termsOf, termsText, weBearFreight } from '../data.js';
 
-export const fmtDT = (iso) =>
-  iso ? new Date(iso).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
+import { fmtDT } from './format.js';
+
+export { fmtDT }; // lives in format.js; still importable from here
 export const toLocalInput = (iso) => {
   const d = iso ? new Date(iso) : new Date();
   d.setMinutes(d.getMinutes() - d.getTimezoneOffset());

@@ -2,18 +2,27 @@ import React, { useState } from 'react';
 import Ico from '../components/Icon.jsx';
 import { useStore } from '../store.jsx';
 import { INDENT_STATUS, lineIsItem, orderProgress, termsText } from '../data.js';
-import { Empty, Field, Modal, PageHead, fmtDT } from '../components/ui.jsx';
+import { Empty, Field, Modal, PageHead } from '../components/ui.jsx';
+import DataTable from '../components/DataTable.jsx';
+import ModalFooter from '../components/ModalFooter.jsx';
+import Tabs from '../components/Tabs.jsx';
+import { fmtDT, fmtDate, inr, nowISO } from '../components/format.js';
 import { ExportButtons, ImportButtons, ImportMsg } from '../components/DataIO.jsx';
+import { importMessage } from '../components/importRows.js';
 
 // Sales → Sales Order (customer order, single page). Purchase → Indent → Approval → PO (three pages, below).
 // When creating an advice, party / items / rate can be filled from these records.
 export const OrderPage = () => <SalesOrderPage />;
 
-const fmtDate = (d) => (d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
-const inr = (n) => '₹ ' + Math.round(Number(n) || 0).toLocaleString('en-IN');
 const qtyOf = (o) => o.items.reduce((s, i) => s + Number(i.qty || 0), 0);
 const itemsText = (o) => o.items.map((i) => `${i.desc} ${i.size}`.trim()).join(', ') || '—';
 const today = () => new Date().toISOString().slice(0, 10);
+
+// Shared list cells / buttons of the order and indent tables
+const noCell = (o) => <><b>{o.no}</b><div className="muted">{fmtDate(o.date)}</div></>;
+const ViewBtn = ({ onClick }) => <button className="btn sm" onClick={onClick}><Ico name="view" />View</button>;
+const ActionBtn = ({ onClick }) => <button className="btn sm primary" onClick={onClick}><Ico name="action" />Action</button>;
+const EditBtn = ({ onClick }) => <button className="btn sm" onClick={onClick}><Ico name="edit" />Edit</button>;
 
 const Row = ({ k, v }) => (
   <div className="kv"><span>{k}</span><b>{v || '—'}</b></div>
@@ -110,10 +119,6 @@ function groupImport(rows, refCol, head, line) {
   });
   return { orders, errors };
 }
-const importResult = (orders, errors, what) => ({
-  tone: errors.length ? 'warn' : 'ok',
-  text: `${orders} ${what}(s) imported.${errors.length ? ` ${errors.length} skipped – ${errors.slice(0, 4).join(' · ')}${errors.length > 4 ? ' …' : ''}` : ''}`,
-});
 const lineErrors = (r) => {
   const e = [];
   if (!String(r.Item || '').trim()) e.push('Item is required');
@@ -179,37 +184,27 @@ export function OrderApprovalPage() {
           />
         }
       />
-      <div className="tabs">
-        {tabs.map((t) => (
-          <button key={t.key} className={t.key === tabKey ? 'on' : ''} onClick={() => setTabKey(t.key)}>
-            {t.label}<i>{all.filter(t.match).length}</i>
-          </button>
-        ))}
-      </div>
+      <Tabs value={tabKey} onChange={setTabKey} tabs={tabs.map((t) => ({ ...t, count: all.filter(t.match).length }))} />
       <div className="card">
-        {rows.length === 0 ? <Empty text="No orders found." /> : (
-          <table className="tbl">
-            <thead><tr><th>SO No.</th><th>Customer</th><th>Material</th><th>Qty</th><th>Value</th><th>Payment Terms</th><th>Created By</th><th>Status</th><th /></tr></thead>
-            <tbody>
-              {rows.map((o) => (
-                <tr key={o.id}>
-                  <td><b>{o.no}</b><div className="muted">{fmtDate(o.date)}</div></td>
-                  <td>{o.party}</td>
-                  <td className="clip">{itemsText(o)}</td>
-                  <td>{qtyOf(o)} MT</td>
-                  <td>{inr(o.items.reduce((s, i) => s + i.qty * i.rate, 0))}</td>
-                  <td>{o.paymentTerms || '—'}</td>
-                  <td>{o.by}</td>
-                  <td><SoBadge o={o} p={orderProgress(o, state.advices)} /></td>
-                  <td className="acts">
-                    <button className="btn sm" onClick={() => setView({ id: o.id, act: false })}><Ico name="view" />View</button>{' '}
-                    {canAct && <button className="btn sm primary" onClick={() => setView({ id: o.id, act: true })}><Ico name="action" />Action</button>}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
+        <DataTable
+          rows={rows} empty="No orders found."
+          columns={[
+            ['SO No.', noCell],
+            ['Customer', (o) => o.party],
+            ['Material', itemsText, 'clip'],
+            ['Qty', (o) => `${qtyOf(o)} MT`],
+            ['Value', (o) => inr(o.items.reduce((s, i) => s + i.qty * i.rate, 0))],
+            ['Payment Terms', (o) => o.paymentTerms || '—'],
+            ['Created By', (o) => o.by],
+            ['Status', (o) => <SoBadge o={o} p={orderProgress(o, state.advices)} />],
+            ['', (o) => (
+              <>
+                <ViewBtn onClick={() => setView({ id: o.id, act: false })} />{' '}
+                {canAct && <ActionBtn onClick={() => setView({ id: o.id, act: true })} />}
+              </>
+            ), 'acts'],
+          ]}
+        />
       </div>
       {sel && <SalesOrderView o={sel} approve={view.act} onClose={() => setView(null)} />}
     </>
@@ -266,7 +261,7 @@ function SalesOrderPage() {
                     data: { desc: String(r.Item || '').trim(), size: String(r.Size || '').trim(), grade: String(r.Grade || '').trim(), qty: Number(numCell(r['Qty (MT)'])) || 0, rate: Number(numCell(r.Rate)) || 0 },
                   }));
                   if (orders.length) createOrders('sales', orders);
-                  setMsg(importResult(orders.length, errors, 'Sales Order'));
+                  setMsg(importMessage(orders.length, errors, 'Sales Order'));
                 }} />
               </>
             )}
@@ -286,32 +281,25 @@ function SalesOrderPage() {
       <ImportMsg msg={msg} clear={() => setMsg(null)} />
       <div className="card">
         <div className="toolbar"><input placeholder="Search SO no. / customer / item…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
-        {rows.length === 0 ? <Empty text="No Sales Orders found." /> : (
-          <table className="tbl">
-            <thead><tr><th>SO No.</th><th>Customer</th><th>Material</th><th>Order Qty</th><th>Advice Qty</th><th>Dispatched</th><th>Delivery By</th><th>Status</th><th /></tr></thead>
-            <tbody>
-              {rows.map((o) => {
-                const p = orderProgress(o, state.advices);
-                return (
-                  <tr key={o.id}>
-                    <td><b>{o.no}</b><div className="muted">{fmtDate(o.date)}</div></td>
-                    <td>{o.party}</td>
-                    <td className="clip">{itemsText(o)}</td>
-                    <td>{p.ordered} MT</td>
-                    <td>{p.planned} MT</td>
-                    <td>{p.dispatched} MT</td>
-                    <td>{fmtDate(o.deliveryDate)}</td>
-                    <td><SoBadge o={o} p={p} /></td>
-                    <td className="acts">
-                      <button className="btn sm" onClick={() => setView(o.id)}><Ico name="view" />View</button>
-                      {canEditOrder(o) && can('sales', 'order', 'create') && <button className="btn sm" onClick={() => setEditing(o.id)}><Ico name="edit" />Edit</button>}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        )}
+        <DataTable
+          rows={rows.map((o) => ({ ...o, p: orderProgress(o, state.advices) }))} empty="No Sales Orders found."
+          columns={[
+            ['SO No.', noCell],
+            ['Customer', (o) => o.party],
+            ['Material', itemsText, 'clip'],
+            ['Order Qty', (o) => `${o.p.ordered} MT`],
+            ['Advice Qty', (o) => `${o.p.planned} MT`],
+            ['Dispatched', (o) => `${o.p.dispatched} MT`],
+            ['Delivery By', (o) => fmtDate(o.deliveryDate)],
+            ['Status', (o) => <SoBadge o={o} p={o.p} />],
+            ['', (o) => (
+              <>
+                <ViewBtn onClick={() => setView(o.id)} />
+                {canEditOrder(o) && can('sales', 'order', 'create') && <EditBtn onClick={() => setEditing(o.id)} />}
+              </>
+            ), 'acts'],
+          ]}
+        />
       </div>
       {sel && <SalesOrderView o={sel} onClose={() => setView(null)} />}
       {creating && <SalesOrderForm onClose={() => setCreating(false)} />}
@@ -421,7 +409,7 @@ function SalesOrderForm({ onClose, order }) {
 
   return (
     <Modal title={order ? `Edit Sales Order – ${order.no}` : 'Create Sales Order'} wide onClose={onClose}
-      footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!valid} onClick={save}>{order ? 'Save Changes' : 'Save Sales Order'}</button></>}>
+      footer={<ModalFooter onClose={onClose} onSave={save} disabled={!valid} label={order ? 'Save Changes' : 'Save Sales Order'} />}>
       <p className="muted">{order ? 'After saving, the order goes to Order Approval again.' : 'The SO number is generated automatically on save. After saving, the order goes to Order Approval.'}</p>
       <h4>1. Customer Details</h4>
       <div className="form-grid">
@@ -476,6 +464,11 @@ function SalesOrderForm({ onClose, order }) {
 
 const PRIORITIES = ['Normal', 'Urgent'];
 
+function IndentStatus({ o }) {
+  const st = INDENT_STATUS[o.status];
+  return <span className={`badge ${st.tone}`}>{st.label}</span>;
+}
+
 // Purchase paperwork is three pages, one step each (like the truck flow):
 //   Purchase Indent (create + list) → Indent Approval → Purchase Order
 export const IndentPage = () => (
@@ -515,7 +508,7 @@ function IndentQueue({ title, subtitle, create, step, tabs }) {
   const [tabKey, setTabKey] = useState(tabs?.[0].key);
   const all = state.orders.filter((o) => o.type === 'purchase');
   const tab = tabs?.find((t) => t.key === tabKey);
-  const inTab = (t, o) => t.statuses.includes(o.status);
+  const inTab = (t, o) => t.statuses.includes(o.status) && (!t.filter || t.filter(o));
   const rows = tab ? all.filter((o) => inTab(tab, o)) : all;
   const canAct = step && tab?.pending && can('purchase', step, 'action');
   const sel = view && state.orders.find((o) => o.id === view.id);
@@ -550,7 +543,7 @@ function IndentQueue({ title, subtitle, create, step, tabs }) {
                     data: { desc: String(r.Item || '').trim(), size: String(r.Size || '').trim(), grade: String(r.Grade || '').trim(), qty: Number(numCell(r['Qty (MT)'])) || 0 },
                   }));
                   if (orders.length) createOrders('purchase', orders);
-                  setMsg(importResult(orders.length, errors, 'Indent'));
+                  setMsg(importMessage(orders.length, errors, 'Indent'));
                 }} />
               </>
             )}
@@ -567,41 +560,29 @@ function IndentQueue({ title, subtitle, create, step, tabs }) {
         }
       />
       <ImportMsg msg={msg} clear={() => setMsg(null)} />
-      {tabs && (
-        <div className="tabs">
-          {tabs.map((t) => (
-            <button key={t.key} className={t.key === tabKey ? 'on' : ''} onClick={() => setTabKey(t.key)}>
-              {t.label}<i>{all.filter((o) => inTab(t, o)).length}</i>
-            </button>
-          ))}
-        </div>
-      )}
+      {tabs && <Tabs value={tabKey} onChange={setTabKey} tabs={tabs.map((t) => ({ ...t, count: all.filter((o) => inTab(t, o)).length }))} />}
       <div className="card">
-        {rows.length === 0 ? <Empty text="No indents found." /> : (
-          <table className="tbl">
-            <thead><tr><th>Indent No.</th><th>Department</th><th>Indented By</th><th>Material</th><th>Qty</th><th>Required By</th><th>Priority</th><th>PO No.</th><th>Status</th><th /></tr></thead>
-            <tbody>
-              {rows.map((o) => (
-                <tr key={o.id}>
-                  <td><b>{o.no}</b><div className="muted">{fmtDate(o.date)}</div></td>
-                  <td>{o.dept}</td>
-                  <td>{o.by}</td>
-                  <td className="clip">{itemsText(o)}</td>
-                  <td>{qtyOf(o)} MT</td>
-                  <td>{fmtDate(o.requiredBy)}</td>
-                  <td>{o.priority === 'Urgent' ? <span className="badge amber">Urgent</span> : 'Normal'}</td>
-                  <td>{o.po?.no || <span className="muted">—</span>}</td>
-                  <td><span className={`badge ${INDENT_STATUS[o.status].tone}`}>{INDENT_STATUS[o.status].label}</span></td>
-                  <td className="acts">
-                    <button className="btn sm" onClick={() => setView({ id: o.id, act: null })}><Ico name="view" />View</button>{' '}
-                    {canAct && <button className="btn sm primary" onClick={() => setView({ id: o.id, act: step })}><Ico name="action" />Action</button>}
-                    {create && canEditOrder(o) && can('purchase', 'indent', 'create') && <button className="btn sm" onClick={() => setEditing(o.id)}><Ico name="edit" />Edit</button>}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
+        <DataTable
+          rows={rows} empty="No indents found."
+          columns={[
+            ['Indent No.', noCell],
+            ['Department', (o) => o.dept],
+            ['Indented By', (o) => o.by],
+            ['Material', itemsText, 'clip'],
+            ['Qty', (o) => `${qtyOf(o)} MT`],
+            ['Required By', (o) => fmtDate(o.requiredBy)],
+            ['Priority', (o) => (o.priority === 'Urgent' ? <span className="badge amber">Urgent</span> : 'Normal')],
+            ['PO No.', (o) => o.po?.no || <span className="muted">—</span>],
+            ['Status', (o) => <IndentStatus o={o} />],
+            ['', (o) => (
+              <>
+                <ViewBtn onClick={() => setView({ id: o.id, act: null })} />{' '}
+                {canAct && <ActionBtn onClick={() => setView({ id: o.id, act: step })} />}
+                {create && canEditOrder(o) && can('purchase', 'indent', 'create') && <EditBtn onClick={() => setEditing(o.id)} />}
+              </>
+            ), 'acts'],
+          ]}
+        />
       </div>
       {sel && <IndentView o={sel} act={view.act} onClose={() => setView(null)} />}
       {creating && <IndentForm onClose={() => setCreating(false)} />}
@@ -617,9 +598,9 @@ function IndentView({ o, act, onClose }) {
   const makingPo = act === 'po' && o.status === 'approved';
   const [remark, setRemark] = useState('');
   const [po, setPo] = useState({ no: '', supplier: '', acName: '', rate: '', freightTerms: 'for' });
-  const now = () => new Date().toISOString();
-  const decide = (status) => { updateOrder(o.id, { status, approval: { by: user.name, time: now(), remark } }); onClose(); };
-  const savePo = () => { updateOrder(o.id, { status: 'po', po: { ...po, rate: Number(po.rate) || 0, by: user.name, time: now() } }); onClose(); };
+  const decide = (status) => { updateOrder(o.id, { status, approval: { by: user.name, time: nowISO(), remark } }); onClose(); };
+  const savePo = () => { updateOrder(o.id, { status: 'po', po: { ...po, rate: Number(po.rate) || 0, by: user.name, time: nowISO() } }); onClose(); };
+  // advices made against this indent's PO
   const advices = state.advices.filter((a) => a.type === 'purchase' && o.po?.no && a.orderRef === o.po.no);
 
   return (
@@ -695,7 +676,7 @@ function IndentView({ o, act, onClose }) {
 
 /** `order` given = edit that indent (allowed while pending / rejected; saving sends it back for approval). */
 function IndentForm({ onClose, order }) {
-  const { createOrder, updateOrder, user } = useStore();
+  const { createOrder, updateOrder, user, state } = useStore();
   const [f, setF] = useState(() => order
     ? {
         date: order.date || today(), dept: order.dept || '', requiredBy: order.requiredBy || '', priority: order.priority || 'Normal',
@@ -710,8 +691,11 @@ function IndentForm({ onClose, order }) {
   const valid = f.dept && f.requiredBy && f.items.every((i) => i.desc && Number(i.qty) > 0);
   const save = () => {
     const items = f.items.map(({ rate, ...i }) => ({ ...i, qty: Number(i.qty) || 0 }));
-    if (order) updateOrder(order.id, { ...f, items, status: 'pending', approval: undefined, editedBy: user.name, editedAt: new Date().toISOString() });
-    else createOrder('purchase', { ...f, by: user.name, status: 'pending', items });
+    const time = new Date().toISOString();
+    // every indent (Normal or Urgent) goes for approval
+    const flow = { status: 'pending', approval: undefined, urgent: undefined };
+    if (order) updateOrder(order.id, { ...f, items, ...flow, editedBy: user.name, editedAt: time });
+    else createOrder('purchase', { ...f, by: user.name, items, ...flow });
     onClose();
   };
   const I = (label, value, onChange, props = {}, span = 1) => (
@@ -720,13 +704,14 @@ function IndentForm({ onClose, order }) {
 
   return (
     <Modal title={order ? `Edit Purchase Indent – ${order.no}` : 'Create Purchase Indent'} wide onClose={onClose}
-      footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!valid} onClick={save}>{order ? 'Save Changes' : 'Submit Indent'}</button></>}>
+      footer={<ModalFooter onClose={onClose} onSave={save} disabled={!valid} label={order ? 'Save Changes' : 'Submit Indent'} />}>
       <p className="muted">{order ? 'After saving, the indent goes for approval again.' : 'The indent number is generated automatically. After submitting, it goes for approval.'}</p>
       <h4>1. Indent Details</h4>
       <div className="form-grid">
         {I('Indent Date *', f.date, (v) => set('date', v), { type: 'date' })}
         <Field label="Indented By"><input value={user.name} disabled /></Field>
-        {I('Department *', f.dept, (v) => set('dept', v), { placeholder: 'Production / Store / Maintenance…' })}
+        {I('Department *', f.dept, (v) => set('dept', v), { placeholder: 'Production / Store / Maintenance…', list: 'indent-depts' })}
+        <datalist id="indent-depts">{(state.departments || []).map((d) => <option key={d.id} value={d.name} />)}</datalist>
         {I('Required By *', f.requiredBy, (v) => set('requiredBy', v), { type: 'date' })}
         <Field label="Priority">
           <select value={f.priority} onChange={(e) => set('priority', e.target.value)}>

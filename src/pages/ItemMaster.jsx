@@ -2,9 +2,16 @@ import React, { useState } from 'react';
 import Ico from '../components/Icon.jsx';
 import { useStore } from '../store.jsx';
 import { ITEM_CATEGORIES, blankItem, impactOf, itemErrors, nextSku } from '../data.js';
-import { Empty, Field, Modal, PageHead } from '../components/ui.jsx';
-import { ExportButtons, ImportButtons } from '../components/DataIO.jsx';
+import { Field, Modal, PageHead } from '../components/ui.jsx';
+import DataTable, { actionsColumn } from '../components/DataTable.jsx';
+import ModalFooter from '../components/ModalFooter.jsx';
+import Tabs from '../components/Tabs.jsx';
+import formFields from '../components/formFields.jsx';
+import { lc } from '../components/format.js';
+import { ExportButtons, ImportButtons, ImportMsg } from '../components/DataIO.jsx';
+import { importMessage, importRows } from '../components/importRows.js';
 import { downloadCsv, parseCsv, readFileText } from '../components/csv.js';
+import useSafeDelete from '../components/useSafeDelete.js';
 
 // CSV columns for Products import / template (header → field).
 const CSV_COLS = [
@@ -15,11 +22,10 @@ const CSV_COLS = [
 // Sales products start as Finished Goods, Purchase products as Raw Material.
 const newItem = (use) => ({ ...blankItem(), use, category: use === 'purchase' ? 'Raw Material' : 'Finished Goods' });
 const num = (v) => (v === '' || v == null ? '' : Number(v));
-const lc = (s) => String(s || '').trim().toLowerCase();
 
 /** Master → Products: Sales products (what we sell) and Purchase products (what we buy) as tabs, with reorder levels. */
 export default function ItemMaster() {
-  const { state, user, updateRow, deleteRow, addRows } = useStore();
+  const { state, updateRow, addRows } = useStore();
   const [q, setQ] = useState('');
   const [use, setUse] = useState('sales'); // tab: 'sales' | 'purchase'
   const [type, setType] = useState(''); // Item Type filter ('' = all)
@@ -27,7 +33,6 @@ export default function ItemMaster() {
   const [edit, setEdit] = useState(null); // null | 'new' | item id
   const [heads, setHeads] = useState(false);
   const [msg, setMsg] = useState(null); // { tone, text } after import / blocked delete
-  if (user.role !== 'admin') return <div className="alert">Only the admin can view the Products page.</div>;
 
   const items = state.items || [];
   const vendorName = (id) => state.vendors?.find((v) => v.id === id)?.name;
@@ -37,17 +42,10 @@ export default function ItemMaster() {
     .filter((x) => !type || x.category === type)
     .filter((x) => !q || [x.code, x.name, x.size, x.grade, x.category, x.hsn, headName(x.groupHead)].join(' ').toLowerCase().includes(q.toLowerCase()));
 
-  const remove = (x) => {
-    const used = impactOf('items', x, state);
-    if (used.length) return setMsg({ tone: 'danger', text: `Cannot delete ${x.code} – ${x.name}: still used in ${used.join(', ')}. Make it inactive instead.` });
-    if (confirm(`Delete product ${x.code} – ${x.name}?`)) { deleteRow('items', x.id); setMsg(null); }
-  };
+  const remove = useSafeDelete('items', setMsg);
 
   const importCsv = async (file) => {
-    const data = parseCsv(await readFileText(file));
-    const added = [];
-    const errors = [];
-    data.forEach((r, i) => {
+    const { added, errors } = importRows(parseCsv(await readFileText(file)), items, (r, pool) => {
       const f = newItem(use);
       CSV_COLS.forEach(([h, k]) => { if (r[h] != null && r[h] !== '') f[k] = r[h]; });
       f.kind = lc(f.kind).startsWith('serv') ? 'service' : 'item';
@@ -57,18 +55,13 @@ export default function ItemMaster() {
       f.uom = state.uoms?.find((u) => lc(u.abbr) === lc(f.uom) || lc(u.name) === lc(f.uom))?.abbr || f.uom;
       ['rate', 'openingStock', 'moq', 'minStock', 'maxStock'].forEach((k) => (f[k] = num(f[k])));
       f.gstPct = Number(f.gstPct) || 0;
-      const pool = [...items, ...added];
       if (!String(f.code).trim()) f.code = nextSku(pool, f.category);
       f.code = String(f.code).trim().toUpperCase();
       const e = itemErrors(f, pool, null);
-      if (Object.keys(e).length) errors.push(`Row ${i + 2}: ${Object.values(e).join(', ')}`);
-      else added.push(f);
+      return Object.keys(e).length ? Object.values(e).join(', ') : f;
     });
     if (added.length) addRows('items', added);
-    setMsg({
-      tone: errors.length ? 'warn' : 'ok',
-      text: `${added.length} product(s) imported.${errors.length ? ` ${errors.length} row(s) skipped – ${errors.slice(0, 5).join(' · ')}${errors.length > 5 ? ' …' : ''}` : ''}`,
-    });
+    setMsg(importMessage(added.length, errors, 'product'));
   };
 
   return (
@@ -99,12 +92,11 @@ export default function ItemMaster() {
           </>
         }
       />
-      {msg && <div className={`alert ${msg.tone}`} onClick={() => setMsg(null)} title="Click to close">{msg.text}</div>}
-      <div className="tabs">
-        {[['sales', 'Sales Products'], ['purchase', 'Purchase Products']].map(([k, l]) => (
-          <button key={k} className={use === k ? 'on' : ''} onClick={() => { setUse(k); setType(''); setMsg(null); }}>{l}<i>{items.filter((x) => x.use === k).length}</i></button>
-        ))}
-      </div>
+      <ImportMsg msg={msg} clear={() => setMsg(null)} />
+      <Tabs
+        value={use} onChange={(k) => { setUse(k); setType(''); setMsg(null); }}
+        tabs={[['sales', 'Sales Products'], ['purchase', 'Purchase Products']].map(([k, l]) => ({ key: k, label: l, count: items.filter((x) => x.use === k).length }))}
+      />
       <div className="card">
         <div className="toolbar" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <input placeholder="Search SKU / name / size / grade / group head / HSN…" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -117,33 +109,23 @@ export default function ItemMaster() {
             })}
           </select>
         </div>
-        {rows.length === 0 ? <Empty text="No products." /> : (
-          <table className="tbl">
-            <thead>
-              <tr>
-                <th>SKU</th><th>Name</th><th>Size / Grade</th><th>Item Type</th><th>Group Head</th><th>Unit</th><th>Price (₹)</th>
-                <th>Opening Qty</th><th>MOQ</th><th>Safety Stock</th><th>Max Level</th>{purchase && <th>Suppliers</th>}<th>Active</th><th />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((x) => (
-                <tr key={x.id} style={x.active ? undefined : { opacity: 0.5 }}>
-                  <td><b>{x.code}</b>{x.kind === 'service' && <div className="muted">Service</div>}</td>
-                  <td>{x.name}</td><td>{x.size}{x.grade && <div className="muted">{x.grade}</div>}</td>
-                  <td>{x.category}</td><td>{headName(x.groupHead) || '—'}</td>
-                  <td>{x.uom}</td><td>{x.rate ? Number(x.rate).toLocaleString('en-IN') : '—'}</td>
-                  <td>{x.openingStock || 0}</td><td>{x.moq || '—'}</td><td>{x.minStock || '—'}</td><td>{x.maxStock || '—'}</td>
-                  {purchase && <td className="clip">{(x.vendorIds || []).map(vendorName).filter(Boolean).join(', ') || '—'}</td>}
-                  <td><input type="checkbox" checked={!!x.active} onChange={(e) => updateRow('items', x.id, { active: e.target.checked })} /></td>
-                  <td className="acts">
-                    <button className="btn sm" onClick={() => setEdit(x.id)}><Ico name="edit" />Edit</button>
-                    <button className="btn sm danger" onClick={() => remove(x)}><Ico name="delete" />Delete</button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
+        <DataTable
+          rows={rows} empty="No products." rowStyle={(x) => (x.active ? undefined : { opacity: 0.5 })}
+          columns={[
+            ['SKU', (x) => <><b>{x.code}</b>{x.kind === 'service' && <div className="muted">Service</div>}</>],
+            ['Name', (x) => x.name],
+            ['Size / Grade', (x) => <>{x.size}{x.grade && <div className="muted">{x.grade}</div>}</>],
+            ['Item Type', (x) => x.category],
+            ['Group Head', (x) => headName(x.groupHead) || '—'],
+            ['Unit', (x) => x.uom],
+            ['Price (₹)', (x) => (x.rate ? Number(x.rate).toLocaleString('en-IN') : '—')],
+            ['Opening Qty', (x) => x.openingStock || 0],
+            ['MOQ', (x) => x.moq || '—'], ['Safety Stock', (x) => x.minStock || '—'], ['Max Level', (x) => x.maxStock || '—'],
+            purchase && ['Suppliers', (x) => (x.vendorIds || []).map(vendorName).filter(Boolean).join(', ') || '—', 'clip'],
+            ['Active', (x) => <input type="checkbox" checked={!!x.active} onChange={(e) => updateRow('items', x.id, { active: e.target.checked })} />],
+            actionsColumn((x) => setEdit(x.id), (x) => remove(x, `product ${x.code} – ${x.name}`, 'Make it inactive instead.')),
+          ]}
+        />
       </div>
       {edit && <ItemModal use={use} item={edit === 'new' ? null : items.find((x) => x.id === edit)} onClose={() => setEdit(null)} />}
       {heads && <GroupHeadsModal onClose={() => setHeads(false)} />}
@@ -169,19 +151,10 @@ function ItemModal({ use, item, onClose }) {
     item ? updateRow('items', item.id, data) : addRows('items', [data]);
     onClose();
   };
-  const I = (label, k, props = {}, span = 1) => (
-    <Field label={label} span={span} hint={err[k]}><input value={f[k]} onChange={(e) => set(k, e.target.value)} {...props} /></Field>
-  );
-  const S = (label, k, options, hint) => (
-    <Field label={label} hint={err[k] || hint}>
-      <select value={f[k]} onChange={(e) => set(k, e.target.value)}>
-        {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-      </select>
-    </Field>
-  );
+  const { input: I, select: S } = formFields(f, set, err);
   return (
     <Modal title={item ? `Edit ${purchase ? 'Purchase' : 'Sales'} Product – ${item.code}` : `Add ${purchase ? 'Purchase' : 'Sales'} Product`} wide onClose={onClose}
-      footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={Object.keys(err).length > 0} onClick={save}>Save Product</button></>}>
+      footer={<ModalFooter onClose={onClose} onSave={save} disabled={Object.keys(err).length > 0} label="Save Product" />}>
       <h4>1. Product Details</h4>
       <div className="form-grid">
         {I('Name * (2–100 characters)', 'name', { placeholder: 'e.g. MS Square Tube', maxLength: 100 })}
@@ -233,32 +206,27 @@ function ItemModal({ use, item, onClose }) {
 
 /** Product group heads – add / delete (delete is blocked while a product uses it). */
 function GroupHeadsModal({ onClose }) {
-  const { state, addRows, deleteRow } = useStore();
+  const { state, addRows } = useStore();
   const [name, setName] = useState('');
-  const [msg, setMsg] = useState('');
+  const [msg, setMsg] = useState(null);
   const list = state.groupHeads || [];
   const dup = list.some((g) => lc(g.name) === lc(name));
+  const remove = useSafeDelete('groupHeads', setMsg);
   return (
     <Modal title="Product Group Heads" onClose={onClose} footer={<button className="btn" onClick={onClose}>Close</button>}>
       <div className="form-grid">
         <Field label="New Group Head" hint={dup ? 'Already exists' : ''}><input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. MS Pipes" /></Field>
         <Field label="&nbsp;"><button className="btn primary" disabled={!name.trim() || dup} onClick={() => { addRows('groupHeads', [{ name: name.trim() }]); setName(''); }}><Ico name="add" />Add</button></Field>
       </div>
-      {msg && <div className="alert danger">{msg}</div>}
-      <table className="tbl mini">
-        <thead><tr><th>Group Head</th><th>Products</th><th /></tr></thead>
-        <tbody>
-          {list.map((g) => {
-            const used = impactOf('groupHeads', g, state);
-            return (
-              <tr key={g.id}>
-                <td>{g.name}</td><td>{used[0] || '—'}</td>
-                <td><button className="btn sm danger" onClick={() => (used.length ? setMsg(`Cannot delete "${g.name}" – used by ${used.join(', ')}.`) : (deleteRow('groupHeads', g.id), setMsg('')))}><Ico name="delete" />Delete</button></td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+      <ImportMsg msg={msg} clear={() => setMsg(null)} />
+      <DataTable
+        mini rows={list}
+        columns={[
+          ['Group Head', (g) => g.name],
+          ['Products', (g) => impactOf('groupHeads', g, state)[0] || '—'],
+          actionsColumn(null, (g) => remove(g, `"${g.name}"`)),
+        ]}
+      />
     </Modal>
   );
 }

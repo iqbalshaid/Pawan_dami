@@ -151,6 +151,6 @@ export function ImportButtons({ format, onFormat, onImport, onFile }) {
   );
 }
 
-/** Small closable message line used after an import. */
+/** Small closable message line ({ tone, text }) – after an import, a blocked delete … */
 export const ImportMsg = ({ msg, clear }) =>
   msg ? <div className={`alert ${msg.tone}`} onClick={clear} title="Click to close">{msg.text}</div> : null;

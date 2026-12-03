@@ -3,10 +3,34 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Pawan Putra Tubes – Dispatch System</title>
+    <title>Pawan Putra Tubes</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!-- Splash: the logo shows at once while the app loads (styles inline so it appears before the JS / CSS bundle). -->
+    <style>
+      #splash { position: fixed; inset: 0; z-index: 9999; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: #fff; transition: opacity .4s ease; }
+      #splash img { width: 300px; height: 140px; object-fit: cover; mix-blend-mode: multiply; animation: splash-in .6s ease both; }
+      #splash .bar { width: 140px; height: 4px; border-radius: 4px; background: #f1e4dc; overflow: hidden; }
+      #splash .bar i { display: block; width: 40%; height: 100%; background: #c2410c; border-radius: 4px; animation: splash-bar 1s ease-in-out infinite; }
+      #splash.hide { opacity: 0; pointer-events: none; }
+      @keyframes splash-in { from { opacity: 0; transform: scale(.9); } to { opacity: 1; transform: none; } }
+      @keyframes splash-bar { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+    </style>
   </head>
   <body>
+    <div id="splash"><img src="/logo.jpg" alt="Pawan Putra Tubes" /><div class="bar"><i></i></div></div>
     <div id="root"></div>
+    <script>
+      // Called by main.jsx once the app has rendered; keeps the logo up for at least ~1 s.
+      window.__splashStart = Date.now();
+      window.hideSplash = function () {
+        var el = document.getElementById('splash');
+        if (!el) return;
+        setTimeout(function () {
+          el.classList.add('hide');
+          setTimeout(function () { el.remove(); }, 450);
+        }, Math.max(0, 1000 - (Date.now() - window.__splashStart)));
+      };
+    </script>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

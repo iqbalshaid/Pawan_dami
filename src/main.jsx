@@ -12,3 +12,5 @@ createRoot(document.getElementById('root')).render(
     </StoreProvider>
   </BrowserRouter>
 );
+// app is on screen – fade out the logo splash from index.html
+requestAnimationFrame(() => window.hideSplash?.());
