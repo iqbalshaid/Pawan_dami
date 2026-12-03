@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useStore } from '../store.jsx';
 import { STAGES, SUBSYSTEMS, actOf, moduleAt, slugOf, stageLabel, stagesFor, stepTat, tatRulesOf } from '../data.js';
-import { Badge, Empty, fmtDT, plannedTotal, statusText } from '../components/ui.jsx';
+import { AdviceSummary, Badge, Empty, Modal, Timeline, fmtDT, plannedTotal, statusText } from '../components/ui.jsx';
+import Ico from '../components/Icon.jsx';
 import { ExportButtons } from '../components/DataIO.jsx';
 
 const ACTION_TEXT = (a) => ({
@@ -163,6 +164,7 @@ function Pipeline({ sub, list, can, canSee }) {
 
 export default function Dashboard() {
   const { state, user, can } = useStore();
+  const [viewId, setViewId] = useState(null); // truck opened from Recent activity
   // The dashboard only shows what this user has access to: a truck is visible if they can open
   // the page that handles it at its current stage (released trucks → Gate-Out page), or they can
   // see that subsystem's Advice list (which lists every truck).
@@ -199,6 +201,8 @@ export default function Dashboard() {
     add(a.gateOut?.time, 'Gate-Out done', a.gateOut?.by);
   });
   events.sort((x, y) => new Date(y.t) - new Date(x.t));
+
+  const viewing = viewId && adv.find((a) => a.id === viewId);
 
   const hour = new Date().getHours();
   const greet = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
@@ -263,6 +267,7 @@ export default function Dashboard() {
                     <b>{e.text}</b> <span className="truck sm">{e.a.transport.vehicle}</span>
                     <div className="muted">{e.a.no} · {fmtDT(e.t)}{e.by ? ` · ${e.by}` : ''}</div>
                   </div>
+                  <button className="btn sm" onClick={() => setViewId(e.a.id)}><Ico name="view" />View</button>
                 </li>
               ))}
             </ul>
@@ -275,6 +280,14 @@ export default function Dashboard() {
           <Pipeline key={s.key} sub={s} list={adv.filter((a) => a.type === s.key)} can={can} canSee={canSee} />
         ))}
       </div>
+
+      {viewing && (
+        <Modal title={`${viewing.no} – Details`} wide onClose={() => setViewId(null)}>
+          <AdviceSummary a={viewing} />
+          <h4>Progress</h4>
+          <Timeline a={viewing} />
+        </Modal>
+      )}
 
       <div className="card">
         <div className="card-title">

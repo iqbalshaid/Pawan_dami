@@ -164,7 +164,9 @@ input[type=checkbox] { width: auto; }
 .work .stripe { width: 3px; align-self: stretch; border-radius: 3px; flex-shrink: 0; background: var(--gray); }
 .work .stripe.tone-gray { background: var(--gray); } .work .stripe.tone-blue { background: var(--blue); } .work .stripe.tone-amber { background: var(--amber); }
 .work .stripe.tone-purple { background: var(--purple); } .work .stripe.tone-indigo { background: var(--indigo); } .work .stripe.tone-teal { background: var(--teal); }
-.feed li { display: flex; gap: 10px; padding: 9px 2px; border-bottom: 1px solid var(--line); }
+.feed li { display: flex; align-items: center; gap: 10px; padding: 9px 2px; border-bottom: 1px solid var(--line); }
+.feed li > div { flex: 1; min-width: 0; }
+.feed li .btn { flex-shrink: 0; }
 .fd { width: 8px; height: 8px; border-radius: 50%; margin-top: 7px; flex-shrink: 0; background: var(--brand); }
 .fd.purchase { background: var(--blue); }
 
