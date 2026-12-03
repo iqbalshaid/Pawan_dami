@@ -235,8 +235,6 @@ function CreateModal({ sub, onClose, advice, source }) {
       <div className="form-grid">
         {I('Transporter Name *', f.transport.name, (v) => nest('transport', 'name', v))}
         {I('Vehicle Number *', f.transport.vehicle, (v) => nest('transport', 'vehicle', v.toUpperCase()), { placeholder: 'CG04 AB 1234' })}
-        {I('Driver Name', f.transport.driver, (v) => nest('transport', 'driver', v))}
-        {I('Driver Mobile', f.transport.mobile, (v) => nest('transport', 'mobile', v))}
         {I(L.from, f.transport.from, (v) => nest('transport', 'from', v))}
         {I(L.to, f.transport.to, (v) => nest('transport', 'to', v))}
         <Field label="Freight Terms (EX / FOR) *" hint={weBear ? 'Freight is on our side – enter the amount below' : 'Freight is paid by the other party – amount is not added to the invoice / Bilty'}>

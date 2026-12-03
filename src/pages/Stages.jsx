@@ -113,6 +113,7 @@ function GateInForm({ a, sub, done }) {
   const { updateAdvice } = useStore();
   const [who, whoField] = useIncharge(sub, 'gatein');
   const [c, setC] = useState({});
+  const [driver, setDriver] = useState({ name: a.transport.driver || '', mobile: a.transport.mobile || '' }); // taken by the gate incharge now
   const [belongings, setBelongings] = useState([]);
   const belongingsOk = belongings.every((r) => r.item.trim());
   // Purchase: driver brings the supplier's bilty; only its number (+ photo) is recorded here.
@@ -120,18 +121,23 @@ function GateInForm({ a, sub, done }) {
   const purchase = a.type === 'purchase';
   // LR matters most when the freight is ours (Ex-Works) – then it is mandatory, otherwise optional.
   const lrRequired = purchase && weBearFreight(a);
-  const ok = GATE_IN_CHECKS.every((x) => c[x]) && (!lrRequired || doc.biltyNo.trim()) && belongingsOk;
+  const ok = GATE_IN_CHECKS.every((x) => c[x]) && driver.name.trim() && (!lrRequired || doc.biltyNo.trim()) && belongingsOk;
   const set = (k) => (e) => setDoc({ ...doc, [k]: e.target.value });
   const save = () => {
     const d = purchase
       ? { biltyNo: doc.biltyNo.trim().toUpperCase(), biltyPhoto: doc.biltyPhoto, invoiceNo: doc.invoiceNo.trim(), ewayBill: doc.ewayBill.trim() }
       : {};
     const list = belongings.map((r) => ({ item: r.item.trim(), qty: Number(r.qty) || 1, remark: r.remark.trim() }));
-    updateAdvice(a.id, { stage: 'GATED_IN', gateIn: { time: nowISO(), by: who, ...d, belongings: list } });
+    updateAdvice(a.id, { stage: 'GATED_IN', transport: { ...a.transport, driver: driver.name.trim(), mobile: driver.mobile.trim() }, gateIn: { time: nowISO(), by: who, ...d, belongings: list } });
     done();
   };
   return (
     <>
+      <h4>Driver Details</h4>
+      <div className="form-grid">
+        <Field label="Driver Name *"><input value={driver.name} onChange={(e) => setDriver({ ...driver, name: e.target.value })} /></Field>
+        <Field label="Driver Mobile"><input inputMode="tel" value={driver.mobile} onChange={(e) => setDriver({ ...driver, mobile: e.target.value })} /></Field>
+      </div>
       {purchase && (
         <>
           <h4>Supplier Bilty / Documents (brought by driver)</h4>
