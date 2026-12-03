@@ -114,7 +114,7 @@ export default function App() {
     <div className="layout">
       <header className="topbar">
         <button className="icon-btn" aria-label="Menu" onClick={() => setMenu(true)}>☰</button>
-        <b>Pawan Putra Tubes</b>
+        <img src="/logo-icon.png" alt="" className="topbar-logo" /><b>Pawan Putra Tubes</b>
       </header>
       {menu && <div className="side-backdrop" onClick={() => setMenu(false)} />}
       <aside className={`side${menu ? ' open' : ''}`}>
