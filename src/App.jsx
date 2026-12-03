@@ -118,7 +118,10 @@ export default function App() {
       </header>
       {menu && <div className="side-backdrop" onClick={() => setMenu(false)} />}
       <aside className={`side${menu ? ' open' : ''}`}>
-        <div className="brand"><b>Pawan Putra Tubes</b><span>Dispatch System</span></div>
+        <div className="brand">
+          <img src="/logo-icon.png" alt="" className="brand-logo" />
+          <div className="brand-txt"><b>Pawan Putra Tubes</b><span>Sales &amp; Purchase</span></div>
+        </div>
         <nav>
           {canMenu('dashboard') && <NavLink to="/" end><Ico name="dashboard" />Dashboard</NavLink>}
           {canMenu('inventory') && <NavLink to="/inventory"><Ico name="stock" />Inventory</NavLink>}
@@ -158,22 +161,21 @@ export default function App() {
             );
           })}
         </nav>
-        {/* Master sits at the bottom of the sidebar, just above the login box */}
-        {/* only the Master pages this user may open (all for Super Admin / Admin) */}
-        {masterPages.length > 0 && (
-          <div className="side-master">
-            <Group title="Master" icon="master" id="master">
-              {masterPages.map((m) => <NavLink key={m.key} to={m.path}><Ico name={m.icon} />{m.label}</NavLink>)}
-            </Group>
-          </div>
-        )}
-        {/* logged-in user: opens Profile (own details, password, and – for admins – Users) */}
+        {/* logged-in user box at the bottom: Profile link, Master and Logout all sit inside it */}
         <div className="who">
-          <button className="btn sm who-out" onClick={logout} title="Logout">Logout</button>
           <NavLink to="/profile" className="who-link" title="Profile">
             <span className="avatar">{user.name.trim()[0]?.toUpperCase()}</span>
             <span className="who-txt"><b>{user.name}</b><small>{ROLE_LABEL[user.role]}</small></span>
           </NavLink>
+          {/* only the Master pages this user may open (all for Super Admin / Admin) */}
+          {masterPages.length > 0 && (
+            <div className="side-master">
+              <Group title="Master" icon="master" id="master">
+                {masterPages.map((m) => <NavLink key={m.key} to={m.path}><Ico name={m.icon} />{m.label}</NavLink>)}
+              </Group>
+            </div>
+          )}
+          <button className="btn sm who-out" onClick={logout} title="Logout">Logout</button>
         </div>
       </aside>
       <main className="main">

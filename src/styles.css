@@ -11,8 +11,10 @@ h4 { margin: 18px 0 8px; font-size: 13px; text-transform: uppercase; letter-spac
 
 .layout { display: flex; min-height: 100vh; }
 .side { width: 240px; background: var(--side); color: var(--side-ink); display: flex; flex-direction: column; position: sticky; top: 0; height: 100vh; flex-shrink: 0; }
-.brand { padding: 18px 18px 14px; border-bottom: 1px solid #263246; }
-.brand b { display: block; color: #fff; font-size: 16px; }
+.brand { padding: 16px 18px 14px; border-bottom: 1px solid #263246; display: flex; align-items: center; gap: 10px; }
+.brand-logo { width: 44px; height: auto; flex-shrink: 0; border-radius: 6px; }
+.brand-txt { min-width: 0; }
+.brand b { display: block; color: #fff; font-size: 16px; line-height: 1.2; }
 .brand span { font-size: 12px; opacity: .7; }
 .side nav { flex: 1; overflow-y: auto; padding: 10px 10px; }
 .nav-count { display: inline-block; min-width: 20px; padding: 0 6px; margin-left: 8px; border-radius: 99px; background: var(--brand); color: #fff; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; }
@@ -370,7 +372,7 @@ td.tone-red, span.tone-red { color: #b91c1c; font-weight: 600; }
 @media (max-width: 900px) { .side-by-side { grid-template-columns: 1fr; } }
 
 /* Master group pinned at the bottom of the sidebar, above the login box */
-.side-master { padding: 6px 10px; border-top: 1px solid #263246; max-height: 45vh; overflow-y: auto; flex-shrink: 0; }
+.side-master { padding: 0; max-height: 40vh; overflow-y: auto; flex-shrink: 0; }
 
 /* ═══ Login ═══ */
 .login-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px; background: linear-gradient(135deg, #0f172a 0%, #1e293b 55%, #7c2d12 100%); }
@@ -513,3 +515,51 @@ td.tone-red, span.tone-red { color: #b91c1c; font-weight: 600; }
 .tat-preview-row .field { max-width: 260px; margin: 0; }
 .tat-planned { font-weight: 700; font-size: 16px; margin-top: 2px; }
 @media (max-width: 800px) { .tat-types { grid-template-columns: 1fr; } }
+
+/* ═══ Create User (Profile → Add New User) ═══ */
+.cu-card { padding: 22px 24px; }
+.cu-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; }
+.cu-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 24px; margin: 14px 0; }
+.cu-lbl { display: block; font-weight: 600; font-size: 14px; margin-bottom: 7px; }
+.cu-req { color: #dc2626; }
+.cu-in { width: 100%; box-sizing: border-box; min-height: 48px; padding: 0 18px; border: 1px solid var(--line); border-radius: 14px; background: #fff; font: inherit; color: var(--ink); }
+.cu-in:focus { outline: 2px solid #bfd0ff; border-color: #6d8bff; }
+.cu-hint { display: block; font-size: 12.5px; color: var(--muted); margin-top: 6px; }
+.cu-err { display: block; font-size: 12.5px; color: #dc2626; margin-top: 6px; }
+.cu-with-add { display: flex; gap: 10px; align-items: center; }
+.cu-plus { flex-shrink: 0; width: 52px; height: 48px; border: 1px solid var(--line); border-radius: 14px; background: #fff; color: #2347e0; font-size: 22px; line-height: 1; cursor: pointer; }
+.cu-inline { display: flex; gap: 8px; margin-top: 8px; }
+.cu-inline .cu-in { min-height: 42px; }
+.cu-sec { margin: 18px 0; }
+.cu-days { display: flex; flex-wrap: wrap; gap: 8px 22px; }
+.cu-days label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.cu-note { border: 1.5px dashed #9db4f5; background: #eef2ff; border-radius: 14px; padding: 16px 18px; margin: 20px 0; }
+.cu-note p { margin: 6px 0 0; color: var(--muted); font-size: 13.5px; }
+.cu-pills { display: flex; flex-wrap: wrap; gap: 12px; }
+.cu-pill { display: inline-flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 24px; border: 1.5px solid var(--line); border-radius: 99px; background: #fff; font: inherit; font-weight: 600; color: var(--muted); cursor: pointer; }
+.cu-pill i { width: 9px; height: 9px; border-radius: 50%; background: #b8bec9; }
+.cu-pill.on { border-color: #2347e0; background: #e4eaff; color: #2347e0; }
+.cu-pill.on i { background: #2347e0; }
+.cu-row { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+.cu-row h4 { margin: 0; font-size: 17px; }
+.cu-row-r { display: inline-flex; align-items: center; gap: 12px; }
+.cu-sep { width: 1px; height: 20px; background: var(--line); }
+.cu-link { border: 0; background: none; font: inherit; font-weight: 600; color: #2347e0; cursor: pointer; padding: 4px 6px; }
+.cu-link.none { color: #dc2626; } .cu-link.gray { color: var(--muted); }
+.cu-sys { border: 1px solid var(--line); border-radius: 16px; background: #fafafa; margin-top: 12px; overflow: hidden; }
+.cu-sys-head { display: flex; align-items: center; gap: 12px; padding: 14px 18px; cursor: pointer; }
+.cu-sys-head .grow { flex: 1; }
+.cu-chev { transition: transform .15s; } .cu-chev.open { transform: rotate(90deg); }
+.cu-count { background: #e4eaff; color: #2347e0; border-radius: 99px; padding: 2px 10px; font-size: 12.5px; font-weight: 600; }
+.cu-grp { font-size: 12.5px; font-weight: 700; letter-spacing: .06em; color: var(--muted); margin: 16px 0 8px; }
+.cu-chips { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.cu-chip { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 16px; border: 1.5px solid var(--line); border-radius: 99px; background: #fff; font: inherit; color: var(--ink); cursor: pointer; text-align: left; }
+.cu-chip i { flex-shrink: 0; width: 22px; height: 22px; border: 1.5px solid #c3c9d4; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-style: normal; font-size: 13px; color: #fff; }
+.cu-chip.on { border-color: #2347e0; background: #e4eaff; }
+.cu-chip.on i { background: #2347e0; border-color: #2347e0; }
+.cu-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 24px; }
+.cu-cred { display: grid; gap: 10px; margin: 14px 0; }
+.cu-cred div { display: flex; flex-direction: column; gap: 2px; padding: 12px 16px; border-radius: 12px; background: #f1f5f9; }
+.cu-cred span { font-size: 12px; color: var(--muted); }
+.cu-cred b { font-size: 18px; font-family: ui-monospace, Consolas, monospace; user-select: all; }
+@media (max-width: 900px) { .cu-grid { grid-template-columns: 1fr; } .cu-sec[style] { max-width: none !important; } .cu-card { padding: 16px; } }

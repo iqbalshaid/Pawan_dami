@@ -5,6 +5,7 @@ import { Empty, Field, Modal, fmtDT } from '../components/ui.jsx';
 import ModalFooter from '../components/ModalFooter.jsx';
 import { MIN_PW, ROLE_LABEL, canManage, isAdminUser, isSuperAdmin, rolesFor } from '../components/auth.js';
 import { PermissionUsers, UserPermissions } from './Permissions.jsx';
+import CreateUser from './CreateUser.jsx';
 
 
 // Small line icons used on this page.
@@ -180,6 +181,8 @@ function Users() {
     .filter((u) => !q || [u.name, u.username, u.email, u.mobile, ROLE_LABEL[u.role], deptName(u.dept), u.shift?.name].join(' ').toLowerCase().includes(q.toLowerCase()))
     .sort((a, b) => order[a.role] - order[b.role] || a.name.localeCompare(b.name));
   const find = (id) => state.users.find((u) => u.id === id);
+
+  if (edit === 'new') return <CreateUser onClose={() => setEdit(null)} />;
 
   return (
     <>

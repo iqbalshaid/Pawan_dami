@@ -30,14 +30,16 @@ const toPatch = (patch) => Object.fromEntries(Object.entries(patch).filter(([k])
 const rowToUser = (r) => ({ ...(r.data || {}), id: r.id, username: r.username, role: r.role, active: r.active, perms: r.perms || {}, alt: r.alt || {} });
 const userToRow = ({ id, username, role, active, perms, alt, ...data }) => ({ username, role, active, perms, alt, data });
 
-/** Error text from the admin-users Edge Function ('' = ok). */
-async function callAdmin(body) {
+/** Calls the admin-users Edge Function → { err: error text ('' = ok), data } */
+async function invokeAdmin(body) {
   const { data, error } = await supabase.functions.invoke('admin-users', { body });
   if (error) {
-    try { return (await error.context.json()).error || error.message; } catch { return error.message || 'Request failed'; }
+    try { return { err: (await error.context.json()).error || error.message }; } catch { return { err: error.message || 'Request failed' }; }
   }
-  return data?.error || '';
+  return { err: data?.error || '', data };
 }
+/** Error text from the admin-users Edge Function ('' = ok). */
+const callAdmin = async (body) => (await invokeAdmin(body)).err;
 
 const Ctx = createContext(null);
 
@@ -239,8 +241,11 @@ export function StoreProvider({ children }) {
 
       // ── user management (Edge Function – needs the service role). Each returns an error message, or ''. ──
       // The password given here is temporary: the user must set their own at first login.
-      addUser: async ({ password, username, role, ...data }) => {
-        const err = await callAdmin({ action: 'create', username, password, role, data, perms: isAdminUser({ role }) ? allPermsNow() : {} });
+      addUser: async ({ password, username, role, perms, alt, ...data }) => {
+        const admin = isAdminUser({ role });
+        const { err, data: made } = await invokeAdmin({ action: 'create', username, password, role, data, perms: admin ? allPermsNow() : (perms || {}) });
+        // the Edge Function does not take Alternative Users; save them on the new profile right away
+        if (!err && !admin && made?.id && alt && Object.keys(alt).length) await write(supabase.from('profiles').update({ alt }).eq('id', made.id));
         if (!err) refresh();
         return err;
       },
