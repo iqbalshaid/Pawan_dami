@@ -36,8 +36,8 @@ export default function Login() {
         </div>
         <h2>Sign in</h2>
         <label className="field">
-          <span>Username</span>
-          <input autoFocus autoComplete="username" value={username} onChange={(e) => { setUsername(e.target.value); setErr(''); }} />
+          <span>Mobile Number</span>
+          <input autoFocus autoComplete="mobile number" value={username} onChange={(e) => { setUsername(e.target.value); setErr(''); }} />
         </label>
         <label className="field">
           <span>Password</span>

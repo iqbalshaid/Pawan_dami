@@ -32,9 +32,12 @@ const esc = (v) => {
   return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
 };
 
+/** CSV text (header row + rows) – what downloadCsv saves and what a column-filtered import is re-read from. */
+export const toCsv = (headers, rows = []) => [headers, ...rows].map((r) => r.map(esc).join(',')).join('\r\n');
+
 /** Download rows (array of arrays) with a header row as a .csv file. */
 export function downloadCsv(filename, headers, rows = []) {
-  const text = [headers, ...rows].map((r) => r.map(esc).join(',')).join('\r\n');
+  const text = toCsv(headers, rows);
   const url = URL.createObjectURL(new Blob(['﻿' + text], { type: 'text/csv;charset=utf-8' }));
   const a = Object.assign(document.createElement('a'), { href: url, download: filename });
   document.body.appendChild(a);

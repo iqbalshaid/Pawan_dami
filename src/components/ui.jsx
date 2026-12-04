@@ -36,12 +36,12 @@ export function Badge({ a }) {
   return <span className={`badge ${s.tone}`}>{statusText(a)}</span>;
 }
 
-export function Modal({ title, onClose, children, wide, footer }) {
+export function Modal({ title, sub, onClose, children, wide, footer, className = '' }) {
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`modal ${wide ? 'wide' : ''}`}>
-        <div className="modal-head">
-          <h3>{title}</h3>
+      <div className={`modal ${wide ? 'wide' : ''} ${className}`}>
+        <div className={`modal-head${sub ? ' has-sub' : ''}`}>
+          <div><h3>{title}</h3>{sub && <p className="modal-sub">{sub}</p>}</div>
           <button className="icon-btn" onClick={onClose} aria-label="Close">✕</button>
         </div>
         <div className="modal-body">{children}</div>
@@ -78,13 +78,35 @@ export function PageHead({ title, sub, right }) {
 }
 
 /** Photo upload OR manual entry – value is a dataURL string ('' when none) */
+/**
+ * Picked image → small JPEG data URL (longest side 1280 px). A phone photo is 3–5 MB; saved as it is, it would travel with
+ * every page the record is on and make the whole system slow. After this it is about 100–250 KB. Other files: read as they are.
+ */
+export const fileToDataUrl = (file, max = 1280, quality = 0.72) =>
+  new Promise((ok, fail) => {
+    const r = new FileReader();
+    r.onerror = fail;
+    r.onload = () => {
+      if (!file.type.startsWith('image/')) return ok(String(r.result));
+      const img = new Image();
+      img.onerror = () => ok(String(r.result));
+      img.onload = () => {
+        const k = Math.min(1, max / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        ok(c.toDataURL('image/jpeg', quality));
+      };
+      img.src = String(r.result);
+    };
+    r.readAsDataURL(file);
+  });
+
 export function PhotoInput({ value, onChange }) {
-  const pick = (e) => {
+  const pick = async (e) => {
     const f = e.target.files?.[0];
     if (!f) return;
-    const r = new FileReader();
-    r.onload = () => onChange(r.result);
-    r.readAsDataURL(f);
+    onChange(await fileToDataUrl(f));
   };
   return (
     <div className="photo">

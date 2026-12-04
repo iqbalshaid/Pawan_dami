@@ -215,7 +215,7 @@ export function VendorsPage() {
         right={
           <>
             <ImportButtons
-              onFormat={() => downloadCsv(`${label.toLowerCase()}s-format.csv`, VENDOR_CSV.map((c) => c[0]), [['ABC Steels', 'Urla, Raipur', '9876543210', 'Ramesh', '22ABCDE1234F1Z5', 'ABCDE1234F', 'abc@example.com', 'Chhattisgarh', 'No']])}
+              format={{ filename: `${label.toLowerCase()}s-format.csv`, headers: VENDOR_CSV.map((c) => c[0]), required: [VENDOR_CSV[0][0]], sample: [['ABC Steels', 'Urla, Raipur', '9876543210', 'Ramesh', '22ABCDE1234F1Z5', 'ABCDE1234F', 'abc@example.com', 'Chhattisgarh', 'No']] }}
               onFile={importCsv}
             />
             <ExportButtons
@@ -261,7 +261,7 @@ export function VendorsPage() {
 }
 
 // type = 'Sales' (Customer) | 'Purchase' (Supplier), chosen in the popup before this form opened
-function VendorModal({ type, vendor, onClose }) {
+export function VendorModal({ type, vendor, onClose, onSaved }) {
   const { state, addRows, updateRow } = useStore();
   const label = PARTY_LABEL[type] || 'Customer / Supplier';
   const [f, setF] = useState(vendor ? { ...blankVendor(vendor.type), ...vendor } : blankVendor(type));
@@ -273,6 +273,7 @@ function VendorModal({ type, vendor, onClose }) {
   const save = () => {
     const d = { ...f, type, name: f.name.trim(), gst: f.gst.trim().toUpperCase(), pan: f.pan.trim().toUpperCase(), contacts: f.contacts.filter((c) => c.name.trim()) };
     vendor ? updateRow('vendors', vendor.id, d) : addRows('vendors', [d]);
+    onSaved?.(d);
     onClose();
   };
   return (

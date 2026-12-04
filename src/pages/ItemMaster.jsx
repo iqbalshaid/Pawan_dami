@@ -76,9 +76,9 @@ export default function ItemMaster() {
           <>
             <button className="btn" onClick={() => setHeads(true)}><Ico name="group" />Group Heads</button>
             <ImportButtons
-              onFormat={() => downloadCsv(`${use}-products-format.csv`, CSV_COLS.map((c) => c[0]), [purchase
+              format={{ filename: `${use}-products-format.csv`, headers: CSV_COLS.map((c) => c[0]), required: ['Name'], sample: [purchase
                 ? ['HR Coil', '', 'MT', '52000', 'Item', 'Raw Material', 'HR Coil', '150', '25', '300', '600', 'Godawari Ispat Ltd', '2.5 mm x 1250 mm', 'IS 10748', '7208', '18', 'RM Bay 1']
-                : ['MS Square Tube', '', 'MT', '61500', 'Item', 'Finished Goods', 'MS Tubes', '50', '', '15', '80', '', '40x40x2.0 mm', 'YST-210', '7306', '18', 'FG Yard A']])}
+                : ['MS Square Tube', '', 'MT', '61500', 'Item', 'Finished Goods', 'MS Tubes', '50', '', '15', '80', '', '40x40x2.0 mm', 'YST-210', '7306', '18', 'FG Yard A']] }}
               onFile={importCsv}
             />
             <ExportButtons

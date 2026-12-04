@@ -2,8 +2,9 @@ import React, { useState } from 'react';
 import Ico from '../components/Icon.jsx';
 import { useStore } from '../store.jsx';
 import { INDENT_STATUS, lineIsItem, orderProgress, termsText } from '../data.js';
-import { Empty, Field, Modal, PageHead } from '../components/ui.jsx';
+import { Empty, Field, Modal, PageHead, fileToDataUrl } from '../components/ui.jsx';
 import Combo from '../components/Combo.jsx';
+import { VendorModal } from './MasterPages.jsx';
 import DataTable from '../components/DataTable.jsx';
 import ModalFooter from '../components/ModalFooter.jsx';
 import Tabs from '../components/Tabs.jsx';
@@ -39,7 +40,7 @@ const names = (state, type) => (state.vendors || []).filter((v) => v.type === ty
  * `use` ('sales' | 'purchase') = which Master → Products (Sales / Purchase tab) are offered in the "Product" picker; picking one fills
  * name / size / grade exactly (and the price when the row has a rate), so Inventory can count the line.
  */
-function ItemTable({ items, cols, onChange, use }) {
+function ItemTable({ items, cols, onChange, use, hideAdd }) {
   const { state } = useStore();
   const setItem = (i, k, v) => onChange(items.map((it, x) => (x === i ? { ...it, [k]: v } : it)));
   const products = (state.items || []).filter((x) => x.active && x.use === use);
@@ -74,7 +75,7 @@ function ItemTable({ items, cols, onChange, use }) {
           No {use === 'sales' ? 'Sales' : 'Purchase'} products yet. Add one in <b>Master → Products ({use === 'sales' ? 'Sales' : 'Purchase'} tab)</b> – products added under the other tab are not listed here.
         </div>
       )}
-      <button className="btn sm" onClick={() => onChange([...items, { ...emptyLine }])}><Ico name="add" />Add item</button>
+      {!hideAdd && <button className="btn sm" onClick={() => onChange([...items, { ...emptyLine }])}><Ico name="add" />Add item</button>}
     </>
   );
 }
@@ -129,10 +130,11 @@ const lineErrors = (r) => {
 const SO_FORMAT = {
   filename: 'sales-orders-format.csv',
   required: ['Order Ref', 'Customer', 'Item', 'Qty (MT)'],
-  headers: ['Order Ref', 'Date', 'Customer', 'Customer Ref', 'Ship To', 'Billing GST', 'Billing Address', 'Freight Terms (EX/FOR)', 'Payment Terms', 'Delivery By', 'Item', 'Size', 'Grade', 'Qty (MT)', 'Rate'],
+  // the same fields as the Create Sales Order form. Order Ref only ties the item lines of one order together (same number = same order).
+  headers: ['Order Ref', 'Date', 'Customer', 'Customer PO / Ref', 'PO Value with GST', 'Sales Person', 'Delivery Date', 'Transport Type (EX/FOR)', 'Item', 'Size', 'Qty (MT)', 'Rate'],
   sample: [
-    ['1', '18-11-2026', 'Shree Steel Traders', 'PO-7781', 'Nagpur, MH', '27ABCDE1234F1Z5', 'Transport Nagar, Nagpur, MH', 'EX', '30 days credit', '25-11-2026', 'MS Square Tube', '40x40x2.0 mm', 'YST-210', '10', '61500'],
-    ['1', '', '', '', '', '', '', '', '', '', 'MS Round Tube', '50 NB', 'YST-240', '5', '61500'],
+    ['1', '18-11-2026', 'Shree Steel Traders', 'PO-7781', '1250000', 'Ramesh', '25-11-2026', 'EX', 'MS Square Tube', '40x40x2.0 mm', '10', '61500'],
+    ['1', '', '', '', '', '', '', '', 'MS Round Tube', '50 NB', '5', '61500'],
   ],
 };
 const INDENT_FORMAT = {
@@ -239,25 +241,26 @@ function SalesOrderPage() {
                   const { orders, errors } = groupImport(rows, 'Order Ref', (r) => {
                     const e = [];
                     const date = toIsoDate(r.Date);
-                    const delivery = toIsoDate(r['Delivery By']);
+                    const delivery = toIsoDate(r['Delivery Date']);
                     if (date === null) e.push('Date is not a valid date');
-                    if (delivery === null) e.push('Delivery By is not a valid date');
+                    if (delivery === null) e.push('Delivery Date is not a valid date');
                     if (!String(r.Customer || '').trim()) e.push('Customer is required');
-                    const ft = String(r['Freight Terms (EX/FOR)'] || '').trim().toLowerCase();
-                    if (ft && !['ex', 'for'].includes(ft)) e.push('Freight Terms must be EX or FOR');
+                    const ft = String(r['Transport Type (EX/FOR)'] || '').trim().toLowerCase();
+                    if (ft && !['ex', 'for'].includes(ft)) e.push('Transport Type must be EX or FOR');
                     const party = String(r.Customer || '').trim();
                     return {
                       errors: e,
                       data: {
-                        date: date || today(), party, acName: '', custRef: String(r['Customer Ref'] || '').trim(), salesPerson: user.name,
-                        billingInfo: { party, address: String(r['Billing Address'] || '').trim(), gst: String(r['Billing GST'] || '').trim().toUpperCase() },
-                        shipTo: String(r['Ship To'] || '').trim(), freightTerms: ft || 'for', deliveryDate: delivery || '',
-                        paymentTerms: String(r['Payment Terms'] || '').trim(), remarks: '', by: user.name, status: 'pending',
+                        date: date || today(), party, acName: '', custRef: String(r['Customer PO / Ref'] || '').trim(), poValue: Number(numCell(r['PO Value with GST'])) || 0,
+                        salesPerson: String(r['Sales Person'] || '').trim() || user.name,
+                        billingInfo: { party, address: '', gst: '' },
+                        shipTo: '', freightTerms: ft || 'for', deliveryDate: delivery || '',
+                        paymentTerms: '', remarks: '', by: user.name, status: 'pending',
                       },
                     };
                   }, (r) => ({
                     errors: lineErrors(r),
-                    data: { desc: String(r.Item || '').trim(), size: String(r.Size || '').trim(), grade: String(r.Grade || '').trim(), qty: Number(numCell(r['Qty (MT)'])) || 0, rate: Number(numCell(r.Rate)) || 0 },
+                    data: { desc: String(r.Item || '').trim(), size: String(r.Size || '').trim(), grade: '', qty: Number(numCell(r['Qty (MT)'])) || 0, rate: Number(numCell(r.Rate)) || 0 },
                   }));
                   if (orders.length) createOrders('sales', orders);
                   setMsg(importMessage(orders.length, errors, 'Sales Order'));
@@ -269,8 +272,8 @@ function SalesOrderPage() {
               columns={[
                 ['SO No.', (o) => o.no], ['Date', (o) => fmtDate(o.date)], ['Customer', (o) => o.party], ['Material', itemsText],
                 ['Order Qty (MT)', (o) => orderProgress(o, state.advices).ordered], ['Advice Qty (MT)', (o) => orderProgress(o, state.advices).planned],
-                ['Dispatched (MT)', (o) => orderProgress(o, state.advices).dispatched], ['Delivery By', (o) => fmtDate(o.deliveryDate)],
-                ['Payment Terms', (o) => o.paymentTerms], ['Status', (o) => soStatus(o, orderProgress(o, state.advices))[0]],
+                ['Dispatched (MT)', (o) => orderProgress(o, state.advices).dispatched], ['Delivery Date', (o) => fmtDate(o.deliveryDate)],
+                ['Customer PO / Ref', (o) => o.custRef], ['PO Value with GST', (o) => o.poValue || ''], ['Sales Person', (o) => o.salesPerson], ['Status', (o) => soStatus(o, orderProgress(o, state.advices))[0]],
               ]}
             />
             {can('sales', 'order', 'create') && <button className="btn primary" onClick={() => setCreating(true)}><Ico name="add" />Create Sales Order</button>}
@@ -326,6 +329,8 @@ function SalesOrderView({ o, onClose, approve }) {
         <Row k="Customer" v={o.party} />
         <Row k="A/c Name" v={o.acName} />
         <Row k="Customer PO / Ref" v={o.custRef} />
+        {o.poValue > 0 && <Row k="PO Value (with GST)" v={inr(o.poValue)} />}
+        {o.poFile && <Row k="PO File" v={<a href={o.poFile.data} download={o.poFile.name}>{o.poFile.name}</a>} />}
         <Row k="Sales Person" v={o.salesPerson} />
         <Row k="Billing Party" v={o.billingInfo.party} />
         <Row k="GST No." v={o.billingInfo.gst} />
@@ -381,20 +386,34 @@ function SalesOrderForm({ onClose, order }) {
         billingInfo: { party: '', address: '', gst: '', ...order.billingInfo }, shipTo: order.shipTo || '',
         items: order.items.map((i) => ({ ...emptyLine, ...i, qty: String(i.qty ?? ''), rate: String(i.rate ?? '') })),
         freightTerms: order.freightTerms || 'for', deliveryDate: order.deliveryDate || '', paymentTerms: order.paymentTerms || '', remarks: order.remarks || '',
+        poValue: String(order.poValue ?? ''), poFile: order.poFile || null,
       }
     : {
         date: today(), party: '', acName: '', custRef: '', salesPerson: user.name,
         billingInfo: { party: '', address: '', gst: '' }, shipTo: '',
-        items: [{ ...emptyLine }], freightTerms: 'for', deliveryDate: '', paymentTerms: '', remarks: '',
+        items: [{ ...emptyLine }], freightTerms: 'for', deliveryDate: '', paymentTerms: '', remarks: '', poValue: '', poFile: null,
       });
+  const [addingCust, setAddingCust] = useState(false);
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
   const nest = (k, v) => setF((s) => ({ ...s, billingInfo: { ...s.billingInfo, [k]: v } }));
+  // picking a customer from Master → Vendors fills the billing / delivery details it already has (never over what was typed)
+  const pickCustomer = (name) => setF((s) => {
+    const v = (state.vendors || []).find((x) => x.type === 'Sales' && x.name.trim().toLowerCase() === name.trim().toLowerCase());
+    if (!v) return { ...s, party: name };
+    return { ...s, party: name, shipTo: s.shipTo || v.address || '', billingInfo: { ...s.billingInfo, gst: s.billingInfo.gst || v.gst || '', address: s.billingInfo.address || v.address || '' } };
+  });
+  // the file is saved inside the order, which every Sales page loads – so images are shrunk and a PDF must stay small
+  const pickFile = async (file) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/') && file.size > 400 * 1024) return alert('This PDF is too big (over 400 KB). Upload a smaller PDF or a photo of the PO.');
+    set('poFile', { name: file.name, data: await fileToDataUrl(file) });
+  };
   const valid = f.party && f.date && f.items.every((i) => i.desc && Number(i.qty) > 0);
   const total = f.items.reduce((s, i) => s + (Number(i.qty) || 0) * (Number(i.rate) || 0), 0);
 
   const save = () => {
     const data = {
-      ...f,
+      ...f, poValue: Number(f.poValue) || 0,
       billingInfo: { ...f.billingInfo, party: f.billingInfo.party || f.party },
       items: f.items.map((i) => ({ ...i, qty: Number(i.qty) || 0, rate: Number(i.rate) || 0 })),
     };
@@ -406,54 +425,55 @@ function SalesOrderForm({ onClose, order }) {
     <Field label={label} span={span}>{props.options ? <Combo value={value} onChange={onChange} {...props} /> : <input value={value} onChange={(e) => onChange(e.target.value)} {...props} />}</Field>
   );
 
-  return (
-    <Modal title={order ? `Edit Sales Order – ${order.no}` : 'Create Sales Order'} wide onClose={onClose}
-      footer={<ModalFooter onClose={onClose} onSave={save} disabled={!valid} label={order ? 'Save Changes' : 'Save Sales Order'} />}>
-      <p className="muted">{order ? 'After saving, the order goes to Order Approval again.' : 'The SO number is generated automatically on save. After saving, the order goes to Order Approval.'}</p>
-      <h4>1. Customer Details</h4>
-      <div className="form-grid">
-        {I('Order Date *', f.date, (v) => set('date', v), { type: 'date' })}
-        {I('Customer / Party Name *', f.party, (v) => set('party', v), { options: names(state, 'Sales') })}
-        {I('A/c Name', f.acName, (v) => set('acName', v))}
-        {I('Customer PO / Reference No.', f.custRef, (v) => set('custRef', v))}
-        {I('Sales Person', f.salesPerson, (v) => set('salesPerson', v))}
-      </div>
+  const Step = ({ n, title, right }) => (
+    <div className="so-step"><span className={`so-n n${n}`}>{n}</span><h4>{title}</h4>{right}</div>
+  );
+  const custNames = names(state, 'Sales');
+  const people = [...new Set([user.name, ...(state.users || []).map((u) => u.name)].filter(Boolean))];
 
-      <h4>2. Billing & Delivery</h4>
-      <div className="form-grid">
-        {I('Billing Party', f.billingInfo.party, (v) => nest('party', v), { placeholder: 'Leave blank to use the customer name' })}
-        {I('GST No.', f.billingInfo.gst, (v) => nest('gst', v.toUpperCase()))}
-        {I('Billing Address', f.billingInfo.address, (v) => nest('address', v), {}, 2)}
-        {I('Ship To / Destination', f.shipTo, (v) => set('shipTo', v), {}, 2)}
-        <Field label="Freight Terms (EX / FOR)">
+  return (
+    <Modal className="so-modal" title={order ? `Edit Sales Order – ${order.no}` : 'Create New Order'} wide onClose={onClose}
+      sub={order ? 'After saving, the order goes to Order Approval again.' : 'Fill in the details to create a new sales order. The SO number is generated on save, then it goes to Order Approval.'}
+      footer={<ModalFooter onClose={onClose} onSave={save} disabled={!valid} label={order ? 'Save Changes' : 'Save Sales Order'} />}>
+      <Step n={1} title="Order Details" />
+      <div className="form-grid g3">
+        {I('Order Date *', f.date, (v) => set('date', v), { type: 'date' })}
+        {I('Customer PO / Reference No.', f.custRef, (v) => set('custRef', v), { placeholder: 'e.g. PO-2026-001' })}
+        {I('PO Value with GST (₹)', f.poValue, (v) => set('poValue', v), { type: 'number', min: 0, placeholder: 'Enter total PO value' })}
+        <Field label="Upload PO">
+          <label className="so-file">
+            <input type="file" accept=".pdf,image/*" hidden onChange={(e) => { pickFile(e.target.files?.[0]); e.target.value = ''; }} />
+            <Ico name="bilty" /><span className={f.poFile ? 'has' : ''}>{f.poFile ? f.poFile.name : 'Choose PO file (PDF / image)'}</span>
+            <b>{f.poFile ? 'Change' : 'Browse'}</b>
+          </label>
+          {f.poFile && <button type="button" className="so-clear" onClick={() => set('poFile', null)}>Remove file</button>}
+        </Field>
+        <Field label="Customer *">
+          <div className="so-withplus">
+            <Combo value={f.party} onChange={pickCustomer} options={custNames} placeholder="Select customer" />
+            <button type="button" className="so-plus" title="Add a new customer" onClick={() => setAddingCust(true)}><Ico name="add" /></button>
+          </div>
+        </Field>
+        {I('Sales Person', f.salesPerson, (v) => set('salesPerson', v), { options: people })}
+        {I('Customer Requested Delivery Date', f.deliveryDate, (v) => set('deliveryDate', v), { type: 'date' })}
+        <Field label="Transport Type">
           <select value={f.freightTerms} onChange={(e) => set('freightTerms', e.target.value)}>
             <option value="ex">{termsText('sales', 'ex')}</option>
             <option value="for">{termsText('sales', 'for')}</option>
           </select>
         </Field>
-        {I('Delivery By', f.deliveryDate, (v) => set('deliveryDate', v), { type: 'date' })}
-        <Field label="Payment Terms" span={2} hint="Terms come from Master → Payment Terms">
-          <select value={f.paymentTerms} onChange={(e) => set('paymentTerms', e.target.value)}>
-            <option value="">— Select —</option>
-            {(state.paymentTerms || []).map((p) => <option key={p.id} value={p.value}>{p.value}</option>)}
-            {f.paymentTerms && !(state.paymentTerms || []).some((p) => p.value === f.paymentTerms) && <option value={f.paymentTerms}>{f.paymentTerms}</option>}
-          </select>
-        </Field>
       </div>
 
-      <h4>3. Items</h4>
+      <Step n={2} title="Order Items *" right={<button type="button" className="so-add" onClick={() => set('items', [...f.items, { ...emptyLine }])}><Ico name="add" />Add Item</button>} />
       <ItemTable
-        use="sales"
+        use="sales" hideAdd
         items={f.items}
         onChange={(v) => set('items', v)}
         cols={[['size', 'Size'], ['qty', 'Qty (MT) *', 'number'], ['rate', 'Rate (₹/MT)', 'number']]}
       />
       <p className="muted">Total (excluding GST / freight): <b>{inr(total)}</b></p>
 
-      <h4>4. Remarks</h4>
-      <div className="form-grid">
-        {I('Special size / packing / customer requirement', f.remarks, (v) => set('remarks', v), {}, 2)}
-      </div>
+      {addingCust && <VendorModal type="Sales" vendor={null} onSaved={(d) => pickCustomer(d.name)} onClose={() => setAddingCust(false)} />}
     </Modal>
   );
 }
