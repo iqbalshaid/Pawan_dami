@@ -207,7 +207,7 @@ function WeightForm({ a, sub, done, mode }) {
   const tare = a.tare?.weight;
   const net = !first && manual && w && typeof tare === 'number' ? Math.abs(Number(w) - tare) : null;
   const planned = loadedTotal(a) * 1000; // compare with what was actually loaded (edited at Loading end)
-  const valid = manual ? Number(w) > 0 && remark.trim() : !!photo;
+  const valid = manual ? Number(w) > 0 : !!photo;
   const submit = () => {
     const rec = manual
       ? { weight: Number(w), photo: '', remark: remark.trim(), method, time: nowISO(), by: who }
@@ -229,7 +229,7 @@ function WeightForm({ a, sub, done, mode }) {
       {manual ? (
         <div className="form-grid">
           <Field label="Weight (kg) *"><input type="number" value={w} onChange={(e) => setW(e.target.value)} placeholder="Manual weight" /></Field>
-          <Field label="Remark * (reason for manual entry)"><input value={remark} onChange={(e) => setRemark(e.target.value)} /></Field>
+          <Field label="Remark (reason for manual entry)"><input value={remark} onChange={(e) => setRemark(e.target.value)} /></Field>
         </div>
       ) : (
         <div className="form-grid">
@@ -294,7 +294,7 @@ function ReweighForm({ a, sub, done }) {
   const t = exitTat(a, state.settings);
   const prev = a.reweighs?.at(-1) || a.final; // the weighment the TAT ran from
   const diff = manual && w && typeof prev?.weight === 'number' ? Number(w) - prev.weight : null;
-  const valid = manual ? Number(w) > 0 && remark.trim() : !!photo;
+  const valid = manual ? Number(w) > 0 : !!photo;
   const submit = () => {
     const rec = { weight: manual ? Number(w) : null, photo: manual ? '' : photo, remark: remark.trim(), method, time: nowISO(), by: who, lateMin: t?.overMin || 0 };
     updateAdvice(a.id, { reweighs: [...(a.reweighs || []), rec] });
@@ -317,7 +317,7 @@ function ReweighForm({ a, sub, done }) {
         {manual
           ? <Field label="Re-Weight (kg) *"><input type="number" value={w} onChange={(e) => setW(e.target.value)} /></Field>
           : <Field label="Re-Weighment slip photo *"><PhotoInput value={photo} onChange={setPhoto} /></Field>}
-        <Field label={manual ? 'Remark * (reason for delay / manual entry)' : 'Remark (reason for delay)'}><input value={remark} onChange={(e) => setRemark(e.target.value)} /></Field>
+        <Field label={manual ? 'Remark (reason for delay / manual entry)' : 'Remark (reason for delay)'}><input value={remark} onChange={(e) => setRemark(e.target.value)} /></Field>
       </div>
       {diff != null && (
         <div className={`alert ${diff ? 'warn' : 'ok'}`}>
@@ -423,9 +423,9 @@ function LoadForm({ a, sub, done, edit }) {
       <div className="alert info">1st weight: {a.tare?.method === 'photo' ? 'in slip photo' : kg(a.tare?.weight)} · Advice total <b>{plannedTotal(a)} MT</b></div>
       {whoField}
       <h4>Items {verb}</h4>
-      <p className="muted">Enter the quantity actually {verb} for each advice item (0 if it was not {verb}). If a different item was {verb}, change its Item / Size / Grade in that row. Use "+ Add item" for anything else that was {verb}.</p>
+      <p className="muted">Enter the quantity actually {verb} for each advice item (0 if it was not {verb}). If a different item was {verb}, change its Item / Size in that row. Use "+ Add item" for anything else that was {verb}.</p>
       <table className="tbl mini">
-        <thead><tr><th>Item</th><th>Size</th><th>Grade</th><th>Advice (MT)</th><th>{act === 'Loading' ? 'Loaded' : 'Unloaded'} (MT) *</th><th /></tr></thead>
+        <thead><tr><th>Item</th><th>Size</th><th>Advice (MT)</th><th>{act === 'Loading' ? 'Loaded' : 'Unloaded'} (MT) *</th><th /></tr></thead>
         <tbody>
           {items.map((i, x) => {
             const diff = i.extra || swapped(i) || Number(i.loadQty) !== Number(i.planQty);
@@ -443,7 +443,6 @@ function LoadForm({ a, sub, done, edit }) {
                   )}
                 </td>
                 <td>{master.length > 0 ? <Pick x={x} k="size" opts={sizesOf(i)} ph="— Size —" /> : <input value={i.size} onChange={(e) => setItem(x, 'size', e.target.value)} />}</td>
-                <td>{master.length > 0 ? <Pick x={x} k="grade" opts={gradesOf(i)} ph="— Grade —" /> : <input value={i.grade} onChange={(e) => setItem(x, 'grade', e.target.value)} />}</td>
                 <td>{i.extra ? <span className="badge amber">Extra</span> : <>{i.planQty}{swapped(i) && <span className="badge amber" style={{ marginLeft: 6 }}>Changed</span>}</>}</td>
                 <td className={diff ? 'tone-amber' : ''}>
                   <input type="number" step="0.01" min="0" value={i.loadQty} onChange={(e) => setItem(x, 'loadQty', e.target.value)} style={{ width: 90 }} />
@@ -460,13 +459,13 @@ function LoadForm({ a, sub, done, edit }) {
       </button>
       {changed && (
         <div className="form-grid">
-          <Field label="Reason for change from advice *" span={2}>
+          <Field label="Reason for change from advice (optional)" span={2}>
             <input value={changeNote} placeholder="e.g. Party asked for 2 MT extra by phone / stock was low" onChange={(e) => setChangeNote(e.target.value)} />
           </Field>
         </div>
       )}
 
-      <button className="btn primary" disabled={!itemsOk || (changed && !changeNote.trim())} onClick={() => {
+      <button className="btn primary" disabled={!itemsOk} onClick={() => {
         const note = changed ? changeNote.trim() : '';
         const saved = items.flatMap(({ orig, ...i }) => {
           const row = { ...i, desc: i.desc.trim(), loadQty: Number(i.loadQty) || 0 };
@@ -858,7 +857,7 @@ function GrnForm({ a, sub, done, edit }) {
   const orderedDiff = netMT != null && ordered ? netMT - ordered : null;
   const off = (d, base) => d != null && Math.abs(d) > base * 0.005; // 0.5% tolerance
   const needRemark = quality !== 'Accepted' || off(diff, Number(invoiceQty)) || off(orderedDiff, ordered);
-  const ok = GRN_CHECKS.every((x) => c[x]) && Number(invoiceQty) > 0 && (!needRemark || remark.trim());
+  const ok = GRN_CHECKS.every((x) => c[x]) && Number(invoiceQty) > 0;
   const sgn = (d) => `${d > 0 ? '+' : ''}${d.toFixed(3)} MT`;
   return (
     <>
@@ -891,7 +890,7 @@ function GrnForm({ a, sub, done, edit }) {
         </div>
       )}
       <div className="form-grid">
-        <Field label={`Remark${needRemark ? ' *' : ''}`} span={2}><textarea rows={2} value={remark} onChange={(e) => setRemark(e.target.value)} /></Field>
+        <Field label="Remark" span={2}><textarea rows={2} value={remark} onChange={(e) => setRemark(e.target.value)} /></Field>
       </div>
       <h4>Material Receipt Checklist</h4>
       <Checks items={GRN_CHECKS} state={c} setState={setC} />

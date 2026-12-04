@@ -16,6 +16,14 @@ import { supabase } from './lib/supabase.js';
 
 export const COLLECTIONS = ['advices', 'orders', 'items', 'uoms', 'vendors', 'paymentTerms', 'groupHeads', 'departments'];
 const PAGE_KEYS = [...COLLECTIONS, 'stockAdvices', 'userDir'];
+// Badge numbers the database does not give, worked out from a page's own data (no extra request when that page is open).
+const extraFrom = (page, data, prev = {}) => {
+  const out = { purchase: { ...(prev?.purchase || {}) }, sales: { ...(prev?.sales || {}) } };
+  if (page === 'po') out.purchase.inventory = pendingFrom('purchase', data.orders || [], data.advices || []).length;
+  if (page === 'order') out.sales.inventory = pendingFrom('sales', data.orders || [], data.advices || []).length;
+  if (page === 'grn') out.purchase.accounts = (data.advices || []).filter((a) => a.type === 'purchase' && a.grn && !a.accounts && ['CLEARED', 'OUT'].includes(a.stage)).length;
+  return out;
+};
 const mergeCounts = (base, extra = {}) => ({ ...base, ...Object.fromEntries(Object.keys(extra).map((k) => [k, { ...(base[k] || {}), ...extra[k] }])) });
 const EMPTY_PAGE = () => Object.fromEntries(PAGE_KEYS.map((c) => [c, c === 'stockAdvices' || c === 'userDir' ? null : []]));
 const EMPTY = () => ({
@@ -52,21 +60,37 @@ export function StoreProvider({ children }) {
   const [page, setPage] = useState({ key: null, ready: false }); // data of the open page
   const [syncError, setSyncError] = useState('');
   const loadedFor = useRef(null);
+  const extraFor = useRef(false);
   const pageReq = useRef({ key: null, page: null, sub: null, n: 0 });
 
   // ── session: own profile (all profiles for admins), access, badge counts ──
   const loadSession = useCallback(async (uid) => {
-    const { data: me, error } = await supabase.from('profiles').select('*').eq('id', uid).maybeSingle();
-    if (error || !me) { if (error) setSyncError(`Could not load your profile: ${error.message}`); return; }
-    const [all, access, counts] = await Promise.all([
-      isAdminUser(me) ? supabase.from('profiles').select('*') : Promise.resolve({ data: [me] }),
+    // one round trip: a normal user can read only their own profile row, an admin reads every row (database rule)
+    const [profiles, access, counts] = await Promise.all([
+      supabase.from('profiles').select('*'),
       supabase.rpc('my_access'),
       supabase.rpc('sidebar_counts'),
     ]);
+    const rows = profiles.data || [];
+    const me = rows.find((r) => r.id === uid);
+    if (profiles.error || !me) { if (profiles.error) setSyncError(`Could not load your profile: ${profiles.error.message}`); return; }
+    const all = { data: isAdminUser(me) ? rows : [me] };
     loadedFor.current = uid;
     setState((s) => ({
-      ...s, currentUserId: uid, users: (all.data || [me]).map(rowToUser), myAccess: access.data || {}, counts: counts.data || {},
+      ...s, currentUserId: uid, users: (all.data || [me]).map(rowToUser), myAccess: access.data || {}, counts: mergeCounts(counts.data || {}, s.extraCounts), baseCounts: counts.data || {},
     }));
+    // Orders waiting for an advice / trucks waiting for the supplier bill are not in sidebar_counts. Read once, a few
+    // seconds after login, so it never competes with what the screen is loading (page visits keep it up to date).
+    if (!extraFor.current) { extraFor.current = true; setTimeout(() => extraCounts(), 6000); }
+  }, []);
+
+  const extraCounts = useCallback(async () => {
+    try {
+      for (const [pg, sub] of [['po', 'purchase'], ['order', 'sales'], ['grn', 'purchase']]) {
+        const { data } = await supabase.rpc('page_data', { p_page: pg, p_sub: sub });
+        if (data) setState((s) => { const extra = extraFrom(pg, data, s.extraCounts); return { ...s, extraCounts: extra, counts: mergeCounts(s.baseCounts || {}, extra) }; });
+      }
+    } catch { /* badge only */ }
   }, []);
 
   const clear = useCallback(() => {
@@ -108,6 +132,7 @@ export function StoreProvider({ children }) {
         ...s, ...EMPTY_PAGE(),
         ...Object.fromEntries(PAGE_KEYS.filter((k) => data[k] !== undefined).map((k) => [k, data[k]])),
         settings: withTat(data.settings),
+        ...(['po', 'order', 'grn'].includes(pageName) ? (() => { const extra = extraFrom(pageName, data, s.extraCounts); return { extraCounts: extra, counts: mergeCounts(s.baseCounts || {}, extra) }; })() : {}),
       }));
     }
     setPage({ key, ready: true });
@@ -199,20 +224,20 @@ export function StoreProvider({ children }) {
       /** Username (or email) + password. Returns an error message, or '' on success. */
       login: async (username, password) => {
         const name = username.trim();
-        let email = name.includes('@') ? name : null;
-        if (!email) {
-          const { data, error } = await supabase.rpc('login_email', { p_username: name });
-          if (error) return `Login failed: ${error.message}`;
-          email = data;
-        }
+        // the e-mail lookup and the lock check do not depend on each other – ask both at once
+        const [look, lock] = await Promise.all([
+          name.includes('@') ? Promise.resolve({ data: name }) : supabase.rpc('login_email', { p_username: name }),
+          supabase.rpc('login_check', { p_login: name }),
+        ]);
+        if (look.error) return `Login failed: ${look.error.message}`;
+        const email = look.data;
         if (!email) return 'Wrong username or password.';
         // 4 wrong passwords → locked for 15 minutes (see login_failed in schema.sql)
         const lockMsg = (until) => {
           const min = Math.max(1, Math.ceil((new Date(until) - Date.now()) / 60000));
           return `Too many wrong attempts. This user is locked – try again in ${min} minute${min > 1 ? 's' : ''}.`;
         };
-        const { data: lockedUntil } = await supabase.rpc('login_check', { p_login: name });
-        if (lockedUntil) return lockMsg(lockedUntil);
+        if (lock.data) return lockMsg(lock.data);
         const { data: auth, error } = await supabase.auth.signInWithPassword({ email, password });
         if (error) {
           if (/banned/i.test(error.message)) return lockMsg(Date.now() + 15 * 60000);
@@ -221,13 +246,16 @@ export function StoreProvider({ children }) {
           if (f?.locked_until) return lockMsg(f.locked_until);
           return f?.left ? `Wrong username or password. ${f.left} attempt${f.left > 1 ? 's' : ''} left.` : 'Wrong username or password.';
         }
-        await supabase.rpc('login_succeeded');
-        const { data: me } = await supabase.from('profiles').select('active, data').eq('id', auth.user.id).maybeSingle();
+        const [, { data: me }] = await Promise.all([
+          supabase.rpc('login_succeeded'),
+          supabase.from('profiles').select('active, data').eq('id', auth.user.id).maybeSingle(),
+        ]);
         if (!me?.active) {
           await supabase.auth.signOut();
           return me ? 'This user is deactivated. Contact the admin.' : 'This login has no user profile. Contact the admin.';
         }
-        await supabase.from('profiles').update({ data: { ...me.data, lastLogin: new Date().toISOString() } }).eq('id', auth.user.id);
+        // last-login time is only a record – do not make the user wait for it
+        supabase.from('profiles').update({ data: { ...me.data, lastLogin: new Date().toISOString() } }).eq('id', auth.user.id).then(() => {}, () => {});
         return '';
       },
       // Always ends this browser's session: ask Supabase to sign out (local scope, max 3 s), then wipe the saved
