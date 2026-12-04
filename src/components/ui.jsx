@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { STAGES, actOf, labelsFor, stageLabel, termsOf, termsText, weBearFreight } from '../data.js';
+import { STAGES, actOf, commonUnit, labelsFor, stageLabel, termsOf, termsText, unitOf, weBearFreight } from '../data.js';
+import { useStore } from '../store.jsx';
 
 import { fmtDT } from './format.js';
 
@@ -9,15 +10,17 @@ export const toLocalInput = (iso) => {
   d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
   return d.toISOString().slice(0, 16);
 };
-// Purchase: supplier's bilty arrives with the truck, recorded at Gate-In. Sales: generated at Dispatch OK.
-export const biltyOf = (a) => (a.type === 'purchase' ? a.gateIn?.biltyNo : a.dispatch?.biltyNo) || '';
-export const biltyPending = (a) => (a.type === 'purchase' ? 'Issued at Gate-In' : 'Created at Dispatch');
+// Purchase: supplier's bilty arrives with the truck and is recorded at Gate-In.
+export const biltyOf = (a) => (a.type === 'purchase' ? a.gateIn?.biltyNo || (a.gateIn?.biltyPhoto ? 'Photo uploaded' : '') : '') || '';
+export const biltyPending = (a) => (a.type === 'purchase' ? 'Issued at Gate-In' : '');
 export const kg =(n) => (n || n === 0 ? Number(n).toLocaleString('en-IN') + ' kg' : '—');
-// Net weight is known only when both weights were entered manually (photo-only slips carry no number).
+// Net weight is known when both weights carry a number (typed, or read from the slip photo).
 export const netOf = (a) =>
   typeof a.final?.weight === 'number' && typeof a.tare?.weight === 'number' ? Math.abs(a.final.weight - a.tare.weight) : null;
 export const netText = (a) => (netOf(a) != null ? kg(netOf(a)) : 'See slip photo');
-const wtText = (r) => (!r ? '—' : r.method === 'photo' ? 'Slip photo' : kg(r.weight));
+// A weighment shows its number whenever one is stored (typed, or read from the slip photo).
+export const wtLabel = (r) => (!r ? '—' : typeof r.weight === 'number' ? kg(r.weight) : r.method === 'photo' ? 'In slip photo' : kg(r.weight));
+const wtText = wtLabel;
 export const plannedTotal = (a) => a.items.reduce((s, i) => s + Number(i.planQty || 0), 0);
 // What actually went on / came off the truck: `loadQty` is set at Loading/Unloading end (edited items,
 // extra items added there have planQty 0). Before that it is the plan.
@@ -134,6 +137,9 @@ export function AdviceSummary({ a, compact, hideItems }) {
   const L = labelsFor(a.type);
   const act = actOf(a);
   const total = plannedTotal(a);
+  const { state } = useStore();
+  const u = (i) => unitOf(state.items, i);
+  const tu = commonUnit(state.items, a.items); // unit for totals when every item shares one
   return (
     <div className="summary">
       <div className="sum-top">
@@ -145,20 +151,13 @@ export function AdviceSummary({ a, compact, hideItems }) {
         <Badge a={a} />
       </div>
 
-      <div className="route">
-        <div><small>{L.from}</small><b>{a.transport.from || '—'}</b></div>
-        <span>➜</span>
-        <div><small>{L.to}</small><b>{a.transport.to || '—'}</b></div>
-      </div>
-
       <div className="grid2">
         <Row k={L.party} v={a.party} />
         <Row k="Order Ref" v={a.orderRef} />
         <Row k="Transporter" v={a.transport.name} />
-        <Row k="Driver" v={[a.transport.driver, a.transport.mobile].filter(Boolean).join(' · ')} />
-        <Row k="Required Qty" v={a.reqQty ? `${a.reqQty} MT` : ''} />
-        <Row k={`Planned ${act} Qty`} v={total ? `${total} MT` : ''} />
-        <Row k="Bilty / LR No." v={biltyOf(a) || biltyPending(a)} />
+        <Row k="Bilty / LR" v={a.gateIn?.biltyNo || (a.gateIn?.biltyPhoto ? 'Photo uploaded at Gate-In' : 'Recorded at Gate-In')} />
+        <Row k="Required Qty" v={a.reqQty ? `${a.reqQty} ${tu}`.trim() : ''} />
+        <Row k={`Planned ${act} Qty`} v={total ? `${total} ${tu}`.trim() : ''} />
         <Row k="Freight Terms" v={`${termsText(a.type, termsOf(a))}${weBearFreight(a) && a.freight ? ` · ₹ ${Number(a.freight).toLocaleString('en-IN')}` : ''}`} />
         <Row k="Billing Party" v={a.billingInfo?.party} />
         <Row k="GST No." v={a.billingInfo?.gst} />
@@ -167,12 +166,12 @@ export function AdviceSummary({ a, compact, hideItems }) {
       {!hideItems && <>
       <h4>Material to {act === 'Loading' ? 'load' : 'unload'}</h4>
       <table className="tbl mini">
-        <thead><tr><th>Item</th><th>Size</th><th>Grade</th><th>Req (MT)</th><th>Plan (MT)</th>{hasLoadQty(a) && <th>{act === 'Loading' ? 'Loaded' : 'Unloaded'} (MT)</th>}</tr></thead>
+        <thead><tr><th>Item</th><th>Size</th><th>Grade</th><th>Req</th><th>Plan</th>{hasLoadQty(a) && <th>{act === 'Loading' ? 'Loaded' : 'Unloaded'}</th>}</tr></thead>
         <tbody>
           {a.items.map((i, x) => (
             <tr key={x}>
-              <td>{i.desc}{i.extra && <span className="badge amber" style={{ marginLeft: 6 }}>Extra</span>}</td><td>{i.size}</td><td>{i.grade}</td><td>{i.reqQty}</td><td>{i.planQty}</td>
-              {hasLoadQty(a) && <td className={Number(i.loadQty) !== Number(i.planQty) ? 'tone-amber' : ''}><b>{i.loadQty ?? i.planQty}</b></td>}
+              <td>{i.desc}{i.extra && <span className="badge amber" style={{ marginLeft: 6 }}>Extra</span>}</td><td>{i.size}</td><td>{i.grade}</td><td>{i.reqQty} {u(i)}</td><td>{i.planQty} {u(i)}</td>
+              {hasLoadQty(a) && <td className={Number(i.loadQty) !== Number(i.planQty) ? 'tone-amber' : ''}><b>{i.loadQty ?? i.planQty} {u(i)}</b></td>}
             </tr>
           ))}
         </tbody>
@@ -202,8 +201,8 @@ export function Timeline({ a }) {
   const steps = [
     { t: `Advice (${a.no}) created`, time: a.date, by: '', done: true },
     { t: `Verification – Gate-In${a.type === 'purchase' && a.gateIn?.biltyNo ? ` · Bilty ${a.gateIn.biltyNo}` : ''}`, time: a.gateIn?.time, by: a.gateIn?.by, done: !!a.gateIn },
-    { t: `1st Weighment (${a.type === 'purchase' ? 'loaded vehicle' : 'empty vehicle'}) – ${wtText(a.tare)}`, time: a.tare?.time, by: a.tare?.by, note: a.tare?.remark, img: a.tare?.photo, done: !!a.tare },
-    { t: `${act}${a.loading?.end ? ` – ${loadedTotal(a)} MT` : ''}`, time: a.loading?.end, by: a.loading?.endBy || a.loading?.by, note: a.loading?.changeNote || '', done: !!a.loading?.end },
+    { t: `First Weighment (${a.type === 'purchase' ? 'loaded vehicle' : 'empty vehicle'}) – ${wtText(a.tare)}`, time: a.tare?.time, by: a.tare?.by, note: a.tare?.remark, img: a.tare?.photo, done: !!a.tare },
+    { t: `${act}${a.loading?.end ? ` – ${loadedTotal(a)}` : ''}`, time: a.loading?.end, by: a.loading?.endBy || a.loading?.by, note: a.loading?.changeNote || '', done: !!a.loading?.end },
     { t: `Final Weighment (${a.type === 'purchase' ? 'empty vehicle' : 'loaded vehicle'}) – ${wtText(a.final)}${net != null ? ` · Net ${kg(net)}` : ''}`, time: a.final?.time, by: a.final?.by, note: a.final?.remark, img: a.final?.photo, done: !!a.final },
     ...(a.type === 'purchase'
       ? [
@@ -211,10 +210,8 @@ export function Timeline({ a }) {
           { t: 'Gate-Out (empty vehicle)', time: a.gateOut?.time, by: a.gateOut?.by, done: !!a.gateOut },
         ]
       : [
-          { t: `Billing${a.billing ? ` · Invoice ${a.billing.invoiceNo} · E-Way ${a.billing.ewayBill}` : ''}`, time: a.billing?.time, by: a.billing?.by, note: a.billing?.remark, done: !!a.billing },
-          { t: 'Document Verification', time: a.docVerify?.time, by: a.docVerify?.by, note: a.docVerify?.remark, done: !!a.docVerify },
-          { t: `Gate Pass${a.dispatch ? ` ${a.dispatch.gatePassNo}${biltyOf(a) ? ` · Bilty ${biltyOf(a)}` : ''}` : ''}`, time: a.dispatch?.time, by: a.dispatch?.by, done: !!a.dispatch },
-          { t: 'Security Clearance', time: a.clearance?.time, by: a.clearance?.by, done: !!a.clearance },
+          { t: `Invoice & Document Verification${a.billing ? ` · Invoice ${a.billing.invoiceNo} · E-Way ${a.billing.ewayBill}` : ''}`, time: a.docVerify?.time || a.billing?.time, by: a.docVerify?.by || a.billing?.by, note: a.docVerify?.remark || a.billing?.remark, done: !!a.billing && !!a.docVerify },
+          { t: `Gate Pass${a.dispatch?.gatePassNo ? ` · ${a.dispatch.gatePassNo}` : ''}`, time: a.dispatch?.time, by: a.dispatch?.by, done: !!a.dispatch?.gatePassNo },
           { t: 'Gate-Out (Vehicle Released)', time: a.gateOut?.time, by: a.gateOut?.by, done: !!a.gateOut },
         ]),
   ];

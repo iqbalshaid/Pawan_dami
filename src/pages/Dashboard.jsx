@@ -2,17 +2,17 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useStore } from '../store.jsx';
 import { STAGES, SUBSYSTEMS, actOf, moduleAt, slugOf, stageLabel, stagesFor, stepTat, tatRulesOf } from '../data.js';
-import { AdviceSummary, Badge, Empty, Modal, Timeline, fmtDT, plannedTotal, statusText } from '../components/ui.jsx';
+import { AdviceSummary, Badge, Empty, Modal, Timeline, fmtDT, loadedTotal, plannedTotal, statusText } from '../components/ui.jsx';
 import Ico from '../components/Icon.jsx';
 import { ExportButtons } from '../components/DataIO.jsx';
 
 const ACTION_TEXT = (a) => ({
   CREATED: 'Complete security check and Gate-In', GATED_IN: 'Record 1st weight', TARE_DONE: `Start ${actOf(a)}`,
   LOADED: 'Record final weight',
-  FINAL_DONE: a.type === 'purchase' ? 'Create material receipt (GRN)' : 'Create billing & tax invoice',
-  BILLED: 'Verify documents', DOC_OK: 'Generate gate pass',
-  GATEPASS: 'Give security clearance',
-  CLEARED: a.type === 'purchase' ? 'Gate-Out the empty vehicle' : 'Record Gate-Out',
+  FINAL_DONE: a.type === 'purchase' ? 'Create material receipt (GRN)' : 'Create invoice & verify documents',
+  BILLED: 'Complete invoice & document verification', DOC_OK: 'Gate-Out the vehicle',
+  GATEPASS: 'Generate gate pass',
+  CLEARED: a.type === 'purchase' ? 'Gate-Out the empty vehicle' : 'Gate-Out the vehicle',
 }[a.stage]);
 const INSIDE = ['GATED_IN', 'TARE_DONE', 'LOADED', 'FINAL_DONE', 'BILLED', 'DOC_OK', 'GATEPASS', 'CLEARED'];
 
@@ -162,6 +162,121 @@ function Pipeline({ sub, list, can, canSee }) {
   );
 }
 
+const num = (v) => Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 });
+const dayOf = (iso) => (iso ? new Date(iso).toLocaleDateString('en-CA') : ''); // yyyy-mm-dd in local time
+const todayStr = () => new Date().toLocaleDateString('en-CA');
+
+/**
+ * Scorecard on top of the Dashboard: filter by date and party (customer / supplier), then
+ * Total Order Advice · Total Purchase · Total Sales · Order Done · Sales Done · Purchase Done,
+ * and the 10 most sold / most bought materials. "Done" = the truck has gone out (Gate-Out done).
+ * Advice numbers count the trucks (advices) in the period; quantities are in MT.
+ */
+function Scorecard({ adv }) {
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [party, setParty] = useState('');
+  const parties = [...new Set(adv.map((a) => a.party).filter(Boolean))].sort((x, y) => x.localeCompare(y));
+  const customers = parties.filter((p) => adv.some((a) => a.party === p && a.type === 'sales'));
+  const suppliers = parties.filter((p) => adv.some((a) => a.party === p && a.type === 'purchase'));
+  const rows = adv.filter((a) => {
+    const d = dayOf(a.date);
+    return (!from || d >= from) && (!to || d <= to) && (!party || a.party === party);
+  });
+  const sales = rows.filter((a) => a.type === 'sales');
+  const purchase = rows.filter((a) => a.type === 'purchase');
+  const isDone = (a) => a.stage === 'OUT';
+  const mt = (list) => list.reduce((t, a) => t + (isDone(a) ? loadedTotal(a) : plannedTotal(a)), 0);
+  const cards = [
+    { k: 'all', label: 'Total Order Advice', list: rows, tone: 'blue', icon: 'stock' },
+    { k: 'pur', label: 'Total Purchase', list: purchase, tone: 'amber', icon: 'purchase' },
+    { k: 'sal', label: 'Total Sales', list: sales, tone: 'green', icon: 'sales' },
+    { k: 'odone', label: 'Order Done', list: rows.filter(isDone), tone: 'blue', icon: 'gateout', of: rows },
+    { k: 'sdone', label: 'Sales Done', list: sales.filter(isDone), tone: 'green', icon: 'gateout', of: sales },
+    { k: 'pdone', label: 'Purchase Done', list: purchase.filter(isDone), tone: 'amber', icon: 'gateout', of: purchase },
+  ];
+
+  // top 10 materials (product + size) by quantity
+  const topOf = (list) => {
+    const m = new Map();
+    list.forEach((a) => a.items.forEach((i) => {
+      const key = `${i.desc} ${i.size}`.trim();
+      if (!key) return;
+      const q = Number(i.loadQty ?? i.planQty ?? 0);
+      const cur = m.get(key) || { name: i.desc, size: i.size, qty: 0, trucks: new Set() };
+      cur.qty += q; cur.trucks.add(a.id);
+      m.set(key, cur);
+    }));
+    return [...m.values()].sort((x, y) => y.qty - x.qty).slice(0, 10);
+  };
+  const preset = (k) => {
+    const d = new Date();
+    if (k === 'today') { setFrom(todayStr()); setTo(todayStr()); }
+    else if (k === 'month') { setFrom(new Date(d.getFullYear(), d.getMonth(), 1).toLocaleDateString('en-CA')); setTo(todayStr()); }
+    else if (k === 'year') { setFrom(new Date(d.getFullYear(), 0, 1).toLocaleDateString('en-CA')); setTo(todayStr()); }
+    else { setFrom(''); setTo(''); setParty(''); }
+  };
+
+  const TopList = ({ title, list, tone }) => {
+    const top = topOf(list);
+    const max = Math.max(1, ...top.map((x) => x.qty));
+    return (
+      <div className="card">
+        <div className="inv-head"><h3>{title}</h3><span className="muted">{top.length ? `top ${top.length} by quantity` : ''}</span></div>
+        {top.length === 0 ? <Empty text="No material in this period." /> : (
+          <ol className="inv-top">
+            {top.map((x, i) => (
+              <li key={`${x.name}${x.size}`}>
+                <span className="rk">{i + 1}</span>
+                <div className="nm"><b>{x.name}</b><small>{x.size || '—'} · {x.trucks.size} truck(s)</small></div>
+                <div className="bar"><i className={tone} style={{ width: `${Math.max(2, (x.qty / max) * 100)}%` }} /></div>
+                <span className="vl">{num(x.qty)}</span>
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <>
+      <div className="card sc-filter">
+        <label className="field"><span>From date</span><input type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} /></label>
+        <label className="field"><span>To date</span><input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} /></label>
+        <label className="field"><span>Vendor (customer / supplier)</span>
+          <select value={party} onChange={(e) => setParty(e.target.value)}>
+            <option value="">All vendors</option>
+            {customers.length > 0 && <optgroup label="Sales">{customers.map((p) => <option key={`c${p}`} value={p}>{p}</option>)}</optgroup>}
+            {suppliers.length > 0 && <optgroup label="Purchase">{suppliers.map((p) => <option key={`s${p}`} value={p}>{p}</option>)}</optgroup>}
+          </select>
+        </label>
+        <div className="sc-presets">
+          {[['today', 'Today'], ['month', 'This month'], ['year', 'This year'], ['all', 'Reset']].map(([k, l]) => <button type="button" key={k} className="btn sm" onClick={() => preset(k)}>{l}</button>)}
+        </div>
+      </div>
+
+      <div className="inv-kpis sc-grid">
+        {cards.map((c) => (
+          <div key={c.k} className={`inv-kpi ${c.tone}`}>
+            <div>
+              <span>{c.label}</span>
+              <b>{c.list.length}</b>
+              <em>{c.of ? `${c.of.length ? Math.round((c.list.length / c.of.length) * 100) : 0}% of ${c.of.length} · ` : ''}{num(mt(c.list))}</em>
+            </div>
+            <i><Ico name={c.icon} /></i>
+          </div>
+        ))}
+      </div>
+
+      <div className="inv-two sc-two">
+        <TopList title="Top 10 sales material" list={sales} tone="green" />
+        <TopList title="Top 10 purchase material" list={purchase} tone="amber" />
+      </div>
+    </>
+  );
+}
+
 export default function Dashboard() {
   const { state, user, can } = useStore();
   const [viewId, setViewId] = useState(null); // truck opened from Recent activity
@@ -195,7 +310,7 @@ export default function Dashboard() {
     add(a.tare?.time, '1st weight recorded', a.tare?.by);
     add(a.loading?.end, `${actOf(a)} complete`, a.loading?.endBy || a.loading?.by);
     add(a.final?.time, 'Final weight recorded', a.final?.by);
-    add(a.billing?.time, `Billing done · Invoice ${a.billing?.invoiceNo}`, a.billing?.by);
+    add(a.docVerify?.time || a.billing?.time, `Invoice & document verification complete · Invoice ${a.billing?.invoiceNo}`, a.docVerify?.by || a.billing?.by);
     add(a.dispatch?.time, `Dispatch OK · ${a.dispatch?.gatePassNo}`, a.dispatch?.by);
     add(a.grn?.time, `GRN · ${a.grn?.grnNo}`, a.grn?.by);
     add(a.gateOut?.time, 'Gate-Out done', a.gateOut?.by);
@@ -209,118 +324,11 @@ export default function Dashboard() {
 
   return (
     <>
-      <div className="hello">
-        <div>
-          <h1>{greet}, {user.name.split(' ')[0]}</h1>
-          <p>{new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} · plant status based on your access</p>
-        </div>
-      </div>
-
       {visibleSubs.length === 0 && (
         <div className="alert">You do not have access to any subsystem (Sales / Purchase) yet. Ask the admin to grant access in Profile → Permissions.</div>
       )}
 
-      <div className="kpis">
-        <Kpi icon={KPI_ICON.total} label="Total trucks" value={adv.length} note={visibleSubs.map((s) => `${adv.filter((a) => a.type === s.key).length} ${s.label.toLowerCase()}`).join(' · ') || '—'} />
-        <Kpi icon={KPI_ICON.wait} label="Waiting for Gate-In" value={waiting.length} note="advice created, truck yet to arrive" tone="gray" />
-        <Kpi icon={KPI_ICON.inside} label="Currently inside plant" value={inside.length} note="Gate-In done, Gate-Out pending" tone="amber" />
-        {hasTat && <Kpi icon="⏱️" label="Late on TAT" value={tatLate.length} note="current step past its TAT" tone={tatLate.length ? 'red' : 'green'} />}
-        <Kpi icon={KPI_ICON.done} label="Dispatch complete" value={done.length} note="Gate-Out completed" tone="green" />
-        <Kpi icon={KPI_ICON.qty} label="In process qty" value={inProcessMT} unit=" MT" note="planned, not yet dispatched" tone="blue" />
-      </div>
-
-      {adv.length > 0 && <Charts adv={adv} visibleSubs={visibleSubs} />}
-
-      <div className="dash-cols">
-        <div className="card">
-          <div className="card-title">
-            <h3>My pending tasks</h3>
-            <span className={`pill ${mine.length ? 'hot' : ''}`}>{mine.length}</span>
-          </div>
-          {mine.length === 0 ? (
-            <Empty text="You have no pending tasks." />
-          ) : (
-            <ul className="work">
-              {mine.map((a) => (
-                <li key={a.id}>
-                  <i className={`stripe tone-${STAGES[a.stage].tone}`} />
-                  <span className="truck sm">{a.transport.vehicle}</span>
-                  <div>
-                    <b>{ACTION_TEXT(a)}</b>
-                    <div className="muted">{a.no} · {a.party} · {a.type === 'sales' ? 'Sales' : 'Purchase'}</div>
-                  </div>
-                  <Link className="btn primary sm" to={`/${a.type}/${slugOf(a.type, moduleAt(a.stage, a.type))}`}>Open</Link>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-
-        <div className="card">
-          <div className="card-title"><h3>Recent activity</h3></div>
-          {events.length === 0 ? <Empty text="No recent activity." /> : (
-            <ul className="feed">
-              {events.slice(0, 8).map((e, i) => (
-                <li key={i}>
-                  <i className={`fd ${e.a.type}`} title={e.a.type === 'sales' ? 'Sales' : 'Purchase'} />
-                  <div>
-                    <b>{e.text}</b> <span className="truck sm">{e.a.transport.vehicle}</span>
-                    <div className="muted">{e.a.no} · {fmtDT(e.t)}{e.by ? ` · ${e.by}` : ''}</div>
-                  </div>
-                  <button className="btn sm" onClick={() => setViewId(e.a.id)}><Ico name="view" />View</button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      </div>
-
-      <div className="dash-cols">
-        {visibleSubs.map((s) => (
-          <Pipeline key={s.key} sub={s} list={adv.filter((a) => a.type === s.key)} can={can} canSee={canSee} />
-        ))}
-      </div>
-
-      {viewing && (
-        <Modal title={`${viewing.no} – Details`} wide onClose={() => setViewId(null)}>
-          <AdviceSummary a={viewing} />
-          <h4>Progress</h4>
-          <Timeline a={viewing} />
-        </Modal>
-      )}
-
-      <div className="card">
-        <div className="card-title">
-          <h3>Trucks inside plant</h3>
-          <span style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-            <span className="muted">{inside.length} trucks</span>
-            <ExportButtons
-              title="Trucks inside plant" filename="trucks-inside" rows={inside}
-              columns={[
-                ['Truck', (a) => a.transport.vehicle], ['Advice', (a) => a.no], ['Party', (a) => a.party], ['Route', (a) => `${a.transport.from} -> ${a.transport.to}`],
-                ['Status', statusText], ['Inside for', (a) => (a.gateIn ? ago(a.gateIn.time) : '')],
-              ]}
-            />
-          </span>
-        </div>
-        {inside.length === 0 ? <Empty text="No trucks inside the plant." /> : (
-          <table className="tbl">
-            <thead><tr><th>Truck</th><th>Advice</th><th>Party</th><th>Route</th><th>Status</th><th>Inside for</th></tr></thead>
-            <tbody>
-              {inside.map((a) => (
-                <tr key={a.id} className={`tone-row-${STAGES[a.stage].tone}`}>
-                  <td><span className="truck sm">{a.transport.vehicle}</span></td>
-                  <td><b>{a.no}</b></td>
-                  <td>{a.party}</td>
-                  <td>{a.transport.from} ➜ {a.transport.to}</td>
-                  <td><Badge a={a} /></td>
-                  <td>{a.gateIn ? ago(a.gateIn.time) : '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
+      {visibleSubs.length > 0 && <Scorecard adv={adv} />}
     </>
   );
 }

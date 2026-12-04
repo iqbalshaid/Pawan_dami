@@ -14,7 +14,7 @@ export default function ChoiceModal({ title, question, options, onPick, onClose 
       <div className="cu-pills" style={{ marginBottom: 8 }}>
         {options.map(([key, label, hint]) => (
           <button type="button" key={key} className="cu-pill" onClick={() => onPick(key)}>
-            <i />{label} <span style={{ fontWeight: 400 }}>– {hint}</span>
+            <i />{label} {hint && <span style={{ fontWeight: 400 }}>– {hint}</span>}
           </button>
         ))}
       </div>

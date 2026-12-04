@@ -18,7 +18,7 @@ const blank = (sub) => ({
   purpose: purposeOf(sub),
   party: '', acName: '', orderRef: '', rate: '', reqQty: '',
   billingInfo: { party: '', address: '', gst: '', instr: '' },
-  transport: { name: '', vehicle: '', driver: '', mobile: '', from: sub === 'sales' ? 'Urla, Raipur' : '', to: sub === 'sales' ? '' : 'Urla, Raipur' },
+  transport: { name: '', vehicle: '' },
   items: [{ ...emptyItem }],
   remarks: { special: '', customer: '', packing: '', handling: '' },
   freight: '',
@@ -33,6 +33,7 @@ export function InventoryPage({ sub }) {
   const [q, setQ] = useState('');
   const [tab, setTab] = useState('pending');
   const [acting, setActing] = useState(null); // pending order (source) the Action form is open for
+  const [manual, setManual] = useState(false);
   const [peek, setPeek] = useState(null); // pending order shown in View
   const pending = pendingFrom(sub, state.orders || [], state.advices).filter((x) => !q || [x.ref, x.party, x.o.no].join(' ').toLowerCase().includes(q.toLowerCase()));
   const rows = state.advices.filter((a) => a.type === sub).filter((a) =>
@@ -45,15 +46,16 @@ export function InventoryPage({ sub }) {
     <>
       <PageHead
         title={`${sub === 'sales' ? 'Sales' : 'Purchase'} · ${L.advice}`}
-        sub={sub === 'purchase' ? `Purchase Orders wait here – press Action to make the ${L.advice}. The supplier's Bilty (LR) is recorded at Gate-In.` : `Approved Sales Orders wait here – press Action to make the ${L.advice}. The Bilty (LR) number is generated at Dispatch OK.`}
+        sub={sub === 'purchase' ? `Purchase Orders wait here – press Action to make the ${L.advice}. The supplier's Bilty (LR) is recorded at Gate-In.` : `Approved Sales Orders wait here – press Action to make the ${L.advice}.`}
         right={
           <>
+            {can(sub, 'inventory', 'create') && <button className="btn primary" onClick={() => setManual(true)}><Ico name="add" />Create Manual Advice</button>}
             <ExportButtons
               title={`${sub === 'sales' ? 'Sales' : 'Purchase'} ${L.advice}`} filename={`${sub}-advices`} rows={rows}
               columns={[
                 ['Advice', (a) => a.no], ['Date', (a) => fmtDT(a.date)], [L.party, (a) => a.party], ['Order Ref', (a) => a.orderRef], ['Material', materialText],
-                ['Plan Qty (MT)', plannedTotal], ['Truck', (a) => a.transport.vehicle], ['Transporter', (a) => a.transport.name], ['Driver', (a) => a.transport.driver],
-                ['Route', (a) => `${a.transport.from} -> ${a.transport.to}`], ['Bilty', (a) => biltyOf(a) || biltyPending(a)], ['Status', statusText],
+                ['Plan Qty', plannedTotal], ['Truck', (a) => a.transport.vehicle], ['Transporter', (a) => a.transport.name],
+                ...(sub === 'purchase' ? [['Bilty / LR', (a) => biltyOf(a) || biltyPending(a)]] : []), ['Status', statusText],
               ]}
             />
           </>
@@ -67,41 +69,41 @@ export function InventoryPage({ sub }) {
         <div className="toolbar"><input placeholder="Search advice / party / truck / transporter…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
         {tab === 'pending' ? (pending.length === 0 ? <Empty text={sub === 'purchase' ? 'No Purchase Order is waiting for an advice.' : 'No approved Sales Order is waiting for an advice.'} /> : (
           <table className="tbl">
-            <thead><tr><th>{sub === 'purchase' ? 'PO' : 'Sales Order'}</th><th>{L.party}</th><th>Material</th><th>Order Qty</th><th>Left to Plan</th><th /></tr></thead>
+            <thead><tr><th>Action</th><th>{sub === 'purchase' ? 'PO' : 'Sales Order'}</th><th>{L.party}</th><th>Material</th><th>Order Qty</th><th>Left to Plan</th></tr></thead>
             <tbody>
               {shown.map((x) => (
                 <tr key={x.ref}>
-                  <td><b>{x.ref}</b>{sub === 'purchase' && <div className="muted">Indent {x.o.no}</div>}</td>
-                  <td>{x.party}</td>
-                  <td className="clip">{x.items.map((i) => i.desc).join(', ')}</td>
-                  <td>{x.total} MT</td>
-                  <td><b>{x.left} MT</b></td>
                   <td className="acts">
                     <button className="btn sm" onClick={() => setPeek(x)}><Ico name="view" />View</button>
                     <button className="btn primary sm" disabled={!can(sub, 'inventory', 'create')} title={can(sub, 'inventory', 'create') ? '' : 'You do not have permission for this step'} onClick={() => setActing(x)}><Ico name="action" />Action</button>
                   </td>
+                  <td><b>{x.ref}</b>{sub === 'purchase' && <div className="muted">Indent {x.o.no}</div>}</td>
+                  <td>{x.party}</td>
+                  <td className="clip">{x.items.map((i) => i.desc).join(', ')}</td>
+                  <td>{x.total}</td>
+                  <td><b>{x.left}</b></td>
                 </tr>
               ))}
             </tbody>
           </table>
         )) : rows.length === 0 ? <Empty text="No records found." /> : (
           <table className="tbl">
-            <thead><tr><th>Advice</th><th>{L.party}</th><th>Material</th><th>Plan Qty</th><th>Truck</th><th>Transporter</th><th>Bilty</th><th>Status</th><th /></tr></thead>
+            <thead><tr><th>Action</th><th>Advice</th><th>{L.party}</th><th>Material</th><th>Plan Qty</th><th>Truck</th><th>Transporter</th>{sub === 'purchase' && <th>Bilty / LR</th>}<th>Status</th></tr></thead>
             <tbody>
               {shown.map((a) => (
                 <tr key={a.id}>
-                  <td><b>{a.no}</b><div className="muted">{fmtDT(a.date)}</div></td>
-                  <td>{a.party}</td>
-                  <td className="clip">{materialText(a)}</td>
-                  <td>{plannedTotal(a)} MT</td>
-                  <td><span className="truck sm">{a.transport.vehicle}</span></td>
-                  <td>{a.transport.name}</td>
-                  <td>{biltyOf(a) || <span className="muted">{biltyPending(a)}</span>}</td>
-                  <td><Badge a={a} /></td>
                   <td className="acts">
                     <button className="btn sm" onClick={() => setView(a.id)}><Ico name="view" />View</button>
                     {canEditAdvice(a) && can(sub, 'inventory', 'create') && <button className="btn sm" onClick={() => setEditing(a.id)}><Ico name="edit" />Edit</button>}
                   </td>
+                  <td><b>{a.no}</b><div className="muted">{fmtDT(a.date)}</div></td>
+                  <td>{a.party}</td>
+                  <td className="clip">{materialText(a)}</td>
+                  <td>{plannedTotal(a)}</td>
+                  <td><span className="truck sm">{a.transport.vehicle}</span></td>
+                  <td>{a.transport.name}</td>
+                  {sub === 'purchase' && <td>{biltyOf(a) || <span className="muted">{biltyPending(a)}</span>}</td>}
+                  <td><Badge a={a} /></td>
                 </tr>
               ))}
             </tbody>
@@ -124,13 +126,14 @@ export function InventoryPage({ sub }) {
           {sub === 'purchase' && <div className="kv"><span>Indent</span><b>{peek.o.no}</b></div>}
           <h4>Items</h4>
           <table className="tbl mini">
-            <thead><tr><th>Product</th><th>Size</th><th>Ordered (MT)</th><th>Left to plan (MT)</th></tr></thead>
+            <thead><tr><th>Product</th><th>Size</th><th>Ordered</th><th>Left to plan</th></tr></thead>
             <tbody>{peek.items.map((i, n) => <tr key={n}><td>{i.desc}</td><td>{i.size}</td><td>{i.qty}</td><td>{i.left}</td></tr>)}</tbody>
           </table>
           {can(sub, 'inventory', 'create') && <div style={{ marginTop: 12 }}><button className="btn primary" onClick={() => { setActing(peek); setPeek(null); }}><Ico name="action" />Action</button></div>}
         </Modal>
       )}
       {acting && <CreateModal sub={sub} source={acting} onClose={() => setActing(null)} />}
+      {manual && <CreateModal sub={sub} manual onClose={() => setManual(false)} />}
       {editing && state.advices.find((a) => a.id === editing && canEditAdvice(a)) && (
         <CreateModal sub={sub} advice={state.advices.find((a) => a.id === editing)} onClose={() => setEditing(null)} />
       )}
@@ -149,7 +152,6 @@ const fromOrder = (sub, o, f) => {
     ...f, orderRef: o.no, party: o.party, acName: o.acName || '', rate: o.items[0]?.rate || '', reqQty, items,
     freightTerms: 'ex', // Sales advice is always Ex-Works, whatever the Sales Order says
     billingInfo: { ...f.billingInfo, party: o.billingInfo?.party || o.party, address: o.billingInfo?.address || '', gst: o.billingInfo?.gst || '' },
-    transport: { ...f.transport, to: o.shipTo || f.transport.to },
     remarks: { ...f.remarks, customer: o.remarks || f.remarks.customer },
   };
 };
@@ -168,7 +170,7 @@ const fromAdvice = (sub, a) => {
 };
 
 /** `advice` given = edit that advice (number, stage and history stay as they are). */
-function CreateModal({ sub, onClose, advice, source }) {
+function CreateModal({ sub, onClose, advice, source, manual = false }) {
   const { createAdvice, updateAdvice, state, user } = useStore();
   const L = labelsFor(sub);
   const [f, setF] = useState(() => {
@@ -190,11 +192,11 @@ function CreateModal({ sub, onClose, advice, source }) {
     if (m) setF((s) => ({ ...s, items: s.items.map((it, x) => (x === i ? { ...it, desc: m.name, size: m.size, grade: m.grade } : it)) }));
   };
   const setItem = (i, k, v) => setF((s) => ({ ...s, items: s.items.map((it, x) => (x === i ? { ...it, [k]: v } : it)) }));
-  const valid = f.party && f.orderRef && f.transport.vehicle && f.transport.name && f.items.every((i) => i.desc && i.planQty);
+  const valid = f.party && (!source || f.orderRef) && f.transport.vehicle && f.transport.name && f.items.every((i) => i.desc && i.planQty);
 
   const save = () => {
     const data = {
-      ...f, rate: Number(f.rate) || 0, reqQty: Number(f.reqQty) || 0,
+      ...f, manual: advice ? advice.manual : manual, rate: Number(f.rate) || 0, reqQty: Number(f.reqQty) || 0,
       // freight amount applies only when the freight cost is on our side
       freight: weBear ? Number(f.freight) || 0 : 0,
       items: f.items.map((i) => ({ ...i, reqQty: Number(i.reqQty) || 0, planQty: Number(i.planQty) || 0 })),
@@ -203,7 +205,6 @@ function CreateModal({ sub, onClose, advice, source }) {
       updateAdvice(advice.id, { ...data, edits: [...(advice.edits || []), { by: user.name, time: new Date().toISOString() }] });
       return onClose();
     }
-    // bilty is auto-generated with the advice
     createAdvice(sub, data) && onClose();
   };
 
@@ -212,15 +213,15 @@ function CreateModal({ sub, onClose, advice, source }) {
   );
 
   return (
-    <Modal title={advice ? `Edit ${L.advice} – ${advice.no}` : `Create ${L.advice}${source ? ` – ${source.ref}` : ''}`} wide onClose={onClose}
+    <Modal title={advice ? `Edit ${L.advice} – ${advice.no}` : `Create ${manual ? 'Manual ' : ''}${L.advice}${source ? ` – ${source.ref}` : ''}`} wide onClose={onClose}
       footer={<ModalFooter onClose={onClose} onSave={save} disabled={!valid} label={advice ? 'Save Changes' : 'Create Advice'} />}>
       <h4>1. {L.party} Details</h4>
       <div className="form-grid">
         {I(`${L.party} / Party Name *`, f.party, (v) => set('party', v), { options: (state.vendors || []).filter((v) => v.type === (sub === 'purchase' ? 'Purchase' : 'Sales')).map((v) => v.name) })}
         {I('A/c Name', f.acName, (v) => set('acName', v))}
-        {I('Order / Sales Order Ref *', f.orderRef, (v) => set('orderRef', v), { readOnly: !!(source || advice?.orderRef) })}
-        {I('Rate (₹/MT)', f.rate, (v) => set('rate', v), { type: 'number' })}
-        {I('Required Quantity (MT)', f.reqQty, (v) => set('reqQty', v), { type: 'number' })}
+        {I(`Order / Sales Order Ref${source ? ' *' : ' (optional)'}`, f.orderRef, (v) => set('orderRef', v), { readOnly: !!(source || advice?.orderRef) })}
+        {I('Rate (₹)', f.rate, (v) => set('rate', v), { type: 'number' })}
+        {I('Required Quantity', f.reqQty, (v) => set('reqQty', v), { type: 'number' })}
       </div>
 
       <h4>2. Billing Details</h4>
@@ -235,8 +236,6 @@ function CreateModal({ sub, onClose, advice, source }) {
       <div className="form-grid">
         {I('Transporter Name *', f.transport.name, (v) => nest('transport', 'name', v))}
         {I('Vehicle Number *', f.transport.vehicle, (v) => nest('transport', 'vehicle', v.toUpperCase()), { placeholder: 'CG04 AB 1234' })}
-        {I(L.from, f.transport.from, (v) => nest('transport', 'from', v))}
-        {I(L.to, f.transport.to, (v) => nest('transport', 'to', v))}
         <Field label="Freight Terms (EX / FOR) *" hint={weBear ? 'Freight is on our side – enter the amount below' : 'Freight is paid by the other party – amount is not added to the invoice / Bilty'}>
           <select value={f.freightTerms} onChange={(e) => set('freightTerms', e.target.value)} disabled={TERMS[sub].length === 1}>
             {TERMS[sub].map((t) => <option key={t} value={t}>{termsText(sub, t)}</option>)}
@@ -249,7 +248,7 @@ function CreateModal({ sub, onClose, advice, source }) {
 
       <h4>4. Item-wise {act} Details</h4>
       <table className="tbl mini">
-        <thead><tr><th>Product *</th><th>Size</th><th>Required (MT)</th><th>Planned (MT) *</th><th /></tr></thead>
+        <thead><tr><th>Product *</th><th>Size</th><th>Required</th><th>Planned *</th><th /></tr></thead>
         <tbody>
           {f.items.map((it, i) => (
             <tr key={i}>
@@ -274,13 +273,6 @@ function CreateModal({ sub, onClose, advice, source }) {
       )}
       <button className="btn sm" onClick={() => set('items', [...f.items, { ...emptyItem }])}><Ico name="add" />Add item</button>
 
-      <h4>5. Special Size / Remarks</h4>
-      <div className="form-grid">
-        {I('Special sizes', f.remarks.special, (v) => nest('remarks', 'special', v))}
-        {I('Customer-specific requirements', f.remarks.customer, (v) => nest('remarks', 'customer', v))}
-        {I('Packing / bundling instructions', f.remarks.packing, (v) => nest('remarks', 'packing', v))}
-        {I('Special loading / handling instructions', f.remarks.handling, (v) => nest('remarks', 'handling', v))}
-      </div>
     </Modal>
   );
 }

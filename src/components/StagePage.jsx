@@ -55,8 +55,7 @@ export default function StagePage({ sub, module, title, subtitle, tabs }) {
             rows={rows}
             columns={[
               ['Advice', (a) => a.no], ['Date', (a) => fmtDT(a.date)], ['Truck No.', (a) => a.transport.vehicle], [L.party, (a) => a.party],
-              ['Material', materialText], ['Route', (a) => `${a.transport.from} -> ${a.transport.to}`], ['Status', statusText],
-              ...cols.map((c) => [c.label, c.value]),
+              ['Material', materialText], ...cols.map((c) => [c.label, c.value]), ['Status', statusText],
             ]}
           />
         }
@@ -67,32 +66,41 @@ export default function StagePage({ sub, module, title, subtitle, tabs }) {
         {rows.length === 0 ? (
           <Empty text="No trucks." />
         ) : (
-          <table className="tbl">
+          <table className="tbl stage-tbl">
+            <colgroup>
+              <col className="stage-col-action" />
+              <col className="stage-col-advice" />
+              <col className="stage-col-truck" />
+              <col className="stage-col-party" />
+              <col className="stage-col-material" />
+              {cols.map((c) => <col className="stage-col-extra" key={c.label} />)}
+              <col className="stage-col-status" />
+            </colgroup>
             <thead>
-              <tr><th>Advice</th><th>Truck No.</th><th>{L.party}</th><th>Material</th><th>Route</th><th>Status</th>{cols.map((c) => <th key={c.label}>{c.label}</th>)}<th /></tr>
+              <tr><th>Action</th><th>Advice</th><th>Truck No.</th><th>{L.party}</th><th>Material</th>{cols.map((c) => <th key={c.label}>{c.label}</th>)}<th>Status</th></tr>
             </thead>
             <tbody>
               {shown.map((a) => (
                 <tr key={a.id}>
-                  <td><b>{a.no}</b><div className="muted">{fmtDT(a.date)}</div></td>
-                  <td><span className="truck sm">{a.transport.vehicle}</span></td>
-                  <td>{a.party}</td>
-                  <td className="clip">{materialText(a)}</td>
-                  <td>{a.transport.from} ➜ {a.transport.to}</td>
-                  <td><Badge a={a} /></td>
-                  {cols.map((c) => (
-                    <td key={c.label}>{c.danger?.(a) ? <span className="badge red">{c.value(a)}</span> : c.value(a)}</td>
-                  ))}
                   <td className="acts">
                     <button className="btn sm" onClick={() => setSel({ id: a.id, mode: 'view' })}><Ico name="view" />View</button>
                     {tab.readOnly && tab.Edit && tab.editable?.(a) && canAct && (
                       <button className="btn sm" onClick={() => setSel({ id: a.id, mode: 'edit' })}><Ico name="edit" />Edit</button>
                     )}
+                    {tab.rowActions?.(a)}
                     {!tab.readOnly && (
                       <button className="btn primary sm" disabled={!canAct} title={canAct ? '' : 'You do not have permission for this step'}
                         onClick={() => setSel({ id: a.id, mode: 'action' })}><Ico name="action" />Action</button>
                     )}
                   </td>
+                  <td><b>{a.no}</b><div className="muted">{fmtDT(a.date)}</div></td>
+                  <td><span className="truck sm">{a.transport.vehicle}</span></td>
+                  <td>{a.party}</td>
+                  <td className="clip">{materialText(a)}</td>
+                  {cols.map((c) => (
+                    <td key={c.label}>{c.danger?.(a) ? <span className="badge red">{c.value(a)}</span> : c.value(a)}</td>
+                  ))}
+                  <td><Badge a={a} /></td>
                 </tr>
               ))}
             </tbody>

@@ -2,10 +2,8 @@ import React, { useState } from 'react';
 import { useStore } from '../store.jsx';
 import { ITEM_CATEGORIES, blankItem, itemErrors, nextSku, stockOf } from '../data.js';
 import { Empty, PageHead } from '../components/ui.jsx';
-import Tabs from '../components/Tabs.jsx';
 import { lc } from '../components/format.js';
-import { ExportButtons, ImportButtons, ImportMsg } from '../components/DataIO.jsx';
-import { Kpi } from './Dashboard.jsx';
+import { ColumnPicker, ExportButtons, ImportButtons, ImportMsg } from '../components/DataIO.jsx';
 import { downloadCsv, parseCsv, readFileText } from '../components/csv.js';
 import { usePaged } from '../components/Pager.jsx';
 
@@ -72,68 +70,93 @@ export function planImport(rows, use, state) {
 
 const TONE = { OK: 'green', 'Low stock': 'amber', 'Out of stock': 'red', 'Purchase needed': 'red' };
 const n = (v) => Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 });
+const inr0 = (v) => '₹ ' + Math.round(Number(v) || 0).toLocaleString('en-IN');
+
+/** Where the stock sits against the product's Max Level: Excess > 100 %, Normal 67–100 %, Medium 33–67 %, Low < 33 %. */
+export const BANDS = [
+  { key: 'excess', label: 'Excess Stock', hint: 'Above 100% of max', tone: 'purple' },
+  { key: 'normal', label: 'Normal Stock', hint: '67–100% of max', tone: 'green' },
+  { key: 'medium', label: 'Medium Stock', hint: '33–67% of max', tone: 'amber' },
+  { key: 'low', label: 'Low Stock', hint: 'Below 33% of max', tone: 'red' },
+];
+export const bandOf = (inStock, max) => {
+  const m = Number(max) || 0;
+  if (m <= 0) return '';
+  const p = (inStock / m) * 100;
+  return p > 100 ? 'excess' : p >= 67 ? 'normal' : p >= 33 ? 'medium' : 'low';
+};
 
 /**
- * Inventory (sidebar, under Dashboard): stock of every active product from Master → Products, worked out from
- * opening qty + purchase GRNs − sales Gate-Outs. Sales tab = what we can sell, Purchase tab = what we must buy
- * (Safety Stock / Max Level / MOQ).
+ * Inventory System → Raw Material Data (kind 'purchase') and Finished Good Data (kind 'sales').
+ * Stock of every active product from Master → Products, worked out from opening qty + purchase GRNs − sales Gate-Outs.
+ * Raw materials = the products we buy (reorder / MOQ / suppliers), finished goods = the products we sell.
  */
-export default function StockPage() {
-  const { state, user, addRows, updateRow, canMenu } = useStore();
+export default function StockPage({ kind = 'purchase' }) {
+  const { state, addRows, updateRow, canMenu, refresh } = useStore();
+  const purchase = kind === 'purchase';
+  const noun = purchase ? 'Raw Materials' : 'Finished Goods';
   const [msg, setMsg] = useState(null); // { tone, text } after an import
-  const isAdmin = canMenu('products'); // importing stock changes products
-  const [tab, setTab] = useState('sales');
+  const canImport = canMenu('products'); // importing stock changes products
   const [q, setQ] = useState('');
-  const [head, setHead] = useState('');
+  const [band, setBand] = useState('');
+  const [colsOpen, setColsOpen] = useState(false);
+  const [hidden, setHidden] = useState([]); // column labels switched off in "Columns"
+  const [busy, setBusy] = useState(false);
   // every truck's quantities (no party / price) – sent with the Inventory page data (stock_lines)
   const moves = state.stockAdvices || [];
-  const items = (state.items || []).filter((x) => x.active && x.kind !== 'service');
   const stock = (x) => stockOf(x, moves);
-  const inTab = (x, t) => x.use === t;
   const headName = (id) => state.groupHeads?.find((g) => g.id === id)?.name;
   const vendorNames = (x) => (x.vendorIds || []).map((id) => state.vendors?.find((v) => v.id === id)?.name).filter(Boolean);
-  const rows = items
-    .filter((x) => inTab(x, tab))
-    .filter((x) => !head || x.groupHead === head)
-    .filter((x) => !q || [x.code, x.name, x.size, x.grade].join(' ').toLowerCase().includes(q.toLowerCase()))
-    .map((x) => ({ ...x, s: stock(x) }));
+  const mine = (state.items || [])
+    .filter((x) => x.active && x.kind !== 'service' && x.use === kind)
+    .map((x) => ({ ...x, s: stock(x), band: bandOf(stock(x).inStock, x.maxStock) }));
+  const rows = mine
+    .filter((x) => !band || x.band === band)
+    .filter((x) => !q || [x.code, x.name, x.size, x.grade].join(' ').toLowerCase().includes(q.toLowerCase()));
   const { shown, pager } = usePaged(rows);
+  const totalValue = mine.reduce((t, x) => t + Math.max(0, x.s.inStock) * (Number(x.rate) || 0), 0);
 
-  const salesRows = items.filter((x) => inTab(x, 'sales')).map(stock);
-  const buyRows = items.filter((x) => inTab(x, 'purchase')).map(stock);
-  const sellable = salesRows.filter((s) => s.available > 0).length;
-  const lowSales = salesRows.filter((s) => s.status !== 'OK').length;
-  const toBuy = buyRows.filter((s) => s.status === 'Purchase needed').length;
-  const incoming = buyRows.reduce((t, s) => t + s.incoming, 0);
-  const purchase = tab === 'purchase';
-
-  // CSV / PDF of the open tab, same columns as the table.
-  const exportCols = [
-    ['SKU', (x) => x.code], ['Name', (x) => x.name], ['Size', (x) => x.size], ['Grade', (x) => x.grade], ['Group Head', (x) => headName(x.groupHead) || ''],
-    ['Unit', (x) => x.uom], ['Opening Qty', (x) => x.openingStock || 0], ['Received', (x) => x.s.received], ['Dispatched', (x) => x.s.dispatched], ['In Stock', (x) => x.s.inStock],
-    purchase ? ['Incoming', (x) => x.s.incoming] : ['Reserved', (x) => x.s.reserved], ['Available', (x) => x.s.available],
-    ['MOQ', (x) => x.moq || ''], ['Safety Stock', (x) => x.minStock || ''], ['Max Level', (x) => x.maxStock || ''],
-    ...(purchase ? [['Suggested Purchase', (x) => x.s.toBuy || ''], ['Suppliers', (x) => vendorNames(x).join('; ')]] : []),
-    ['Status', (x) => x.s.status],
+  // every column once: [label, cell, optional sort-free export value]
+  const ALL = [
+    ['SKU', (x) => <b>{x.code}</b>, (x) => x.code],
+    ['Item Name', (x) => <>{x.name}<div className="muted">{headName(x.groupHead) || ''}</div></>, (x) => x.name],
+    ['Size', (x) => x.size || '—', (x) => x.size],
+    ['Unit', (x) => x.uom, (x) => x.uom],
+    ['Opening Qty', (x) => n(x.openingStock), (x) => x.openingStock || 0],
+    purchase ? ['Received (GRN)', (x) => n(x.s.received), (x) => x.s.received] : ['Dispatched', (x) => n(x.s.dispatched), (x) => x.s.dispatched],
+    purchase ? ['In Transit', (x) => n(x.s.incoming), (x) => x.s.incoming] : ['Reserved (on advices)', (x) => n(x.s.reserved), (x) => x.s.reserved],
+    ['In Stock', (x) => <b>{n(x.s.inStock)}</b>, (x) => x.s.inStock],
+    ['Available', (x) => <span className={x.s.available <= 0 ? 'tone-red' : ''}><b>{n(x.s.available)}</b></span>, (x) => x.s.available],
+    ['Safety Stock', (x) => (x.minStock ? n(x.minStock) : '—'), (x) => x.minStock || ''],
+    ['MOQ', (x) => (x.moq ? n(x.moq) : '—'), (x) => x.moq || ''],
+    ['Max Level', (x) => (x.maxStock ? n(x.maxStock) : '—'), (x) => x.maxStock || ''],
+    ...(purchase ? [
+      ['Suggested Purchase', (x) => (x.s.toBuy ? <b>{n(x.s.toBuy)} {x.uom}</b> : '—'), (x) => x.s.toBuy || ''],
+      ['Suppliers', (x) => <span className="clip">{vendorNames(x).join(', ') || '—'}</span>, (x) => vendorNames(x).join('; ')],
+    ] : []),
+    ['Stock Value', (x) => inr0(Math.max(0, x.s.inStock) * (Number(x.rate) || 0)), (x) => Math.round(Math.max(0, x.s.inStock) * (Number(x.rate) || 0))],
+    ['Band', (x) => (x.band ? <span className={`badge ${BANDS.find((b) => b.key === x.band).tone}`}>{BANDS.find((b) => b.key === x.band).label.replace(' Stock', '')}</span> : <span className="muted">No max level</span>), (x) => BANDS.find((b) => b.key === x.band)?.label || ''],
+    ['Status', (x) => <span className={`badge ${TONE[x.s.status]}`}>{x.s.status}</span>, (x) => x.s.status],
   ];
+  const cols = ALL.filter((c) => !hidden.includes(c[0]));
 
-  // Format = every product of this tab with today's stock, ready to edit and upload back.
+  // Format = every product of this list with today's stock, ready to edit and upload back.
   const downloadFormat = () => {
-    const all = (state.items || []).filter((x) => x.use === tab && x.kind !== 'service');
+    const all = (state.items || []).filter((x) => x.use === kind && x.kind !== 'service');
     const data = all.map((x) => [x.code, x.name, x.size, x.grade, x.category, x.uom, stock(x).inStock, x.moq ?? '', x.minStock ?? '', x.maxStock ?? '', x.location || '']);
-    downloadCsv(`inventory-import-${tab}.csv`, IMPORT_COLS, data);
+    downloadCsv(`inventory-import-${kind}.csv`, IMPORT_COLS, data);
   };
 
   const importFile = async (file) => {
-    const rows = parseCsv(await readFileText(file));
-    const missing = ['SKU', 'Current Stock'].filter((c) => rows.length && !(c in rows[0]));
-    if (!rows.length || missing.length) {
-      return setMsg({ tone: 'danger', text: rows.length ? `Wrong format – column(s) missing: ${missing.join(', ')}. Use Import → Download Format.` : 'The file has no rows.' });
+    const csv = parseCsv(await readFileText(file));
+    const missing = ['SKU', 'Current Stock'].filter((c) => csv.length && !(c in csv[0]));
+    if (!csv.length || missing.length) {
+      return setMsg({ tone: 'danger', text: csv.length ? `Wrong format – column(s) missing: ${missing.join(', ')}. Use Import → Download Format.` : 'The file has no rows.' });
     }
-    const { updates, added, errors } = planImport(rows, tab, { ...state, stockAdvices: moves });
+    const { updates, added, errors } = planImport(csv, kind, { ...state, stockAdvices: moves });
     const what = `${updates.length} product(s) will be updated, ${added.length} new product(s) added${errors.length ? `, ${errors.length} row(s) skipped` : ''}.`;
     if (!updates.length && !added.length) return setMsg({ tone: 'danger', text: `Nothing imported. ${errors.slice(0, 5).join(' · ')}` });
-    if (!confirm(`Import into ${purchase ? 'Purchase' : 'Sales'} items?\n\n${what}\n\nCurrent Stock replaces the stock shown here.`)) return;
+    if (!confirm(`Import into ${noun}?\n\n${what}\n\nCurrent Stock replaces the stock shown here.`)) return;
     updates.forEach((u) => updateRow('items', u.id, u.patch));
     if (added.length) addRows('items', added);
     setMsg({
@@ -142,89 +165,58 @@ export default function StockPage() {
     });
   };
 
+  // Stock is worked out live from the trucks; this re-reads the latest trucks and checks the numbers again.
+  const recalc = async () => {
+    setBusy(true);
+    try { await refresh(); setMsg({ tone: 'ok', text: `Stock recalculated from ${moves.length} truck record(s). ${mine.length} ${noun.toLowerCase()} verified.` }); }
+    finally { setBusy(false); }
+  };
+
   return (
     <>
       <PageHead
-        title="Inventory"
-        sub="Stock = Opening Qty + Purchase received (GRN done) − Sales dispatched (Gate-Out done). Available = Stock − qty already on sales advices in process. Products and reorder levels are set in Master → Products."
-        right={
-          <>
-            {isAdmin && (
-              <>
-                <ImportButtons onFormat={downloadFormat} onFile={importFile} />
-              </>
-            )}
-            <ExportButtons title={`Inventory – ${purchase ? 'Purchase' : 'Sales'} Items`} filename={`inventory-${tab}`} rows={rows} columns={exportCols} />
-          </>
-        }
+        title={`${noun} Management`}
+        sub={`Detailed table view. Stock = Opening Qty + ${purchase ? 'received (GRN done)' : 'purchase received'} − sales dispatched (Gate-Out done). Products and reorder levels are set in Master → Products.`}
       />
       <ImportMsg msg={msg} clear={() => setMsg(null)} />
-      {isAdmin && (
-        <p className="muted">
-          Import: click <b>Import → Download Format</b> (the {purchase ? 'Purchase' : 'Sales'} tab's products with today's stock), change <b>Current Stock</b>, MOQ, Safety Stock, Max Level or Location in Excel, save as CSV and use <b>Import → Upload CSV</b>.
-          A new row with a Name and no SKU adds a new product. Blank cells keep the old value.
-        </p>
-      )}
-      <div className="kpis">
-        <Kpi icon="📦" label="Items available to sell" value={sellable} note={`of ${salesRows.length} sales items`} tone="green" />
-        <Kpi icon="⚠️" label="Sales items low / out" value={lowSales} note="at or below safety stock" tone="amber" />
-        <Kpi icon="🛒" label="Items to purchase" value={toBuy} note={`of ${buyRows.length} purchase items`} tone="blue" />
-        <Kpi icon="🚚" label="Incoming (GRN pending)" value={n(incoming)} note="qty on purchase trucks" tone="gray" />
+
+      <div className="inv-bands">
+        <button type="button" className={`inv-band blue ${band === '' ? 'on' : ''}`} onClick={() => setBand('')}><b>{mine.length}</b><span>Total SKUs</span></button>
+        {BANDS.map((b) => (
+          <button type="button" key={b.key} className={`inv-band ${b.tone} ${band === b.key ? 'on' : ''}`} onClick={() => setBand(band === b.key ? '' : b.key)}>
+            <b>{mine.filter((x) => x.band === b.key).length}</b><span>{b.label} <em>· {b.hint}</em></span>
+          </button>
+        ))}
       </div>
 
-      <Tabs
-        value={tab} onChange={(k) => { setTab(k); setMsg(null); }}
-        tabs={[
-          { key: 'sales', label: 'Sales Items – what we can sell', count: salesRows.length },
-          { key: 'purchase', label: 'Purchase Items – what we must buy', count: buyRows.length },
-        ]}
-      />
-
       <div className="card">
-        <div className="toolbar" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <input placeholder="Search SKU / name / size / grade…" value={q} onChange={(e) => setQ(e.target.value)} />
-          <select value={head} onChange={(e) => setHead(e.target.value)} style={{ maxWidth: 220 }}>
-            <option value="">All group heads</option>
-            {(state.groupHeads || []).map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+        <div className="inv-tools">
+          <input placeholder="Search SKU or item…" value={q} onChange={(e) => setQ(e.target.value)} />
+          <select value={band} onChange={(e) => setBand(e.target.value)}>
+            <option value="">All Bands</option>
+            {BANDS.map((b) => <option key={b.key} value={b.key}>{b.label}</option>)}
           </select>
+          <ExportButtons title={`Inventory – ${noun}`} filename={`inventory-${kind}`} rows={rows} columns={ALL.map((c) => [c[0], c[2]])} />
+          {canImport && <ImportButtons onFormat={downloadFormat} onFile={importFile} />}
+          <button type="button" className="btn" onClick={() => setColsOpen(true)}>Columns ({cols.length}/{ALL.length})</button>
+          <button type="button" className="btn" disabled={busy} onClick={recalc}>{busy ? 'Recalculating…' : 'Recalculate & Verify'}</button>
         </div>
-        {rows.length === 0 ? <Empty text="No items. Add products in Master → Products." /> : (
+        <div className="inv-total"><span>Stock Total</span><b>{inr0(totalValue)}</b></div>
+        {rows.length === 0 ? <Empty text={`No ${noun.toLowerCase()} found. Add ${purchase ? 'purchase' : 'sales'} products in Master → Products.`} /> : (
           <table className="tbl">
-            <thead>
-              <tr>
-                <th>SKU</th><th>Name</th><th>Size / Grade</th><th>Unit</th><th>Opening Qty</th>
-                <th>Received (+)</th><th>Dispatched (−)</th><th>In Stock</th>
-                {purchase ? <th>Incoming (GRN pending)</th> : <th>Reserved (on advices)</th>}
-                <th>Available</th><th>MOQ</th><th>Safety Stock</th><th>Max Level</th>
-                {purchase && <><th>Suggested Purchase</th><th>Suppliers</th></>}
-                <th>Stock Status</th>
-              </tr>
-            </thead>
+            <thead><tr>{cols.map((c) => <th key={c[0]}>{c[0]}</th>)}</tr></thead>
             <tbody>
-              {shown.map((x) => (
-                <tr key={x.id}>
-                  <td><b>{x.code}</b></td>
-                  <td>{x.name}<div className="muted">{headName(x.groupHead) || ''}</div></td>
-                  <td>{x.size}{x.grade && <div className="muted">{x.grade}</div>}</td><td>{x.uom}</td>
-                  <td>{n(x.openingStock)}</td><td>{n(x.s.received)}</td><td>{n(x.s.dispatched)}</td>
-                  <td><b>{n(x.s.inStock)}</b></td>
-                  {purchase ? <td>{n(x.s.incoming)}</td> : <td>{n(x.s.reserved)}</td>}
-                  <td className={x.s.available <= 0 ? 'tone-red' : ''}><b>{n(x.s.available)}</b></td>
-                  <td>{x.moq ? n(x.moq) : '—'}</td><td>{x.minStock ? n(x.minStock) : '—'}</td><td>{x.maxStock ? n(x.maxStock) : '—'}</td>
-                  {purchase && (
-                    <>
-                      <td>{x.s.toBuy ? <b>{n(x.s.toBuy)} {x.uom}</b> : '—'}</td>
-                      <td className="clip">{vendorNames(x).join(', ') || '—'}</td>
-                    </>
-                  )}
-                  <td><span className={`badge ${TONE[x.s.status]}`}>{x.s.status}</span></td>
-                </tr>
-              ))}
+              {shown.map((x) => <tr key={x.id}>{cols.map((c) => <td key={c[0]}>{c[1](x)}</td>)}</tr>)}
             </tbody>
           </table>
         )}
         {pager}
       </div>
+      {colsOpen && (
+        <ColumnPicker title="Columns – show / hide" initial={cols.map((c) => c[0])} hint="Tick the columns to show in the table below."
+          columns={ALL.map((c) => c[0])} confirmLabel="Apply"
+          onConfirm={(keep) => { setHidden(ALL.map((c) => c[0]).filter((l) => !keep.includes(l))); setColsOpen(false); }} onClose={() => setColsOpen(false)} />
+      )}
     </>
   );
 }

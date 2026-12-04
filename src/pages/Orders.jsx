@@ -47,12 +47,12 @@ function ItemTable({ items, cols, onChange, use, hideAdd }) {
   const hasRate = cols.some(([k]) => k === 'rate');
   const pick = (i, id) => {
     const m = products.find((x) => x.id === id);
-    if (m) onChange(items.map((it, x) => (x === i ? { ...it, desc: m.name, size: m.size, grade: m.grade, ...(hasRate && !it.rate && m.rate ? { rate: m.rate } : {}) } : it)));
+    if (m) onChange(items.map((it, x) => (x === i ? { ...it, desc: m.name, size: m.size, grade: m.grade, uom: m.uom, ...(hasRate && !it.rate && m.rate ? { rate: m.rate } : {}) } : it)));
   };
   return (
     <>
       <table className="tbl mini">
-        <thead><tr><th>Product *</th>{cols.map(([k, label]) => <th key={k}>{label}</th>)}<th /></tr></thead>
+        <thead><tr><th>Product *</th>{cols.map(([k, label]) => <th key={k}>{label}</th>)}<th>Unit</th><th /></tr></thead>
         <tbody>
           {items.map((it, i) => (
             <tr key={i}>
@@ -65,6 +65,7 @@ function ItemTable({ items, cols, onChange, use, hideAdd }) {
               {cols.map(([k, , type]) => (
                 <td key={k}><input type={type || 'text'} value={it[k]} onChange={(e) => setItem(i, k, e.target.value)} /></td>
               ))}
+              <td><b>{products.find((m) => lineIsItem(it, m))?.uom || it.uom || '—'}</b></td>
               <td>{items.length > 1 && <button className="icon-btn" onClick={() => onChange(items.filter((_, x) => x !== i))}>✕</button>}</td>
             </tr>
           ))}
@@ -122,16 +123,16 @@ function groupImport(rows, refCol, head, line) {
 const lineErrors = (r) => {
   const e = [];
   if (!String(r.Item || '').trim()) e.push('Item is required');
-  const q = numCell(r['Qty (MT)']);
-  if (!(q > 0)) e.push('Qty (MT) must be more than 0');
+  const q = numCell(r['Qty']);
+  if (!(q > 0)) e.push('Qty must be more than 0');
   return e;
 };
 
 const SO_FORMAT = {
   filename: 'sales-orders-format.csv',
-  required: ['Order Ref', 'Customer', 'Item', 'Qty (MT)'],
+  required: ['Order Ref', 'Customer', 'Item', 'Qty'],
   // the same fields as the Create Sales Order form. Order Ref only ties the item lines of one order together (same number = same order).
-  headers: ['Order Ref', 'Date', 'Customer', 'Customer PO / Ref', 'PO Value with GST', 'Sales Person', 'Delivery Date', 'Transport Type (EX/FOR)', 'Item', 'Size', 'Qty (MT)', 'Rate'],
+  headers: ['Order Ref', 'Date', 'Customer', 'Customer PO / Ref', 'PO Value with GST', 'Sales Person', 'Delivery Date', 'Transport Type (EX/FOR)', 'Item', 'Size', 'Qty', 'Rate'],
   sample: [
     ['1', '18-11-2026', 'Shree Steel Traders', 'PO-7781', '1250000', 'Ramesh', '25-11-2026', 'EX', 'MS Square Tube', '40x40x2.0 mm', '10', '61500'],
     ['1', '', '', '', '', '', '', '', 'MS Round Tube', '50 NB', '5', '61500'],
@@ -139,8 +140,8 @@ const SO_FORMAT = {
 };
 const INDENT_FORMAT = {
   filename: 'purchase-indents-format.csv',
-  required: ['Indent Ref', 'Department', 'Required By', 'Item', 'Qty (MT)'],
-  headers: ['Indent Ref', 'Date', 'Department', 'Required By', 'Priority (Normal/Urgent)', 'Purpose', 'Suggested Supplier', 'Item', 'Size', 'Grade', 'Qty (MT)'],
+  required: ['Indent Ref', 'Department', 'Required By', 'Item', 'Qty'],
+  headers: ['Indent Ref', 'Date', 'Department', 'Required By', 'Priority (Normal/Urgent)', 'Purpose', 'Suggested Supplier', 'Item', 'Size', 'Grade', 'Qty'],
   sample: [
     ['1', '18-11-2026', 'Production', '25-11-2026', 'Normal', 'Tube mill – next week plan', 'Godawari Ispat Ltd', 'HR Coil', '2.5 mm x 1250 mm', 'IS 10748', '50'],
     ['1', '', '', '', '', '', '', 'MS Packing Strap', '32 mm', '', '1'],
@@ -178,7 +179,7 @@ export function OrderApprovalPage() {
           <ExportButtons
             title={`Order Approval – ${tab.label}`} filename={`order-approval-${tab.key}`} rows={rows}
             columns={[
-              ['SO No.', (o) => o.no], ['Date', (o) => fmtDate(o.date)], ['Customer', (o) => o.party], ['Material', itemsText], ['Qty (MT)', qtyOf],
+              ['SO No.', (o) => o.no], ['Date', (o) => fmtDate(o.date)], ['Customer', (o) => o.party], ['Material', itemsText], ['Qty', qtyOf],
               ['Value (Rs.)', (o) => Math.round(o.items.reduce((s, i) => s + i.qty * i.rate, 0))], ['Payment Terms', (o) => o.paymentTerms],
               ['Created By', (o) => o.by], ['Status', (o) => soStatus(o, orderProgress(o, state.advices))[0]],
             ]}
@@ -193,11 +194,9 @@ export function OrderApprovalPage() {
             ['SO No.', noCell],
             ['Customer', (o) => o.party],
             ['Material', itemsText, 'clip'],
-            ['Qty', (o) => `${qtyOf(o)} MT`],
+            ['Qty', (o) => `${qtyOf(o)}`],
             ['Value', (o) => inr(o.items.reduce((s, i) => s + i.qty * i.rate, 0))],
-            ['Payment Terms', (o) => o.paymentTerms || '—'],
             ['Created By', (o) => o.by],
-            ['Status', (o) => <SoBadge o={o} p={orderProgress(o, state.advices)} />],
             ['', (o) => (
               <>
                 <ViewBtn onClick={() => setView({ id: o.id, act: false })} />{' '}
@@ -207,7 +206,7 @@ export function OrderApprovalPage() {
           ]}
         />
       </div>
-      {sel && <SalesOrderView o={sel} approve={view.act} onClose={() => setView(null)} />}
+      {sel && <SalesOrderView o={sel} approve={view.act} hidePay onClose={() => setView(null)} />}
     </>
   );
 }
@@ -223,15 +222,33 @@ function SalesOrderPage() {
   const [msg, setMsg] = useState(null);
   const [view, setView] = useState(null);
   const [q, setQ] = useState('');
-  const rows = state.orders.filter((o) => o.type === 'sales').filter((o) =>
-    !q || [o.no, o.party, o.salesPerson, itemsText(o)].join(' ').toLowerCase().includes(q.toLowerCase())
+  const [fCust, setFCust] = useState('');
+  const [fNo, setFNo] = useState('');
+  const [fTr, setFTr] = useState('');
+  const allSales = state.orders.filter((o) => o.type === 'sales');
+  const rows = allSales.filter((o) =>
+    (!q || [o.no, o.party, o.custRef, o.salesPerson, itemsText(o)].join(' ').toLowerCase().includes(q.toLowerCase()))
+    && (!fCust || o.party === fCust) && (!fNo || String(o.no) === fNo) && (!fTr || o.freightTerms === fTr)
   );
   const sel = view && state.orders.find((o) => o.id === view);
+  const prog = rows.map((o) => ({ o, p: orderProgress(o, state.advices) }));
+  const live = prog.filter(({ o }) => o.status !== 'rejected');
+  const mt = (n) => Number(n.toFixed(3)).toLocaleString('en-IN');
+  const kpis = [
+    ['Total Orders', rows.length, 'blue', 'order'],
+    ['Total Qty', mt(live.reduce((t, x) => t + x.p.ordered, 0)), 'blue', 'stock'],
+    ['Total Dispatch', mt(live.reduce((t, x) => t + x.p.dispatched, 0)), 'green', 'gateout'],
+    ['Total Cancel', rows.filter((o) => o.status === 'rejected').length, 'red', 'delete'],
+    ['Total Delivered', prog.filter((x) => x.p.status === 'Completed' && x.o.status !== 'rejected').length, 'green', 'clearance'],
+    ['Pending Delivery', mt(live.reduce((t, x) => t + Math.max(0, x.p.ordered - x.p.dispatched), 0)), 'amber', 'loading'],
+    ['Total Value', inr(live.reduce((t, x) => t + (x.o.poValue || x.o.items.reduce((s, i) => s + i.qty * i.rate, 0)), 0)), 'blue', 'sales'],
+  ];
+  const custOpts = [...new Set(allSales.map((o) => o.party).filter(Boolean))].sort();
 
   return (
     <>
       <PageHead
-        title="Sales · Sales Order"
+        title="Sales · Order"
         sub="Enter the customer order here. When creating a Loading Advice, select this Sales Order to fill in party, items and rate automatically."
         right={
           <>
@@ -260,7 +277,7 @@ function SalesOrderPage() {
                     };
                   }, (r) => ({
                     errors: lineErrors(r),
-                    data: { desc: String(r.Item || '').trim(), size: String(r.Size || '').trim(), grade: '', qty: Number(numCell(r['Qty (MT)'])) || 0, rate: Number(numCell(r.Rate)) || 0 },
+                    data: { desc: String(r.Item || '').trim(), size: String(r.Size || '').trim(), grade: '', qty: Number(numCell(r['Qty'])) || 0, rate: Number(numCell(r.Rate)) || 0 },
                   }));
                   if (orders.length) createOrders('sales', orders);
                   setMsg(importMessage(orders.length, errors, 'Sales Order'));
@@ -271,27 +288,40 @@ function SalesOrderPage() {
               title="Sales Orders" filename="sales-orders" rows={rows}
               columns={[
                 ['SO No.', (o) => o.no], ['Date', (o) => fmtDate(o.date)], ['Customer', (o) => o.party], ['Material', itemsText],
-                ['Order Qty (MT)', (o) => orderProgress(o, state.advices).ordered], ['Advice Qty (MT)', (o) => orderProgress(o, state.advices).planned],
-                ['Dispatched (MT)', (o) => orderProgress(o, state.advices).dispatched], ['Delivery Date', (o) => fmtDate(o.deliveryDate)],
+                ['Order Qty', (o) => orderProgress(o, state.advices).ordered], ['Advice Qty', (o) => orderProgress(o, state.advices).planned],
+                ['Dispatched', (o) => orderProgress(o, state.advices).dispatched], ['Delivery Date', (o) => fmtDate(o.deliveryDate)],
                 ['Customer PO / Ref', (o) => o.custRef], ['PO Value with GST', (o) => o.poValue || ''], ['Sales Person', (o) => o.salesPerson], ['Status', (o) => soStatus(o, orderProgress(o, state.advices))[0]],
               ]}
             />
-            {can('sales', 'order', 'create') && <button className="btn primary" onClick={() => setCreating(true)}><Ico name="add" />Create Sales Order</button>}
+            {can('sales', 'order', 'create') && <button className="btn primary" onClick={() => setCreating(true)}><Ico name="add" />Add New Order</button>}
           </>
         }
       />
       <ImportMsg msg={msg} clear={() => setMsg(null)} />
+      <div className="inv-kpis so-kpis">
+        {kpis.map(([label, value, tone, icon]) => (
+          <div key={label} className={`inv-kpi ${tone}`}>
+            <div><span>{label}</span><b>{value}</b></div>
+            <i><Ico name={icon} /></i>
+          </div>
+        ))}
+      </div>
       <div className="card">
-        <div className="toolbar"><input placeholder="Search SO no. / customer / item…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+        <div className="toolbar so-filters">
+          <input placeholder="Search by SO number, PO ref, customer, item…" value={q} onChange={(e) => setQ(e.target.value)} />
+          <select value={fCust} onChange={(e) => setFCust(e.target.value)}><option value="">All Customers</option>{custOpts.map((c) => <option key={c} value={c}>{c}</option>)}</select>
+          <select value={fNo} onChange={(e) => setFNo(e.target.value)}><option value="">All Order Nos</option>{allSales.map((o) => <option key={o.id} value={String(o.no)}>{o.no}</option>)}</select>
+          <select value={fTr} onChange={(e) => setFTr(e.target.value)}><option value="">All Transport</option><option value="ex">EX</option><option value="for">FOR</option></select>
+        </div>
         <DataTable
           rows={rows.map((o) => ({ ...o, p: orderProgress(o, state.advices) }))} empty="No Sales Orders found."
           columns={[
             ['SO No.', noCell],
             ['Customer', (o) => o.party],
             ['Material', itemsText, 'clip'],
-            ['Order Qty', (o) => `${o.p.ordered} MT`],
-            ['Advice Qty', (o) => `${o.p.planned} MT`],
-            ['Dispatched', (o) => `${o.p.dispatched} MT`],
+            ['Order Qty', (o) => `${o.p.ordered}`],
+            ['Advice Qty', (o) => `${o.p.planned}`],
+            ['Dispatched', (o) => `${o.p.dispatched}`],
             ['Delivery By', (o) => fmtDate(o.deliveryDate)],
             ['Status', (o) => <SoBadge o={o} p={o.p} />],
             ['', (o) => (
@@ -311,7 +341,7 @@ function SalesOrderPage() {
 }
 
 /** `approve` = show Approve / Reject (Order Approval page, pending order). */
-function SalesOrderView({ o, onClose, approve }) {
+function SalesOrderView({ o, onClose, approve, hidePay }) {
   const { state, updateOrder, user } = useStore();
   const [remark, setRemark] = useState('');
   const p = orderProgress(o, state.advices);
@@ -325,9 +355,7 @@ function SalesOrderView({ o, onClose, approve }) {
       ) : null}>
       <div className="grid2">
         <Row k="Order Date" v={fmtDate(o.date)} />
-        <Row k="Status" v={soStatus(o, p)[0]} />
         <Row k="Customer" v={o.party} />
-        <Row k="A/c Name" v={o.acName} />
         <Row k="Customer PO / Ref" v={o.custRef} />
         {o.poValue > 0 && <Row k="PO Value (with GST)" v={inr(o.poValue)} />}
         {o.poFile && <Row k="PO File" v={<a href={o.poFile.data} download={o.poFile.name}>{o.poFile.name}</a>} />}
@@ -338,12 +366,12 @@ function SalesOrderView({ o, onClose, approve }) {
         <Row k="Ship To / Destination" v={o.shipTo} />
         <Row k="Freight Terms" v={termsText('sales', o.freightTerms)} />
         <Row k="Delivery By" v={fmtDate(o.deliveryDate)} />
-        <Row k="Payment Terms" v={o.paymentTerms} />
+        {!hidePay && <Row k="Payment Terms" v={o.paymentTerms} />}
         <Row k="Created By" v={o.by} />
       </div>
       <h4>Items</h4>
       <table className="tbl mini">
-        <thead><tr><th>Item</th><th>Size</th><th>Grade</th><th>Qty (MT)</th><th>Rate (₹/MT)</th><th>Amount</th></tr></thead>
+        <thead><tr><th>Item</th><th>Size</th><th>Grade</th><th>Qty</th><th>Rate (₹)</th><th>Amount</th></tr></thead>
         <tbody>
           {o.items.map((i, x) => (
             <tr key={x}><td>{i.desc}</td><td>{i.size}</td><td>{i.grade}</td><td>{i.qty}</td><td>{Number(i.rate || 0).toLocaleString('en-IN')}</td><td>{inr(i.qty * i.rate)}</td></tr>
@@ -365,7 +393,7 @@ function SalesOrderView({ o, onClose, approve }) {
       <h4>Advices against this order</h4>
       {p.advices.length === 0 ? <Empty text="No Loading Advice created yet." /> : (
         <table className="tbl mini">
-          <thead><tr><th>Advice</th><th>Truck</th><th>Plan (MT)</th><th>Gate-Out</th></tr></thead>
+          <thead><tr><th>Advice</th><th>Truck</th><th>Plan</th><th>Gate-Out</th></tr></thead>
           <tbody>
             {p.advices.map((a) => (
               <tr key={a.id}><td>{a.no}</td><td>{a.transport.vehicle}</td><td>{a.items.reduce((s, i) => s + Number(i.planQty || 0), 0)}</td><td>{a.gateOut ? fmtDT(a.gateOut.time) : 'Pending'}</td></tr>
@@ -397,6 +425,7 @@ function SalesOrderForm({ onClose, order }) {
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
   const nest = (k, v) => setF((s) => ({ ...s, billingInfo: { ...s.billingInfo, [k]: v } }));
   // picking a customer from Master → Vendors fills the billing / delivery details it already has (never over what was typed)
+  const custInfo = (state.vendors || []).find((x) => x.type === 'Sales' && x.name.trim().toLowerCase() === (f.party || '').trim().toLowerCase());
   const pickCustomer = (name) => setF((s) => {
     const v = (state.vendors || []).find((x) => x.type === 'Sales' && x.name.trim().toLowerCase() === name.trim().toLowerCase());
     if (!v) return { ...s, party: name };
@@ -454,6 +483,14 @@ function SalesOrderForm({ onClose, order }) {
             <button type="button" className="so-plus" title="Add a new customer" onClick={() => setAddingCust(true)}><Ico name="add" /></button>
           </div>
         </Field>
+        {custInfo && (
+          <div className="so-cust" style={{ gridColumn: '1 / -1' }}>
+            {[['Contact Person', custInfo.contactName], ['Mobile Number', custInfo.mobile], ['GST Number', custInfo.gst], ['Email', custInfo.email]].map(([k, v]) => (
+              <div key={k}><small>{k}</small><b>{v || '—'}</b></div>
+            ))}
+            <div className="wide"><small>Address</small><b>{[custInfo.address, custInfo.district, custInfo.state].filter(Boolean).join(', ') || '—'}</b></div>
+          </div>
+        )}
         {I('Sales Person', f.salesPerson, (v) => set('salesPerson', v), { options: people })}
         {I('Customer Requested Delivery Date', f.deliveryDate, (v) => set('deliveryDate', v), { type: 'date' })}
         <Field label="Transport Type">
@@ -469,7 +506,7 @@ function SalesOrderForm({ onClose, order }) {
         use="sales" hideAdd
         items={f.items}
         onChange={(v) => set('items', v)}
-        cols={[['size', 'Size'], ['qty', 'Qty (MT) *', 'number'], ['rate', 'Rate (₹/MT)', 'number']]}
+        cols={[['size', 'Size'], ['qty', 'Qty *', 'number'], ['rate', 'Rate (₹)', 'number']]}
       />
       <p className="muted">Total (excluding GST / freight): <b>{inr(total)}</b></p>
 
@@ -558,7 +595,7 @@ function IndentQueue({ title, subtitle, create, step, tabs }) {
                     };
                   }, (r) => ({
                     errors: lineErrors(r),
-                    data: { desc: String(r.Item || '').trim(), size: String(r.Size || '').trim(), grade: String(r.Grade || '').trim(), qty: Number(numCell(r['Qty (MT)'])) || 0 },
+                    data: { desc: String(r.Item || '').trim(), size: String(r.Size || '').trim(), grade: String(r.Grade || '').trim(), qty: Number(numCell(r['Qty'])) || 0 },
                   }));
                   if (orders.length) createOrders('purchase', orders);
                   setMsg(importMessage(orders.length, errors, 'Indent'));
@@ -569,7 +606,7 @@ function IndentQueue({ title, subtitle, create, step, tabs }) {
               title={`${title}${tab ? ` – ${tab.label}` : ''}`} filename={`purchase-${step || 'indent'}${tab ? `-${tab.key}` : ''}`} rows={rows}
               columns={[
                 ['Indent No.', (o) => o.no], ['Date', (o) => fmtDate(o.date)], ['Department', (o) => o.dept], ['Indented By', (o) => o.by],
-                ['Material', itemsText], ['Qty (MT)', qtyOf], ['Required By', (o) => fmtDate(o.requiredBy)], ['Priority', (o) => o.priority],
+                ['Material', itemsText], ['Qty', qtyOf], ['Required By', (o) => fmtDate(o.requiredBy)], ['Priority', (o) => o.priority],
                 ['PO No.', (o) => o.po?.no], ['Supplier', (o) => o.po?.supplier || o.suggestedSupplier], ['Status', (o) => INDENT_STATUS[o.status].label],
               ]}
             />
@@ -587,7 +624,7 @@ function IndentQueue({ title, subtitle, create, step, tabs }) {
             ['Department', (o) => o.dept],
             ['Indented By', (o) => o.by],
             ['Material', itemsText, 'clip'],
-            ['Qty', (o) => `${qtyOf(o)} MT`],
+            ['Qty', (o) => `${qtyOf(o)}`],
             ['Required By', (o) => fmtDate(o.requiredBy)],
             ['Priority', (o) => (o.priority === 'Urgent' ? <span className="badge amber">Urgent</span> : 'Normal')],
             ['PO No.', (o) => o.po?.no || <span className="muted">—</span>],
@@ -640,7 +677,7 @@ function IndentView({ o, act, onClose }) {
       </div>
       <h4>Items</h4>
       <table className="tbl mini">
-        <thead><tr><th>Item</th><th>Size</th><th>Grade</th><th>Qty (MT)</th></tr></thead>
+        <thead><tr><th>Item</th><th>Size</th><th>Grade</th><th>Qty</th></tr></thead>
         <tbody>{o.items.map((i, x) => <tr key={x}><td>{i.desc}</td><td>{i.size}</td><td>{i.grade}</td><td>{i.qty}</td></tr>)}</tbody>
       </table>
 
@@ -655,7 +692,7 @@ function IndentView({ o, act, onClose }) {
           <div className="grid2">
             <Row k="PO No." v={o.po.no} />
             <Row k="Supplier" v={o.po.supplier} />
-            <Row k="Rate (₹/MT)" v={o.po.rate ? Number(o.po.rate).toLocaleString('en-IN') : ''} />
+            <Row k="Rate (₹)" v={o.po.rate ? Number(o.po.rate).toLocaleString('en-IN') : ''} />
             <Row k="Freight Terms" v={termsText('purchase', o.po.freightTerms)} />
             <Row k="PO By" v={`${o.po.by} · ${fmtDT(o.po.time)}`} />
             <Row k="Unloading Advices" v={advices.map((a) => a.no).join(', ') || 'None yet'} />
@@ -673,11 +710,11 @@ function IndentView({ o, act, onClose }) {
           <h4>Create PO</h4>
           <div className="form-grid">
             <Field label="PO No. *"><input value={po.no} placeholder="PO/26/060" onChange={(e) => setPo({ ...po, no: e.target.value.toUpperCase() })} /></Field>
-            <Field label="Supplier *" hint="Pick from Master → Vendors (Suppliers) or type a name">
+            <Field label="Vendor *" hint="Pick from Master → Vendors (Purchase) or type a name">
               <Combo options={names(state, 'Purchase')} value={po.supplier} placeholder={o.suggestedSupplier} onChange={(v) => setPo({ ...po, supplier: v })} />
             </Field>
             <Field label="A/c Name"><input value={po.acName} onChange={(e) => setPo({ ...po, acName: e.target.value })} /></Field>
-            <Field label="Rate (₹/MT)"><input type="number" value={po.rate} onChange={(e) => setPo({ ...po, rate: e.target.value })} /></Field>
+            <Field label="Rate (₹)"><input type="number" value={po.rate} onChange={(e) => setPo({ ...po, rate: e.target.value })} /></Field>
             <Field label="Freight Terms (EX / FOR)">
               <select value={po.freightTerms} onChange={(e) => setPo({ ...po, freightTerms: e.target.value })}>
                 <option value="ex">{termsText('purchase', 'ex')}</option>
@@ -742,7 +779,7 @@ function IndentForm({ onClose, order }) {
         use="purchase"
         items={f.items}
         onChange={(v) => set('items', v)}
-        cols={[['size', 'Size'], ['qty', 'Qty (MT) *', 'number']]}
+        cols={[['size', 'Size'], ['qty', 'Qty *', 'number']]}
       />
     </Modal>
   );

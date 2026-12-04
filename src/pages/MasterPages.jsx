@@ -3,6 +3,7 @@ import Ico from '../components/Icon.jsx';
 import { useStore } from '../store.jsx';
 import { PARTY_LABEL, blankUom, blankVendor, impactOf, vendorErrors } from '../data.js';
 import { Field, Modal, PageHead } from '../components/ui.jsx';
+import { STATES, DISTRICTS } from '../lib/indiaDistricts.js';
 import DataTable, { actionsColumn } from '../components/DataTable.jsx';
 import ModalFooter from '../components/ModalFooter.jsx';
 import Tabs from '../components/Tabs.jsx';
@@ -69,7 +70,7 @@ export function UomPage() {
   );
 }
 
-function UomModal({ uom, list, onClose, onSave }) {
+export function UomModal({ uom, list, onClose, onSave }) {
   const { state, updateRow } = useStore();
   const [f, setF] = useState(uom || blankUom());
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
@@ -171,7 +172,7 @@ function DeptModal({ dept, list, onClose, onSave }) {
    Name, Address, Mobile, Contact, GST, PAN, email, state, TDS, contact persons ═══════════ */
 const VENDOR_CSV = [
   ['Name', 'name'], ['Address', 'address'], ['Mobile', 'mobile'], ['Contact Name', 'contactName'],
-  ['GST', 'gst'], ['PAN', 'pan'], ['Email', 'email'], ['State', 'state'], ['TDS', 'tds'],
+  ['GST', 'gst'], ['Email', 'email'], ['State', 'state'], ['District', 'district'], ['TDS', 'tds'],
 ];
 
 /** Master → Vendors: Customers (type 'Sales') and Suppliers (type 'Purchase') as tabs. */
@@ -187,7 +188,7 @@ export function VendorsPage() {
   const list = state.vendors || [];
   const rows = list
     .filter((v) => v.type === type)
-    .filter((v) => !q || [v.name, v.contactName, v.mobile, v.gst, v.state].join(' ').toLowerCase().includes(q.toLowerCase()));
+    .filter((v) => !q || [v.name, v.contactName, v.mobile, v.gst, v.state, v.district].join(' ').toLowerCase().includes(q.toLowerCase()));
   const remove = useSafeDelete('vendors', setMsg);
 
   const importCsv = async (file) => {
@@ -196,7 +197,6 @@ export function VendorsPage() {
       VENDOR_CSV.forEach(([h, k]) => { if (r[h]) f[k] = r[h]; });
       f.tds = lc(f.tds) === 'yes' ? 'Yes' : 'No';
       f.gst = f.gst.toUpperCase();
-      f.pan = f.pan.toUpperCase();
       const e = vendorErrors(f);
       if (pool.some((v) => v.type === type && lc(v.name) === lc(f.name))) e.name = 'Name already exists';
       return Object.keys(e).length ? Object.values(e).join(', ') : f;
@@ -210,39 +210,39 @@ export function VendorsPage() {
       <PageHead
         title="Master · Vendors"
         sub={type === 'Sales'
-          ? 'Customers we sell to – picked as the party on Sales Orders and Loading Advices.'
-          : 'Suppliers we buy from – linked to Purchase Products and picked as the PO / Unloading Advice supplier.'}
+          ? 'Sales vendors (customers) – picked as the party on Sales Orders and Loading Advices.'
+          : type === 'Purchase' ? 'Purchase vendors (suppliers) – linked to Purchase Products and picked as the PO / Unloading Advice supplier.' : 'Transport vendors (transporters) we hire for trucks.'}
         right={
           <>
             <ImportButtons
-              format={{ filename: `${label.toLowerCase()}s-format.csv`, headers: VENDOR_CSV.map((c) => c[0]), required: [VENDOR_CSV[0][0]], sample: [['ABC Steels', 'Urla, Raipur', '9876543210', 'Ramesh', '22ABCDE1234F1Z5', 'ABCDE1234F', 'abc@example.com', 'Chhattisgarh', 'No']] }}
+              format={{ filename: `${label.toLowerCase()}-vendors-format.csv`, headers: VENDOR_CSV.map((c) => c[0]), required: [VENDOR_CSV[0][0]], sample: [['ABC Steels', 'Urla, Raipur', '9876543210', 'Ramesh', '22ABCDE1234F1Z5', 'abc@example.com', 'Chhattisgarh', 'Raipur', 'No']] }}
               onFile={importCsv}
             />
             <ExportButtons
-              title={`${label}s`} filename={`${label.toLowerCase()}s`} rows={rows}
+              title={`${label} Vendors`} filename={`${label.toLowerCase()}-vendors`} rows={rows}
               columns={[
                 ...VENDOR_CSV.map(([h, k]) => [h, (v) => v[k]]),
                 ['Contact Persons', (v) => (v.contacts || []).map((c) => [c.name, c.mobile].filter(Boolean).join(' ')).join('; ')],
               ]}
             />
-            <button className="btn primary" onClick={() => setPicking(true)}><Ico name="add" />Add {label}</button>
+            <button className="btn primary" onClick={() => setPicking(true)}><Ico name="add" />Add Vendor</button>
           </>
         }
       />
       <ImportMsg msg={msg} clear={() => setMsg(null)} />
       <Tabs
         value={type} onChange={(k) => { setType(k); setMsg(null); }}
-        tabs={[['Sales', 'Customers (Sales)'], ['Purchase', 'Suppliers (Purchase)']].map(([k, l]) => ({ key: k, label: l, count: list.filter((v) => v.type === k).length }))}
+        tabs={[['Sales', 'Sales'], ['Purchase', 'Purchase'], ['Transport', 'Transport']].map(([k, l]) => ({ key: k, label: l, count: list.filter((v) => v.type === k).length }))}
       />
       <div className="card">
         <div className="toolbar"><input placeholder="Search name / contact / mobile / GST / state…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
         <DataTable
-          rows={rows} empty={`No ${label.toLowerCase()}s.`}
+          rows={rows} empty={`No ${label.toLowerCase()} vendors.`}
           columns={[
             ['Name', (v) => <><b>{v.name}</b><div className="muted clip">{v.address}</div></>],
             ['Contact', (v) => <>{dash(v.contactName)}{v.contacts?.length > 0 && <div className="muted">+{v.contacts.length} more</div>}</>],
-            ['Mobile', (v) => dash(v.mobile)], ['GST', (v) => dash(v.gst)], ['PAN', (v) => dash(v.pan)],
-            ['Email', (v) => dash(v.email)], ['State', (v) => dash(v.state)], ['TDS', (v) => v.tds],
+            ['Mobile', (v) => dash(v.mobile)], ['GST', (v) => dash(v.gst)],
+            ['Email', (v) => dash(v.email)], ['State', (v) => dash(v.state)], ['District', (v) => dash(v.district)], ['TDS', (v) => v.tds],
             type === 'Purchase' && ['Products', (v) => dash((state.items || []).filter((x) => x.vendorIds?.includes(v.id)).length)],
             actionsColumn((v) => setEdit(v.id), (v) => remove(v, `${label.toLowerCase()} ${v.name}`)),
           ]}
@@ -250,8 +250,8 @@ export function VendorsPage() {
       </div>
       {picking && (
         <ChoiceModal
-          title="Add Customer / Supplier" question="Who is this?" onClose={() => setPicking(false)}
-          options={[['Sales', 'Customer', 'we sell to them'], ['Purchase', 'Supplier', 'we buy from them']]}
+          title="Add Vendor" question="Which type of vendor?" onClose={() => setPicking(false)}
+          options={[['Sales', 'Sales', ''], ['Purchase', 'Purchase', ''], ['Transport', 'Transport', '']]}
           onPick={(t) => { setPicking(false); setNewType(t); setEdit('new'); }}
         />
       )}
@@ -263,31 +263,41 @@ export function VendorsPage() {
 // type = 'Sales' (Customer) | 'Purchase' (Supplier), chosen in the popup before this form opened
 export function VendorModal({ type, vendor, onClose, onSaved }) {
   const { state, addRows, updateRow } = useStore();
-  const label = PARTY_LABEL[type] || 'Customer / Supplier';
+  const label = PARTY_LABEL[type] || 'Vendor';
   const [f, setF] = useState(vendor ? { ...blankVendor(vendor.type), ...vendor } : blankVendor(type));
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
   const err = vendorErrors(f);
-  if ((state.vendors || []).some((v) => v.id !== vendor?.id && v.type === type && lc(v.name) === lc(f.name))) err.name = `A ${label.toLowerCase()} with this name already exists`;
+  if ((state.vendors || []).some((v) => v.id !== vendor?.id && v.type === type && lc(v.name) === lc(f.name))) err.name = `A ${label.toLowerCase()} vendor with this name already exists`;
   const { input, select } = formFields(f, set, err);
   const setContact = (i, k, v) => set('contacts', f.contacts.map((c, x) => (x === i ? { ...c, [k]: v } : c)));
   const save = () => {
-    const d = { ...f, type, name: f.name.trim(), gst: f.gst.trim().toUpperCase(), pan: f.pan.trim().toUpperCase(), contacts: f.contacts.filter((c) => c.name.trim()) };
+    const d = { ...f, type, name: f.name.trim(), gst: f.gst.trim().toUpperCase(), contacts: f.contacts.filter((c) => c.name.trim()) };
     vendor ? updateRow('vendors', vendor.id, d) : addRows('vendors', [d]);
     onSaved?.(d);
     onClose();
   };
   return (
-    <Modal title={vendor ? `Edit ${label} – ${vendor.name}` : `Add ${label}`} wide onClose={onClose}
-      footer={<ModalFooter onClose={onClose} onSave={save} disabled={Object.keys(err).length > 0} label={`Save ${label}`} />}>
+    <Modal title={vendor ? `Edit Vendor (${label}) – ${vendor.name}` : `Add Vendor (${label})`} wide onClose={onClose}
+      footer={<ModalFooter onClose={onClose} onSave={save} disabled={Object.keys(err).length > 0} label="Save Vendor" />}>
       <div className="form-grid">
-        {input(`${label} Name *`, 'name')}
+        {input("Vendor Name *", "name")}
         {input('Address', 'address', {}, 2)}
         {input('Mobile (10 digits)', 'mobile', { inputMode: 'numeric', maxLength: 10 })}
         {input('Contact Name', 'contactName')}
         {input('GST (15 characters)', 'gst', { maxLength: 15 })}
-        {input('PAN (10 characters)', 'pan', { maxLength: 10 })}
         {input('Email', 'email', { type: 'email' })}
-        {input('State', 'state')}
+        <Field label="State">
+          <select value={f.state} onChange={(e) => setF((s) => ({ ...s, state: e.target.value, district: '' }))}>
+            <option value="">Select state</option>
+            {[...(f.state && !STATES.includes(f.state) ? [f.state] : []), ...STATES].map((x) => <option key={x} value={x}>{x}</option>)}
+          </select>
+        </Field>
+        <Field label="District">
+          <select value={f.district || ''} disabled={!f.state} onChange={(e) => set('district', e.target.value)}>
+            <option value="">{f.state ? 'Select district' : 'Select state first'}</option>
+            {[...(f.district && !(DISTRICTS[f.state] || []).includes(f.district) ? [f.district] : []), ...(DISTRICTS[f.state] || [])].map((x) => <option key={x} value={x}>{x}</option>)}
+          </select>
+        </Field>
         {select('TDS', 'tds', [['No', 'No'], ['Yes', 'Yes']])}
       </div>
       <h4>Contact Persons</h4>

@@ -3,6 +3,7 @@ import Ico from '../components/Icon.jsx';
 import { useStore } from '../store.jsx';
 import { ITEM_CATEGORIES, blankItem, impactOf, itemErrors, nextSku } from '../data.js';
 import { Field, Modal, PageHead } from '../components/ui.jsx';
+import { UomModal } from './MasterPages.jsx';
 import ChoiceModal from '../components/ChoiceModal.jsx';
 import DataTable, { actionsColumn } from '../components/DataTable.jsx';
 import ModalFooter from '../components/ModalFooter.jsx';
@@ -149,6 +150,7 @@ function ItemModal({ use, item, onClose }) {
   const items = state.items || [];
   const purchase = use === 'purchase';
   const [f, setF] = useState(item ? { ...blankItem(), ...item } : newItem(use));
+  const [addUom, setAddUom] = useState(false);
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
   const err = itemErrors(f, items, item?.id);
   const autoSku = nextSku(items, f.category);
@@ -164,6 +166,7 @@ function ItemModal({ use, item, onClose }) {
   };
   const { input: I, select: S } = formFields(f, set, err);
   return (
+    <>
     <Modal title={item ? `Edit ${purchase ? 'Purchase' : 'Sales'} Product – ${item.code}` : `Add ${purchase ? 'Purchase' : 'Sales'} Product`} wide onClose={onClose}
       footer={<ModalFooter onClose={onClose} onSave={save} disabled={!use || Object.keys(err).length > 0} label="Save Product" />}>
       <h4>1. Product Details</h4>
@@ -175,7 +178,14 @@ function ItemModal({ use, item, onClose }) {
       </div>
       <h4>2. Unit, Price & Tax</h4>
       <div className="form-grid">
-        {S('Unit *', 'uom', (state.uoms || []).map((u) => [u.abbr, `${u.abbr} – ${u.name}`]), 'Units come from Master → UOM')}
+        <Field label="Unit *" hint={err.uom || 'Units come from Master → UOM'}>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <select style={{ flex: 1 }} value={f.uom} onChange={(e) => set('uom', e.target.value)}>
+              {(state.uoms || []).map((u) => <option key={u.abbr} value={u.abbr}>{u.abbr} – {u.name}</option>)}
+            </select>
+            <button type="button" className="btn sm" title="Add a new unit (Master → UOM)" onClick={() => setAddUom(true)}><Ico name="add" /></button>
+          </div>
+        </Field>
         {I(`Price (₹ / ${f.uom})`, 'rate', { type: 'number', min: 0 })}
         {I('HSN Code', 'hsn')}
         {I('GST %', 'gstPct', { type: 'number', min: 0 })}
@@ -196,8 +206,8 @@ function ItemModal({ use, item, onClose }) {
       </div>
       {purchase && (
         <>
-          <h4>4. Suppliers (who we buy this from)</h4>
-          {vendors.length === 0 ? <p className="muted">No suppliers yet – add them in Master → Vendors (Suppliers tab).</p> : (
+          <h4>4. Purchase vendors (who we buy this from)</h4>
+          {vendors.length === 0 ? <p className="muted">No purchase vendors yet – add them in Master → Vendors (Purchase tab).</p> : (
             <div className="checks">
               {vendors.map((v) => (
                 <label key={v.id}><input type="checkbox" checked={f.vendorIds.includes(v.id)} onChange={() => toggleVendor(v.id)} /> {v.name}</label>
@@ -207,6 +217,8 @@ function ItemModal({ use, item, onClose }) {
         </>
       )}
     </Modal>
+    {addUom && <UomModal uom={null} list={state.uoms || []} onClose={() => setAddUom(false)} onSave={(d) => { addRows('uoms', [d]); set('uom', d.abbr); }} />}
+    </>
   );
 }
 

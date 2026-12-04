@@ -1,19 +1,21 @@
 import React, { useEffect, useState } from 'react';
+import { createWorker } from 'tesseract.js';
+import { aiReadBilty, aiReadWeight } from '../lib/aiScan.js';
+import { downloadGatePass } from '../lib/gatePassPdf.js';
 import Ico from '../components/Icon.jsx';
 import StagePage from '../components/StagePage.jsx';
-import { Field, PhotoInput, kg, loadedTotal, netOf, netText, plannedTotal } from '../components/ui.jsx';
+import { Field, PhotoInput, materialText, kg, loadedTotal, netOf, netText, plannedTotal, wtLabel } from '../components/ui.jsx';
 import History from '../components/History.jsx';
 import { doneBy, fmtDT, inr, nowISO } from '../components/format.js';
-import { GatePassSheet } from './Documents.jsx';
 import { useStore } from '../store.jsx';
-import { actOf, afterStage, exitTat, labelsFor, minText, nextDispatchNos, termsOf, termsText, weBearFreight } from '../data.js';
+import { actOf, afterStage, commonUnit, unitOf, exitTat, labelsFor, minText, termsOf, termsText } from '../data.js';
 
 // Sales truck comes empty and leaves loaded; Purchase truck comes loaded and leaves empty.
 // Either way net material = difference of the two weighments.
 const weightName = (sub, which) =>
   sub === 'purchase'
-    ? which === 'first' ? '1st Weight – Loaded vehicle' : 'Final Weight – Empty vehicle'
-    : which === 'first' ? '1st Weight – Empty vehicle (tare)' : 'Final Weight – Loaded vehicle';
+    ? which === 'first' ? 'First Weighment – Loaded vehicle' : 'Final Weight – Empty vehicle'
+    : which === 'first' ? 'First Weighment – Empty vehicle (tare)' : 'Final Weight – Loaded vehicle';
 
 /** Dropdown of incharges who have action permission on this module (defaults to logged-in user). */
 function useIncharge(sub, module) {
@@ -58,20 +60,27 @@ function Checks({ items, state, setState }) {
 }
 
 /* ═══════════ 2. Verification (Security checking & vehicle entry) ═══════════ */
-const GATE_IN_CHECKS = ['Vehicle Number', 'Transporter Name', 'Driver Details', 'Loading / Unloading Advice', 'Other required vehicle documents', 'Vehicle & driver security checking'];
+const GATE_IN_CHECKS = ['Vehicle Number', 'Transporter Name', 'Bilty / LR details', 'Loading / Unloading Advice', 'Other required vehicle documents', 'Vehicle security checking'];
 
-// Things a driver commonly carries in – one tap adds a row; anything else can be typed in.
+// Things commonly carried in the vehicle – one tap adds a row; anything else can be typed in.
 const COMMON_BELONGINGS = ['Mobile Phone', 'Tarpaulin', 'Rope', 'Tool Kit', 'Spare Tyre', 'Jack', 'Wooden Blocks / Patla', 'Chain', 'Bag / Personal Luggage', 'Cash'];
 const blankBelonging = { item: '', qty: '1', remark: '' };
 
-/** Editable list of the driver's own belongings taken inside the plant (Gate-In). */
+// Extract the number written beside "Bilty No." / "LR No." from OCR text.
+const biltyNumberFromText = (text) => {
+  const plain = String(text || '').replace(/\s+/g, ' ').trim();
+  const match = plain.match(/\b(?:bilty|bilti|bilty|lr|l\.?\s*r\.?)\s*(?:no\.?|number)?\s*[:#.-]*\s*([A-Z0-9][A-Z0-9/-]{1,})\b/i);
+  return match?.[1]?.toUpperCase() || '';
+};
+
+/** Editable list of belongings taken inside the plant with the vehicle (Gate-In). */
 function BelongingsInput({ rows, setRows }) {
   const setRow = (i, k, v) => setRows(rows.map((r, x) => (x === i ? { ...r, [k]: v } : r)));
   const add = (item = '') => setRows([...rows, { ...blankBelonging, item }]);
   return (
     <>
-      <h4>Driver's Belongings (taken inside with the truck)</h4>
-      <p className="muted">List what the driver brings in, so the same can be checked at Gate-Out. Leave empty if nothing.</p>
+      <h4>Vehicle Belongings (taken inside with the truck)</h4>
+      <p className="muted">List what comes in with the vehicle, so the same can be checked at Gate-Out. Leave empty if nothing.</p>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
         {COMMON_BELONGINGS.filter((x) => !rows.some((r) => r.item === x)).map((x) => (
           <button key={x} type="button" className="btn sm" onClick={() => add(x)}>+ {x}</button>
@@ -113,39 +122,88 @@ function GateInForm({ a, sub, done }) {
   const { updateAdvice } = useStore();
   const [who, whoField] = useIncharge(sub, 'gatein');
   const [c, setC] = useState({});
-  const [driver, setDriver] = useState({ name: a.transport.driver || '', mobile: a.transport.mobile || '' }); // taken by the gate incharge now
+  const [transporterName, setTransporterName] = useState(a.transport.name || '');
+  const [driver, setDriver] = useState({ name: a.transport.driver || '', mobile: a.transport.mobile || '' });
   const [belongings, setBelongings] = useState([]);
   const belongingsOk = belongings.every((r) => r.item.trim());
-  // Purchase: driver brings the supplier's bilty; only its number (+ photo) is recorded here.
+  // The Gate-In incharge captures the Bilty / LR either by uploading its proof photo
+  // or by entering its number manually. These fields are saved in Supabase with Gate-In.
   const [doc, setDoc] = useState({ biltyNo: '', biltyPhoto: '', invoiceNo: '', ewayBill: '' });
+  const [biltyMethod, setBiltyMethod] = useState('photo'); // 'photo' | 'manual'
+  const [ocr, setOcr] = useState({ reading: false, error: '' });
   const purchase = a.type === 'purchase';
-  // LR matters most when the freight is ours (Ex-Works) – then it is mandatory, otherwise optional.
-  const lrRequired = purchase && weBearFreight(a);
-  const ok = GATE_IN_CHECKS.every((x) => c[x]) && driver.name.trim() && (!lrRequired || doc.biltyNo.trim()) && belongingsOk;
+  const manualBilty = biltyMethod === 'manual';
+  const biltyReady = manualBilty ? doc.biltyNo.trim() : !!doc.biltyPhoto && doc.biltyNo.trim();
+  const ok = (!purchase || GATE_IN_CHECKS.every((x) => c[x])) && transporterName.trim() && driver.name.trim() && biltyReady && belongingsOk;
   const set = (k) => (e) => setDoc({ ...doc, [k]: e.target.value });
+  const readBiltyPhoto = async (photo) => {
+    if (!photo) {
+      setDoc((d) => ({ ...d, biltyPhoto: '', biltyNo: '' }));
+      setOcr({ reading: false, error: '' });
+      return;
+    }
+    setDoc((d) => ({ ...d, biltyPhoto: photo, biltyNo: '' }));
+    setOcr({ reading: true, error: '' });
+    // AI photo scan first (when an API key is added in Master → AI Photo Scan), then the basic reader
+    try {
+      const n = await aiReadBilty(photo);
+      if (n) { setDoc((d) => ({ ...d, biltyNo: n })); setOcr({ reading: false, error: '' }); return; }
+    } catch { /* no key / AI error – use the basic reader */ }
+    let worker;
+    try {
+      worker = await createWorker('eng');
+      const result = await worker.recognize(photo, {}, { rotateAuto: true });
+      const biltyNo = biltyNumberFromText(result.data.text);
+      if (!biltyNo) throw new Error('Bilty / LR number was not found in this photo.');
+      setDoc((d) => ({ ...d, biltyNo }));
+      setOcr({ reading: false, error: '' });
+    } catch (err) {
+      setOcr({ reading: false, error: err?.message || 'Could not read the Bilty / LR photo.' });
+    } finally {
+      if (worker) await worker.terminate();
+    }
+  };
   const save = () => {
-    const d = purchase
-      ? { biltyNo: doc.biltyNo.trim().toUpperCase(), biltyPhoto: doc.biltyPhoto, invoiceNo: doc.invoiceNo.trim(), ewayBill: doc.ewayBill.trim() }
-      : {};
+    const d = {
+      biltyMethod, biltyNo: doc.biltyNo.trim().toUpperCase(), biltyPhoto: manualBilty ? '' : doc.biltyPhoto,
+      ...(purchase ? { invoiceNo: doc.invoiceNo.trim(), ewayBill: doc.ewayBill.trim() } : {}),
+    };
     const list = belongings.map((r) => ({ item: r.item.trim(), qty: Number(r.qty) || 1, remark: r.remark.trim() }));
-    updateAdvice(a.id, { stage: 'GATED_IN', transport: { ...a.transport, driver: driver.name.trim(), mobile: driver.mobile.trim() }, gateIn: { time: nowISO(), by: who, ...d, belongings: list } });
+    updateAdvice(a.id, {
+      stage: 'GATED_IN',
+      transport: { ...a.transport, name: transporterName.trim(), driver: driver.name.trim(), mobile: driver.mobile.trim() },
+      gateIn: { time: nowISO(), by: who, ...d, belongings: list },
+    });
     done();
   };
   return (
     <>
-      <h4>Driver Details</h4>
+      <h4>Transport & Bilty / LR</h4>
       <div className="form-grid">
+        <Field label="Transporter Name *"><input value={transporterName} onChange={(e) => setTransporterName(e.target.value)} /></Field>
         <Field label="Driver Name *"><input value={driver.name} onChange={(e) => setDriver({ ...driver, name: e.target.value })} /></Field>
-        <Field label="Driver Mobile"><input inputMode="tel" value={driver.mobile} onChange={(e) => setDriver({ ...driver, mobile: e.target.value })} /></Field>
+        <Field label="Driver Mobile Number"><input inputMode="tel" value={driver.mobile} onChange={(e) => setDriver({ ...driver, mobile: e.target.value })} /></Field>
+      </div>
+      <div className="seg">
+        <button type="button" className={!manualBilty ? 'on' : ''} onClick={() => setBiltyMethod('photo')}>📷 Photo upload</button>
+        <button type="button" className={manualBilty ? 'on' : ''} onClick={() => setBiltyMethod('manual')}>✍ Manually</button>
+      </div>
+      <div className="form-grid">
+        {manualBilty
+          ? <Field label="Bilty / LR No. *" span={2}><input value={doc.biltyNo} onChange={set('biltyNo')} placeholder="Enter Bilty / LR number" /></Field>
+          : <>
+            <Field label="Bilty / LR Photo *" span={2}>
+              <PhotoInput value={doc.biltyPhoto} onChange={readBiltyPhoto} />
+              {ocr.reading && <small role="status">Reading Bilty / LR number from the photo…</small>}
+              {!ocr.reading && doc.biltyNo && <div className="alert ok">Bilty / LR No. detected: <b>{doc.biltyNo}</b></div>}
+              {!ocr.reading && ocr.error && <div className="alert warn">{ocr.error} Select <b>Manually</b> to enter it yourself.</div>}
+            </Field>
+          </>}
       </div>
       {purchase && (
         <>
-          <h4>Supplier Bilty / Documents (brought by driver)</h4>
+          <h4>Supplier Invoice Details</h4>
           <div className="form-grid">
-            <Field label={`Bilty / LR No.${lrRequired ? ' *' : ''}`} hint={lrRequired ? 'Ex-Works – freight is ours, LR required' : 'FOR – supplier pays freight, LR optional'}>
-              <input value={doc.biltyNo} onChange={set('biltyNo')} placeholder="Bilty number from driver" />
-            </Field>
-            <Field label="Bilty photo (optional)"><PhotoInput value={doc.biltyPhoto} onChange={(v) => setDoc((d) => ({ ...d, biltyPhoto: v }))} /></Field>
             <Field label="Supplier Invoice No."><input value={doc.invoiceNo} onChange={set('invoiceNo')} /></Field>
             <Field label="E-Way Bill No."><input value={doc.ewayBill} onChange={set('ewayBill')} /></Field>
           </div>
@@ -153,9 +211,13 @@ function GateInForm({ a, sub, done }) {
       )}
       <BelongingsInput rows={belongings} setRows={setBelongings} />
       {whoField}
-      <h4>Security shall verify</h4>
-      <Checks items={GATE_IN_CHECKS} state={c} setState={setC} />
-      <button className="btn primary" disabled={!ok} onClick={save}>Record Gate-In → Send to Weighment</button>
+      {purchase && (
+        <>
+          <h4>Security shall verify</h4>
+          <Checks items={GATE_IN_CHECKS} state={c} setState={setC} />
+        </>
+      )}
+      <button className="btn primary" disabled={!ok} onClick={save}>Record Gate-In → Send to First Weighment</button>
     </>
   );
 }
@@ -167,15 +229,18 @@ function GateInHistory({ a }) {
       rec={a.gateIn} notDone="Gate-In is not done for this truck yet." title="Gate-In History"
       rows={(g) => [
         ['Gate-In Time', doneBy(g.time, g.by)],
-        ...(a.type === 'purchase' ? [['Supplier Bilty No.', g.biltyNo || '—'], ['Supplier Invoice No.', g.invoiceNo || '—'], ['E-Way Bill No.', g.ewayBill || '—']] : []),
+        ['Transporter', a.transport.name || '—'],
+        ['Driver', [a.transport.driver, a.transport.mobile].filter(Boolean).join(' · ') || '—'],
+        ['Bilty / LR', g.biltyMethod === 'photo' || (!g.biltyNo && g.biltyPhoto) ? `Photo uploaded · ${g.biltyNo || 'number not entered'}` : g.biltyNo || '—'],
+        ...(a.type === 'purchase' ? [['Supplier Invoice No.', g.invoiceNo || '—'], ['E-Way Bill No.', g.ewayBill || '—']] : []),
       ]}
     >
-      <h4>Driver's Belongings</h4>
+      <h4>Vehicle Belongings</h4>
       <BelongingsTable a={a} />
       {a.gateIn?.biltyPhoto && (
         <>
-          <h4>Bilty photo</h4>
-          <img src={a.gateIn.biltyPhoto} alt="Bilty" style={{ maxWidth: 280, borderRadius: 6, border: '1px solid #e3e8ef' }} />
+          <h4>Bilty / LR photo</h4>
+          <img src={a.gateIn.biltyPhoto} alt="Bilty / LR" style={{ maxWidth: 280, borderRadius: 6, border: '1px solid #e3e8ef' }} />
         </>
       )}
     </History>
@@ -183,35 +248,114 @@ function GateInHistory({ a }) {
 }
 
 export function VerificationPage({ sub }) {
+  const gateInCols = [
+    { label: 'Transporter', value: (a) => a.transport.name || '—' },
+    { label: 'Plan Qty', value: (a) => plannedTotal(a) || '—' },
+  ];
   return (
     <StagePage
       sub={sub} module="gatein" title="Gate In (Verification)" subtitle="Security checking & vehicle entry – Gate Incharge."
       tabs={[
-        { key: 'in', label: 'Verification Pending', stages: ['CREATED'], title: 'Security Checking & Vehicle Entry', Form: GateInForm },
-        { key: 'history', label: 'History', stages: afterStage('CREATED'), title: 'Gate-In History', Form: GateInHistory, readOnly: true },
+        { key: 'in', label: 'Verification Pending', stages: ['CREATED'], title: 'Security Checking & Vehicle Entry', Form: GateInForm, cols: gateInCols },
+        { key: 'history', label: 'History', stages: afterStage('CREATED'), title: 'Gate-In History', Form: GateInHistory, readOnly: true, cols: gateInCols },
       ]}
     />
   );
 }
 
-/* ═══════════ 3 & 5. Weighment / Final Weighment ═══════════ */
+// Read the weight (kg) printed on a weighbridge slip from its OCR text.
+// `want` = the label to prefer ('gross' | 'tare') – e.g. an empty truck's slip is its tare.
+const slipWeightFromText = (text, want) => {
+  const plain = String(text || '')
+    .replace(/\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}/g, ' ') // dates
+    .replace(/\d{1,2}:\d{2}(?::\d{2})?/g, ' ') // times
+    .replace(/[Oo](?=\d)|(?<=\d)[Oo]/g, '0')
+    .replace(/\s+/g, ' ');
+  const num = '(\\d{1,3}(?:,\\d{3})+|\\d{3,6})(?:\\.\\d+)?';
+  const grab = (re) => {
+    const m = plain.match(re);
+    const n = m ? Number(m[1].replace(/,/g, '')) : 0;
+    return n >= 100 && n <= 500000 ? n : 0;
+  };
+  const labelled = grab(new RegExp(`${want}[^\\d]{0,25}${num}`, 'i'));
+  if (labelled) return labelled;
+  const withUnit = grab(new RegExp(`${num}\\s*(?:kgs?|kg\\.)`, 'i'));
+  if (withUnit) return withUnit;
+  const all = [...plain.matchAll(new RegExp(num, 'g'))].map((m) => Number(m[1].replace(/,/g, ''))).filter((n) => n >= 100 && n <= 500000);
+  return all.length ? Math.max(...all) : 0;
+};
+
+/** Slip photo → weight. `onPhoto` runs OCR and fills `w`; the incharge can always correct the number. */
+function useSlipWeight(want) {
+  const [w, setW] = useState('');
+  const [photo, setPhoto] = useState('');
+  const [ocr, setOcr] = useState({ reading: false, error: '' });
+  const onPhoto = async (p) => {
+    setPhoto(p);
+    setW('');
+    if (!p) { setOcr({ reading: false, error: '' }); return; }
+    setOcr({ reading: true, error: '' });
+    // 1) AI photo scan (when an API key is added in Master → AI Photo Scan) – reads display photos too
+    let aiNote = '';
+    try {
+      const n = await aiReadWeight(p, want);
+      if (n) { setW(String(n)); setOcr({ reading: false, error: '' }); return; }
+    } catch (err) {
+      if (!err.noKey) aiNote = `AI scan: ${err.message}. `;
+    }
+    // 2) basic reader – printed slips only
+    let worker;
+    try {
+      worker = await createWorker('eng');
+      const result = await worker.recognize(p, {}, { rotateAuto: true });
+      const n = slipWeightFromText(result.data.text, want);
+      if (!n) throw new Error('Weight could not be read from this photo – please type it below.');
+      setW(String(n));
+      setOcr({ reading: false, error: '' });
+    } catch (err) {
+      setOcr({ reading: false, error: aiNote + (err?.message || 'Could not read the slip photo – please type the weight below.') });
+    } finally {
+      if (worker) await worker.terminate();
+    }
+  };
+  return { w, setW, photo, onPhoto, ocr };
+}
+
+/** Weight read from the photo – shown to the incharge, who confirms / corrects it before saving. */
+function SlipWeightField({ s }) {
+  if (!s.photo) return null;
+  return (
+    <>
+      {s.ocr.reading && <small role="status">Reading weight from the slip photo…</small>}
+      {!s.ocr.reading && s.w && <div className="alert ok">Weight detected from slip: <b>{kg(Number(s.w))}</b> – correct it below if it is wrong.</div>}
+      {!s.ocr.reading && s.ocr.error && <div className="alert warn">{s.ocr.error}</div>}
+      <div className="form-grid">
+        <Field label="Weight on slip (kg) *"><input type="number" value={s.w} onChange={(e) => s.setW(e.target.value)} placeholder="Weight from slip" /></Field>
+      </div>
+    </>
+  );
+}
+
+/* ═══════════ 3 & 5. First Weighment / Final Weighment ═══════════ */
 function WeightForm({ a, sub, done, mode }) {
   const { updateAdvice } = useStore();
   const first = mode === 'first';
   const [who, whoField] = useIncharge(sub, first ? 'weighin' : 'weighout');
   const [method, setMethod] = useState('photo'); // 'photo' | 'manual'
-  const [w, setW] = useState('');
-  const [photo, setPhoto] = useState('');
+  const [mw, setMw] = useState('');
+  const slip = useSlipWeight(first === (a.type === 'purchase') ? 'gross' : 'tare');
   const [remark, setRemark] = useState('');
   const manual = method === 'manual';
+  const w = manual ? mw : slip.w;
+  const photo = slip.photo;
   const tare = a.tare?.weight;
-  const net = !first && manual && w && typeof tare === 'number' ? Math.abs(Number(w) - tare) : null;
+  const net = !first && w && typeof tare === 'number' ? Math.abs(Number(w) - tare) : null;
   const planned = loadedTotal(a) * 1000; // compare with what was actually loaded (edited at Loading end)
-  const valid = manual ? Number(w) > 0 : !!photo;
+  const valid = manual ? Number(mw) > 0 : !!photo && Number(slip.w) > 0 && !slip.ocr.reading;
   const submit = () => {
     const rec = manual
-      ? { weight: Number(w), photo: '', remark: remark.trim(), method, time: nowISO(), by: who }
-      : { weight: null, photo, remark: '', method, time: nowISO(), by: who };
+      ? { weight: Number(mw), photo: '', remark: remark.trim(), method, time: nowISO(), by: who }
+      : { weight: Number(slip.w), photo, remark: '', method, time: nowISO(), by: who };
     updateAdvice(a.id, first ? { stage: 'TARE_DONE', tare: rec } : { stage: 'FINAL_DONE', final: rec });
     done();
   };
@@ -219,7 +363,7 @@ function WeightForm({ a, sub, done, mode }) {
     <>
       <h4>{weightName(a.type, first ? 'first' : 'final')}</h4>
       {whoField}
-      {!first && <div className="muted">{weightName(a.type, 'first')}: <b>{a.tare?.method === 'photo' ? 'In slip photo' : kg(tare)}</b></div>}
+      {!first && <div className="muted">{weightName(a.type, 'first')}: <b>{wtLabel(a.tare)}</b></div>}
 
       <div className="seg">
         <button type="button" className={!manual ? 'on' : ''} onClick={() => setMethod('photo')}>📷 Photo upload</button>
@@ -228,13 +372,16 @@ function WeightForm({ a, sub, done, mode }) {
 
       {manual ? (
         <div className="form-grid">
-          <Field label="Weight (kg) *"><input type="number" value={w} onChange={(e) => setW(e.target.value)} placeholder="Manual weight" /></Field>
+          <Field label="Weight (kg) *"><input type="number" value={mw} onChange={(e) => setMw(e.target.value)} placeholder="Manual weight" /></Field>
           <Field label="Remark (reason for manual entry)"><input value={remark} onChange={(e) => setRemark(e.target.value)} /></Field>
         </div>
       ) : (
-        <div className="form-grid">
-          <Field label="Weighment slip photo *" span={2}><PhotoInput value={photo} onChange={setPhoto} /></Field>
-        </div>
+        <>
+          <div className="form-grid">
+            <Field label={`${first ? 'First Weighment' : 'Final Weighment'} slip photo *`} span={2}><PhotoInput value={photo} onChange={slip.onPhoto} /></Field>
+          </div>
+          <SlipWeightField s={slip} />
+        </>
       )}
 
       {net != null && (
@@ -243,27 +390,27 @@ function WeightForm({ a, sub, done, mode }) {
         </div>
       )}
       <button className="btn primary" disabled={!valid} onClick={submit}>
-        {first ? 'Save → Send to Loading / Unloading Yard' : a.type === 'purchase' ? 'Save → Send to Material Receipt (GRN)' : 'Save → Send to Billing'}
+        {first ? 'Save → Send to Loading / Unloading Yard' : a.type === 'purchase' ? 'Save → Send to Material Receipt (GRN)' : 'Save → Send to Invoice & Document Verification'}
       </button>
     </>
   );
 }
 
-/** Read-only record of a weighment – kept visible on every later stage. */
+/** Read-only record of a weighing – kept visible on every later stage. */
 function WeightHistory({ a, mode }) {
   const r = mode === 'first' ? a.tare : a.final;
   return (
     <History
-      rec={r} notDone="This weighment is not done yet." title={`${weightName(a.type, mode)} – History`}
+      rec={r} notDone={`This ${mode === 'first' ? 'first weighment' : 'final weighment'} is not done yet.`} title={`${weightName(a.type, mode)} – History`}
       rows={(w) => [
         ['Method', w.method === 'photo' ? 'Slip photo' : 'Manual entry'],
-        ['Weight', w.method === 'photo' ? 'In slip photo (see below)' : kg(w.weight)],
+        ['Weight', typeof w.weight === 'number' ? kg(w.weight) : 'In slip photo (see below)'],
         ['Time', doneBy(w.time, w.by)],
         w.remark && ['Remark', w.remark],
         mode === 'final' && netOf(a) != null && ['Net Weight', netText(a)],
       ]}
     >
-      {r?.photo && <img src={r.photo} alt="Weighment slip" style={{ maxWidth: 260, marginTop: 10, borderRadius: 6, border: '1px solid #e3e8ef' }} />}
+      {r?.photo && <img src={r.photo} alt={`${mode === 'first' ? 'First weighment' : 'Final weighment'} slip`} style={{ maxWidth: 260, marginTop: 10, borderRadius: 6, border: '1px solid #e3e8ef' }} />}
       {mode === 'final' && <ReweighList a={a} />}
     </History>
   );
@@ -272,11 +419,11 @@ function WeightHistory({ a, mode }) {
 export function WeighmentPage({ sub }) {
   return (
     <StagePage
-      sub={sub} module="weighin" title="Weighment"
+      sub={sub} module="weighin" title="First Weighment"
       subtitle={`${weightName(sub, 'first')} – Weighbridge. Upload the slip photo or enter the weight manually.`}
       tabs={[
-        { key: 'first', label: 'Weighment Pending', stages: ['GATED_IN'], title: 'First Weighment & Yard Movement', Form: (p) => <WeightForm {...p} mode="first" /> },
-        { key: 'history', label: 'History', stages: afterStage('GATED_IN'), title: '1st Weighment History', Form: (p) => <WeightHistory {...p} mode="first" />, readOnly: true },
+        { key: 'first', label: 'First Weighment Pending', stages: ['GATED_IN'], title: 'First Weighment & Yard Movement', Form: (p) => <WeightForm {...p} mode="first" /> },
+        { key: 'history', label: 'History', stages: afterStage('GATED_IN'), title: 'First Weighment History', Form: (p) => <WeightHistory {...p} mode="first" />, readOnly: true },
       ]}
     />
   );
@@ -287,16 +434,18 @@ function ReweighForm({ a, sub, done }) {
   const { updateAdvice, state } = useStore();
   const [who, whoField] = useIncharge(sub, 'weighout');
   const [method, setMethod] = useState('photo');
-  const [w, setW] = useState('');
-  const [photo, setPhoto] = useState('');
+  const [mw, setMw] = useState('');
+  const slip = useSlipWeight(a.type === 'purchase' ? 'tare' : 'gross');
+  const photo = slip.photo;
   const [remark, setRemark] = useState('');
   const manual = method === 'manual';
+  const w = manual ? mw : slip.w;
   const t = exitTat(a, state.settings);
   const prev = a.reweighs?.at(-1) || a.final; // the weighment the TAT ran from
-  const diff = manual && w && typeof prev?.weight === 'number' ? Number(w) - prev.weight : null;
-  const valid = manual ? Number(w) > 0 : !!photo;
+  const diff = w && typeof prev?.weight === 'number' ? Number(w) - prev.weight : null;
+  const valid = manual ? Number(mw) > 0 : !!photo && Number(slip.w) > 0 && !slip.ocr.reading;
   const submit = () => {
-    const rec = { weight: manual ? Number(w) : null, photo: manual ? '' : photo, remark: remark.trim(), method, time: nowISO(), by: who, lateMin: t?.overMin || 0 };
+    const rec = { weight: Number(w), photo: manual ? '' : photo, remark: remark.trim(), method, time: nowISO(), by: who, lateMin: t?.overMin || 0 };
     updateAdvice(a.id, { reweighs: [...(a.reweighs || []), rec] });
     done();
   };
@@ -307,7 +456,7 @@ function ReweighForm({ a, sub, done }) {
           Exit TAT crossed: <b>{minText(t.elapsedMin)}</b> since last weighment ({fmtDT(t.from)}) – limit {minText(t.limitMin)}, late by <b>{minText(t.overMin)}</b>. Weigh the truck again.
         </div>
       )}
-      <div className="muted">Last weighment: <b>{prev?.method === 'photo' ? 'In slip photo' : kg(prev?.weight)}</b></div>
+      <div className="muted">Last weighment: <b>{wtLabel(prev)}</b></div>
       {whoField}
       <div className="seg">
         <button type="button" className={!manual ? 'on' : ''} onClick={() => setMethod('photo')}>📷 Photo upload</button>
@@ -315,10 +464,11 @@ function ReweighForm({ a, sub, done }) {
       </div>
       <div className="form-grid">
         {manual
-          ? <Field label="Re-Weight (kg) *"><input type="number" value={w} onChange={(e) => setW(e.target.value)} /></Field>
-          : <Field label="Re-Weighment slip photo *"><PhotoInput value={photo} onChange={setPhoto} /></Field>}
+          ? <Field label="Re-Weight (kg) *"><input type="number" value={mw} onChange={(e) => setMw(e.target.value)} /></Field>
+          : <Field label="Re-Weighment slip photo *"><PhotoInput value={photo} onChange={slip.onPhoto} /></Field>}
         <Field label={manual ? 'Remark (reason for delay / manual entry)' : 'Remark (reason for delay)'}><input value={remark} onChange={(e) => setRemark(e.target.value)} /></Field>
       </div>
+      {!manual && <SlipWeightField s={slip} />}
       {diff != null && (
         <div className={`alert ${diff ? 'warn' : 'ok'}`}>
           Difference from last weighment: <b>{diff > 0 ? '+' : ''}{kg(diff)}</b>{diff ? ' – check the truck before Gate-Out' : ' – weight matches'}
@@ -341,7 +491,7 @@ function ReweighList({ a }) {
           {a.reweighs.map((r, i) => (
             <tr key={i}>
               <td>{i + 1}</td><td>{doneBy(r.time, r.by)}</td>
-              <td>{r.method === 'photo' ? (r.photo ? <a href={r.photo} target="_blank" rel="noreferrer">Slip photo</a> : 'Slip photo') : kg(r.weight)}</td>
+              <td>{kg(r.weight)}{r.photo && <> · <a href={r.photo} target="_blank" rel="noreferrer">Slip photo</a></>}</td>
               <td>{minText(r.lateMin || 0)}</td><td>{r.remark || '—'}</td>
             </tr>
           ))}
@@ -361,7 +511,7 @@ export function FinalWeighmentPage({ sub }) {
       tabs={[
         { key: 'final', label: 'Final Weighment Pending', stages: ['LOADED'], title: 'Final Weighment', Form: (p) => <WeightForm {...p} mode="final" /> },
         {
-          key: 'reweigh', label: 'Re-Weighment (TAT late)', stages: ['CLEARED'], filter: late, title: 'Re-Weighment', Form: ReweighForm,
+          key: 'reweigh', label: 'Re-Weighment (TAT late)', stages: ['GATEPASS', 'CLEARED'], filter: late, title: 'Re-Weighment', Form: ReweighForm,
           cols: [{ label: 'Delay', value: (a) => minText(exitTat(a, state.settings)?.overMin || 0), danger: () => true }],
         },
         { key: 'history', label: 'History', stages: afterStage('LOADED'), title: 'Final Weighment History', Form: (p) => <WeightHistory {...p} mode="final" />, readOnly: true },
@@ -417,15 +567,16 @@ function LoadForm({ a, sub, done, edit }) {
   const changed = items.some((i) => i.extra || swapped(i) || Number(i.loadQty) !== Number(i.planQty));
   const itemsOk = items.every((i) => i.desc.trim() && i.loadQty !== '' && Number(i.loadQty) >= 0) && items.some((i) => Number(i.loadQty) > 0);
   const total = items.reduce((s, i) => s + (Number(i.loadQty) || 0), 0);
+  const totalUnit = commonUnit(state.items, items); // shown only when every row uses the same unit
 
   return (
     <>
-      <div className="alert info">1st weight: {a.tare?.method === 'photo' ? 'in slip photo' : kg(a.tare?.weight)} · Advice total <b>{plannedTotal(a)} MT</b></div>
+      <div className="alert info">1st weight: {wtLabel(a.tare)} · Advice total <b>{plannedTotal(a)} {commonUnit(state.items, a.items)}</b></div>
       {whoField}
       <h4>Items {verb}</h4>
       <p className="muted">Enter the quantity actually {verb} for each advice item (0 if it was not {verb}). If a different item was {verb}, change its Item / Size in that row. Use "+ Add item" for anything else that was {verb}.</p>
       <table className="tbl mini">
-        <thead><tr><th>Item</th><th>Size</th><th>Advice (MT)</th><th>{act === 'Loading' ? 'Loaded' : 'Unloaded'} (MT) *</th><th /></tr></thead>
+        <thead><tr><th>Item</th><th>Size</th><th>Advice</th><th>{act === 'Loading' ? 'Loaded' : 'Unloaded'} *</th><th /></tr></thead>
         <tbody>
           {items.map((i, x) => {
             const diff = i.extra || swapped(i) || Number(i.loadQty) !== Number(i.planQty);
@@ -443,15 +594,15 @@ function LoadForm({ a, sub, done, edit }) {
                   )}
                 </td>
                 <td>{master.length > 0 ? <Pick x={x} k="size" opts={sizesOf(i)} ph="— Size —" /> : <input value={i.size} onChange={(e) => setItem(x, 'size', e.target.value)} />}</td>
-                <td>{i.extra ? <span className="badge amber">Extra</span> : <>{i.planQty}{swapped(i) && <span className="badge amber" style={{ marginLeft: 6 }}>Changed</span>}</>}</td>
+                <td>{i.extra ? <span className="badge amber">Extra</span> : <>{i.planQty} {unitOf(state.items, i.orig || i)}{swapped(i) && <span className="badge amber" style={{ marginLeft: 6 }}>Changed</span>}</>}</td>
                 <td className={diff ? 'tone-amber' : ''}>
-                  <input type="number" step="0.01" min="0" value={i.loadQty} onChange={(e) => setItem(x, 'loadQty', e.target.value)} style={{ width: 90 }} />
+                  <input type="number" step="0.01" min="0" value={i.loadQty} onChange={(e) => setItem(x, 'loadQty', e.target.value)} style={{ width: 90 }} /> <b>{unitOf(state.items, i)}</b>
                 </td>
                 <td>{i.extra && <button className="icon-btn" title="Remove" onClick={() => setItems((s) => s.filter((_, n) => n !== x))}>✕</button>}</td>
               </tr>
             );
           })}
-          <tr><td colSpan={3}><b>Total</b></td><td>{plannedTotal(a)}</td><td><b>{Math.round(total * 1000) / 1000}</b></td><td /></tr>
+          <tr><td colSpan={3}><b>Total</b></td><td>{plannedTotal(a)} {totalUnit}</td><td><b>{Math.round(total * 1000) / 1000} {totalUnit}</b></td><td /></tr>
         </tbody>
       </table>
       <button className="btn sm" onClick={() => setItems((s) => [...s, { desc: '', size: '', grade: '', reqQty: 0, planQty: 0, loadQty: '', extra: true }])}>
@@ -492,7 +643,7 @@ function LoadingHistory({ a }) {
       rec={a.loading?.end && a.loading} notDone={`${act} is not complete for this truck yet.`} title={`${act} History`}
       rows={(l) => [
         ['Recorded', doneBy(l.end, l.endBy || l.by)],
-        ['Qty', `Advice ${plannedTotal(a)} MT → ${act === 'Loading' ? 'Loaded' : 'Unloaded'} ${loadedTotal(a)} MT`],
+        ['Qty', `Advice ${plannedTotal(a)} → ${act === 'Loading' ? 'Loaded' : 'Unloaded'} ${loadedTotal(a)}`],
         l.changeNote && ['Item change', <span className="tone-amber">{l.changeNote}</span>],
         l.editedAt && ['Last edited', doneBy(l.editedAt, l.editedBy)],
       ]}
@@ -513,7 +664,7 @@ export function LoadingPage({ sub }) {
           key: 'history', label: 'History', stages: afterStage('TARE_DONE'),
           title: `${L.act} History`, Form: LoadingHistory, readOnly: true,
           Edit: LoadForm, editable: (a) => ['LOADED', 'FINAL_DONE'].includes(a.stage),
-          cols: [{ label: 'Qty (MT)', value: (a) => `${plannedTotal(a)} → ${loadedTotal(a)}` }],
+          cols: [{ label: 'Qty', value: (a) => `${plannedTotal(a)} → ${loadedTotal(a)}` }],
         },
       ]}
     />
@@ -523,7 +674,7 @@ export function LoadingPage({ sub }) {
 /**
  * Side-by-side check: on the left what the Advice asked for, on the right what the
  * loading / unloading supervisor actually put on (or took off) the truck.
- * Shown to Billing, Document Verification (sales) and Material Receipt (purchase).
+ * Shown to Invoice & Document Verification (sales) and Material Receipt (purchase).
  */
 function AdviceVsActual({ a }) {
   const act = actOf(a);
@@ -543,7 +694,7 @@ function AdviceVsActual({ a }) {
         <div className="sbs-col">
           <div className="sbs-head">Advice (planned){a.no ? <span className="muted"> · {a.no}</span> : null}</div>
           <table className="tbl mini">
-            <thead><tr><th>Item</th><th>Size</th><th>Grade</th><th>Qty (MT)</th></tr></thead>
+            <thead><tr><th>Item</th><th>Size</th><th>Grade</th><th>Qty</th></tr></thead>
             <tbody>
               {planned.map((i, x) => (
                 <tr key={x}><td>{i.desc}</td><td>{i.size}</td><td>{i.grade}</td><td>{i.planQty}</td></tr>
@@ -556,7 +707,7 @@ function AdviceVsActual({ a }) {
           <div className="sbs-head">{done} by supervisor{a.loading?.endBy || a.loading?.by ? <span className="muted"> · {a.loading.endBy || a.loading.by}</span> : null}</div>
           {!a.loading?.end && <div className="alert">{act} not recorded yet.</div>}
           <table className="tbl mini">
-            <thead><tr><th>Item</th><th>Size</th><th>Grade</th><th>Qty (MT)</th></tr></thead>
+            <thead><tr><th>Item</th><th>Size</th><th>Grade</th><th>Qty</th></tr></thead>
             <tbody>
               {actual.map((i, x) => {
                 const diff = i.extra || qtyOf(i) !== Number(i.planQty || 0);
@@ -583,16 +734,23 @@ function AdviceVsActual({ a }) {
   );
 }
 
-/* ═══════════ 6. Billing & Tax Invoice (Accounts) ═══════════ */
-const BILL_CHECKS = ['Customer / Party', 'Order Quantity', 'Pending Order Quantity', 'Applicable Order Rate', 'Item and Size', 'Final Loading Quantity', 'Final Weight Slip', 'Statutory requirements & applicable taxes'];
+/* ═══════════ 6. Invoice & Document Verification ═══════════ */
 
 function BillingForm({ a, sub, done, edit }) {
-  const { updateAdvice } = useStore();
+  const { updateAdvice, state } = useStore();
   const [who, whoField] = useIncharge(sub, 'billing');
-  const [c, setC] = useState({});
+  // Next invoice number: INV/<financial year>/<running no.>, e.g. INV/26-27/0001 (April–March year)
+  const nextInvoiceNo = () => {
+    const d = new Date(), y = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
+    const fy = `${String(y).slice(-2)}-${String(y + 1).slice(-2)}`;
+    const used = state.advices.map((x) => String(x.billing?.invoiceNo || '')).filter((n) => n.startsWith(`INV/${fy}/`)).map((n) => Number(n.split('/')[2]) || 0);
+    return `INV/${fy}/${String(Math.max(0, ...used) + 1).padStart(4, '0')}`;
+  };
   const net = netOf(a);
   const exWorks = termsOf(a) === 'ex'; // Ex-Works: freight is paid by the party – not added to invoice
-  const old = edit ? a.billing || {} : null;
+  const old = a.billing || null;
+  const [verified, setVerified] = useState(a.docVerify ? a.docVerify.verified || 'Yes' : ''); // '' | 'Yes' | 'No'
+  const [verificationRemark, setVerificationRemark] = useState(a.docVerify?.remark || '');
   const [f, setF] = useState(old ? {
     qty: String(old.qty ?? ''), rate: String(old.rate ?? ''), gauge: String(old.gauge || ''), extra: String(old.extra || ''),
     freight: exWorks ? '' : String(old.freight || ''), other: String(old.other || ''), gstPct: String(old.gstPct ?? '18'),
@@ -601,7 +759,7 @@ function BillingForm({ a, sub, done, edit }) {
     qty: net != null ? (net / 1000).toFixed(3) : String(loadedTotal(a) || ''),
     rate: String(a.rate || ''),
     gauge: '', extra: '', freight: exWorks ? '' : String(a.freight || ''), other: '',
-    gstPct: '18', invoiceNo: '', ewayBill: '', remark: '',
+    gstPct: '18', invoiceNo: nextInvoiceNo(), ewayBill: '', remark: '',
   });
   const n = (k) => Number(f[k]) || 0;
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
@@ -610,22 +768,22 @@ function BillingForm({ a, sub, done, edit }) {
   const taxable = basic + n('gauge') + n('extra') + freightAmt + n('other');
   const gstAmt = (taxable * n('gstPct')) / 100;
   const total = taxable + gstAmt;
-  const ok = BILL_CHECKS.every((x) => c[x]) && f.invoiceNo.trim() && f.ewayBill.trim() && n('qty') > 0 && n('rate') > 0;
+  const ok = f.invoiceNo.trim() && f.ewayBill.trim() && n('qty') > 0 && n('rate') > 0 && verified && (verified === 'Yes' || verificationRemark.trim());
 
   return (
     <>
       <div className="alert info">
-        Final weight: <b>{netText(a)}</b> {net != null && <>(Tare {kg(a.tare.weight)} → Final {kg(a.final.weight)})</>} · Planned {plannedTotal(a)} MT{loadedTotal(a) !== plannedTotal(a) && <> · <b>Loaded {loadedTotal(a)} MT</b></>} · Order rate ₹ {Number(a.rate || 0).toLocaleString('en-IN')}/MT
+        Final weight: <b>{netText(a)}</b> {net != null && <>(Tare {kg(a.tare.weight)} → Final {kg(a.final.weight)})</>} · Planned {plannedTotal(a)}{loadedTotal(a) !== plannedTotal(a) && <> · <b>Loaded {loadedTotal(a)}</b></>} · Order rate ₹ {Number(a.rate || 0).toLocaleString('en-IN')}
       </div>
       <div className="alert info">Freight terms: <b>{termsText(a.type, termsOf(a))}</b></div>
-      {a.final?.method === 'photo' && <div className="alert warn">Final weight is in the slip photo – enter the quantity from the slip.</div>}
+      {a.final?.method === 'photo' && typeof a.final?.weight !== 'number' && <div className="alert warn">Final weight is in the slip photo – enter the quantity from the slip.</div>}
       <AdviceVsActual a={a} />
       {whoField}
 
-      <h4>Billing Value</h4>
+      <h4>Invoice Value</h4>
       <div className="form-grid">
-        <Field label="Final billing quantity (MT) *" hint="From the verified final weighment"><input type="number" step="0.001" value={f.qty} onChange={set('qty')} /></Field>
-        <Field label="Applicable order rate (₹/MT) *"><input type="number" value={f.rate} onChange={set('rate')} /></Field>
+        <Field label="Final billing quantity *" hint="From the verified final weighment"><input type="number" step="0.001" value={f.qty} onChange={set('qty')} /></Field>
+        <Field label="Applicable order rate (₹) *"><input type="number" value={f.rate} onChange={set('rate')} /></Field>
         <Field label="Gauge / size difference (₹)"><input type="number" value={f.gauge} onChange={set('gauge')} placeholder="0" /></Field>
         <Field label="Additional charges (₹)"><input type="number" value={f.extra} onChange={set('extra')} placeholder="0" /></Field>
         <Field label="Freight / transport charges (₹)" hint={exWorks ? 'Ex-Works – freight is paid by the party, not added to invoice' : 'FOR – freight is added to invoice'}>
@@ -636,7 +794,7 @@ function BillingForm({ a, sub, done, edit }) {
 
       <table className="tbl mini amt">
         <tbody>
-          <tr><td>Basic value ({f.qty || 0} MT × ₹ {Number(f.rate || 0).toLocaleString('en-IN')})</td><td>{inr(basic)}</td></tr>
+          <tr><td>Basic value ({f.qty || 0} × ₹ {Number(f.rate || 0).toLocaleString('en-IN')})</td><td>{inr(basic)}</td></tr>
           <tr><td>Gauge / size difference</td><td>{inr(n('gauge'))}</td></tr>
           <tr><td>Additional charges</td><td>{inr(n('extra'))}</td></tr>
           <tr><td>Freight {exWorks && <span className="muted">(Ex-Works – not added)</span>}</td><td>{inr(freightAmt)}</td></tr>
@@ -649,44 +807,63 @@ function BillingForm({ a, sub, done, edit }) {
 
       <h4>Tax Invoice & E-Way Bill</h4>
       <div className="form-grid">
-        <Field label="Final Tax Invoice No. *"><input value={f.invoiceNo} onChange={set('invoiceNo')} /></Field>
+        <Field label="Final Tax Invoice No. *" hint="Generated automatically"><input value={f.invoiceNo} readOnly /></Field>
         <Field label="E-Way Bill No. *"><input value={f.ewayBill} onChange={set('ewayBill')} /></Field>
         <Field label="Remark" span={2}><input value={f.remark} onChange={set('remark')} /></Field>
       </div>
 
-      <h4>Verification</h4>
-      <Checks items={BILL_CHECKS} state={c} setState={setC} />
+      <h4>Document Verification</h4>
+      <div className="form-grid">
+        <Field label="Documents verified? *">
+          <select value={verified} onChange={(e) => setVerified(e.target.value)}>
+            <option value="">— Select —</option>
+            <option value="Yes">Yes</option>
+            <option value="No">No</option>
+          </select>
+        </Field>
+        {verified === 'No' && (
+          <Field label="Reason (documents not verified) *"><input value={verificationRemark} onChange={(e) => setVerificationRemark(e.target.value)} /></Field>
+        )}
+      </div>
+
       <button className="btn primary" disabled={!ok} onClick={() => {
+        const time = nowISO();
         const billing = {
           qty: n('qty'), rate: n('rate'), basic, gauge: n('gauge'), extra: n('extra'), freight: freightAmt, terms: termsOf(a), other: n('other'),
           taxable, gstPct: n('gstPct'), gstAmt, total,
-          invoiceNo: f.invoiceNo.trim(), ewayBill: f.ewayBill.trim(), remark: f.remark.trim(), time: nowISO(), by: who,
+          invoiceNo: f.invoiceNo.trim(), ewayBill: f.ewayBill.trim(), remark: f.remark.trim(),
+          time: old?.time || time, by: old?.by || who, ...(old ? { editedBy: who, editedAt: time } : {}),
         };
-        updateAdvice(a.id, edit
-          ? { billing: { ...billing, time: old.time, by: old.by, editedBy: who, editedAt: nowISO() } }
-          : { stage: 'BILLED', billing });
+        const docVerify = {
+          verified, remark: verified === 'No' ? verificationRemark.trim() : '', time: a.docVerify?.time || time, by: a.docVerify?.by || who,
+          ...(a.docVerify ? { editedBy: who, editedAt: time } : {}),
+        };
+        updateAdvice(a.id, edit ? { billing, docVerify } : { stage: 'GATEPASS', billing, docVerify });
         done();
       }}>
-        {edit ? 'Save Changes to Billing' : 'Complete Billing → Send to Document Verification'}
+        {edit ? 'Save Changes' : 'Complete Invoice & Document Verification → Send to Gate Pass'}
       </button>
     </>
   );
 }
 
-/** Read-only billing record – kept visible on every later stage. */
+/** Read-only invoice and document-verification record – visible after completion. */
 function BillingHistory({ a }) {
   return (
     <History
-      rec={a.billing} notDone="Billing is not complete yet." title="Billing History"
+      rec={a.billing} notDone="Invoice and document verification are not complete yet." title="Invoice & Document Verification History"
       rows={(b) => [
-        ['Qty × Rate', `${b.qty} MT × ${inr(b.rate)}`],
+        ['Qty × Rate', `${b.qty} × ${inr(b.rate)}`],
         ['Basic Value', inr(b.basic)],
         ['Taxable Value', inr(b.taxable)],
         [`GST (${b.gstPct}%)`, inr(b.gstAmt)],
         ['Invoice Total', <b>{inr(b.total)}</b>],
         ['Tax Invoice No.', b.invoiceNo],
         ['E-Way Bill No.', b.ewayBill],
-        ['Billed', doneBy(b.time, b.by)],
+        ['Invoice prepared', doneBy(b.time, b.by)],
+        a.docVerify && ['Documents verified', doneBy(a.docVerify.time, a.docVerify.by)],
+        a.docVerify && ['Documents verified', a.docVerify.verified || 'Yes'],
+        a.docVerify?.remark && ['Reason / remark', a.docVerify.remark],
         b.remark && ['Remark', b.remark],
         b.editedAt && ['Last edited', doneBy(b.editedAt, b.editedBy)],
       ]}
@@ -699,138 +876,10 @@ function BillingHistory({ a }) {
 export function BillingPage({ sub }) {
   return (
     <StagePage
-      sub={sub} module="billing" title="Billing" subtitle="Accounts / Billing – billing and tax invoice based on the final weighment."
+      sub={sub} module="billing" title="Invoice & Document Verification" subtitle="Prepare the tax invoice and verify the documents after final weighment."
       tabs={[
-        { key: 'b', label: 'Billing Pending', stages: ['FINAL_DONE'], title: 'Billing & Tax Invoice Preparation', Form: BillingForm },
-        { key: 'history', label: 'History', stages: afterStage('FINAL_DONE'), title: 'Billing History', Form: BillingHistory, readOnly: true, Edit: BillingForm, editable: (a) => a.stage === 'BILLED' },
-      ]}
-    />
-  );
-}
-
-/* ═══════════ 7. Document Verification (Dispatch) ═══════════ */
-const DOC_CHECKS = ['Invoice details are correct', 'Vehicle number is correct', 'Quantity / weight is correct', 'E-Way Bill details are correct', 'Transport documents are available', 'Required approvals are completed', 'Documents stamped and signed'];
-
-// Verifying the documents issues the Gate Pass (and our Bilty / LR) straight away –
-// there is no separate Gate Pass step; the truck goes on to Security Clearance.
-function DocVerifyForm({ a, sub, done }) {
-  const { updateAdvice, state } = useStore();
-  const [who, whoField] = useIncharge(sub, 'docverify');
-  const [c, setC] = useState({});
-  const [remark, setRemark] = useState('');
-  const b = a.billing || {};
-  const { gatePassNo, biltyNo } = nextDispatchNos(state.advices);
-  const ok = DOC_CHECKS.every((x) => c[x]);
-  return (
-    <>
-      <div className="alert info">
-        Invoice <b>{b.invoiceNo}</b> · E-Way Bill <b>{b.ewayBill}</b> · Qty <b>{b.qty} MT</b> · Total <b>{inr(b.total)}</b> · Billing by {b.by}
-      </div>
-      <div className="alert ok">On verifying, these will be created: Bilty No. <b>{biltyNo}</b> · Gate Pass <b>{gatePassNo}</b></div>
-      <AdviceVsActual a={a} />
-      {whoField}
-      <div className="form-grid">
-        <Field label="Remark" span={2}><input value={remark} onChange={(e) => setRemark(e.target.value)} /></Field>
-      </div>
-      <h4>Dispatch Checklist</h4>
-      <Checks items={DOC_CHECKS} state={c} setState={setC} />
-      <button className="btn primary" disabled={!ok} onClick={() => {
-        const time = nowISO();
-        updateAdvice(a.id, {
-          stage: 'GATEPASS',
-          docVerify: { remark, time, by: who },
-          dispatch: { remark: '', time, by: who, gatePassNo, biltyNo },
-        });
-        done();
-      }}>
-        Documents OK → Generate Gate Pass → Send to Security Clearance
-      </button>
-    </>
-  );
-}
-
-/** Read-only record once documents are verified (with the gate pass issued on verification). */
-function DocVerifyHistory({ a }) {
-  return (
-    <History
-      rec={a.docVerify} notDone="Document verification is not done yet." title="Document Verification History"
-      rows={(d) => [['Verified', doneBy(d.time, d.by)], d.remark && ['Remark', d.remark]]}
-    >
-      <AdviceVsActual a={a} />
-      <GatePassSheet a={a} />
-    </History>
-  );
-}
-
-export function DocVerifyPage({ sub }) {
-  return (
-    <StagePage
-      sub={sub} module="docverify" title="Document Verification" subtitle="Dispatch – verify the Accounts documents; the Gate Pass is generated on verification."
-      tabs={[
-        { key: 'v', label: 'Verification Pending', stages: ['BILLED'], title: 'Dispatch Document Verification', Form: DocVerifyForm },
-        { key: 'history', label: 'History', stages: afterStage('BILLED'), title: 'Document Verification History', Form: DocVerifyHistory, readOnly: true },
-      ]}
-    />
-  );
-}
-
-
-/* ═══════════ 9. Security Clearance ═══════════ */
-const CLEAR_CHECKS = ['Vehicle Number', 'Gate Pass', 'Invoice', 'E-Way Bill', 'Transport Document / LR', 'Final Weight / Quantity', 'Driver / transporter details', 'Final vehicle checking done'];
-
-function ClearanceForm({ a, sub, done }) {
-  const { updateAdvice } = useStore();
-  const [who, whoField] = useIncharge(sub, 'clearance');
-  const [c, setC] = useState({});
-  const [lr, setLr] = useState('');
-  const needLr = a.type === 'sales';
-  const typed = lr.trim().toUpperCase();
-  const match = typed && typed === a.dispatch?.biltyNo?.toUpperCase();
-  const ok = CLEAR_CHECKS.every((x) => c[x]) && (!needLr || match);
-  return (
-    <>
-      <div className="notes"><b>Gate Pass: {a.dispatch?.gatePassNo}</b> · Invoice {a.billing?.invoiceNo || '—'} · E-Way {a.billing?.ewayBill || '—'} · Net {netText(a)}</div>
-      {needLr && (
-        <>
-          <h4>Bilty Number Match</h4>
-          <div className="form-grid">
-            <Field label="Enter the Bilty / LR No. carried by the truck *"><input value={lr} onChange={(e) => setLr(e.target.value)} placeholder="LR-2026-0001" /></Field>
-          </div>
-          {typed && (match
-            ? <div className="alert ok">✔ Bilty number matches</div>
-            : <div className="alert warn">✘ Bilty number does not match – confirm with Dispatch</div>)}
-        </>
-      )}
-      {whoField}
-      <h4>Security shall verify</h4>
-      <Checks items={CLEAR_CHECKS} state={c} setState={setC} />
-      <button className="btn primary" disabled={!ok} onClick={() => {
-        updateAdvice(a.id, { stage: 'CLEARED', clearance: { time: nowISO(), by: who } });
-        done();
-      }}>
-        Give Clearance → Send to Gate-Out
-      </button>
-    </>
-  );
-}
-
-/** Read-only record once security clearance is given – kept visible on every later stage. */
-function ClearanceHistory({ a }) {
-  return (
-    <History
-      rec={a.clearance} notDone="Security clearance is not done yet." title="Security Clearance History"
-      rows={(c) => [['Cleared', doneBy(c.time, c.by)]]}
-    />
-  );
-}
-
-export function ClearancePage({ sub }) {
-  return (
-    <StagePage
-      sub={sub} module="clearance" title="Security Clearance" subtitle="Gate Security – final document and vehicle checking."
-      tabs={[
-        { key: 'c', label: 'Clearance Pending', stages: ['GATEPASS'], title: 'Final Security Checking', Form: ClearanceForm },
-        { key: 'history', label: 'History', stages: afterStage('GATEPASS'), title: 'Security Clearance History', Form: ClearanceHistory, readOnly: true },
+        { key: 'b', label: 'Invoice & Verification Pending', stages: ['FINAL_DONE'], title: 'Invoice & Document Verification', Form: BillingForm },
+        { key: 'history', label: 'History', stages: afterStage('FINAL_DONE'), title: 'Invoice & Document Verification History', Form: BillingHistory, readOnly: true, Edit: BillingForm, editable: (a) => a.stage === 'GATEPASS' },
       ]}
     />
   );
@@ -858,14 +907,14 @@ function GrnForm({ a, sub, done, edit }) {
   const off = (d, base) => d != null && Math.abs(d) > base * 0.005; // 0.5% tolerance
   const needRemark = quality !== 'Accepted' || off(diff, Number(invoiceQty)) || off(orderedDiff, ordered);
   const ok = GRN_CHECKS.every((x) => c[x]) && Number(invoiceQty) > 0;
-  const sgn = (d) => `${d > 0 ? '+' : ''}${d.toFixed(3)} MT`;
+  const sgn = (d) => `${d > 0 ? '+' : ''}${d.toFixed(3)}`;
   return (
     <>
       <div className="alert info">
-        Loaded vehicle {a.tare?.method === 'photo' ? 'in slip photo' : kg(a.tare?.weight)} − empty vehicle {a.final?.method === 'photo' ? 'in slip photo' : kg(a.final?.weight)} = material received <b>{netMT != null ? `${netMT.toFixed(3)} MT` : 'see slip photo'}</b>
+        Loaded vehicle {wtLabel(a.tare)} − empty vehicle {wtLabel(a.final)} = material received <b>{netMT != null ? `${netMT.toFixed(3)}` : 'see slip photo'}</b>
       </div>
       <div className="alert info">
-        Ordered: <b>{ordered} MT</b> · Supplier invoice {a.gateIn?.invoiceNo || '—'} · Bilty {a.gateIn?.biltyNo || '—'}
+        Ordered: <b>{ordered}</b> · Supplier invoice {a.gateIn?.invoiceNo || '—'} · Bilty {a.gateIn?.biltyNo || '—'}
       </div>
       {orderedDiff != null && (
         <div className={`alert ${off(orderedDiff, ordered) ? 'warn' : 'ok'}`}>
@@ -875,7 +924,7 @@ function GrnForm({ a, sub, done, edit }) {
       <AdviceVsActual a={a} />
       {whoField}
       <div className="form-grid">
-        <Field label="Supplier invoice quantity (MT) *"><input type="number" step="0.001" value={invoiceQty} onChange={(e) => setInvoiceQty(e.target.value)} /></Field>
+        <Field label="Supplier invoice quantity *"><input type="number" step="0.001" value={invoiceQty} onChange={(e) => setInvoiceQty(e.target.value)} /></Field>
         <Field label="Quality *">
           <select value={quality} onChange={(e) => setQuality(e.target.value)}>
             <option>Accepted</option>
@@ -912,9 +961,9 @@ function GrnHistory({ a }) {
       rec={a.grn} notDone="GRN is not created yet." title="Material Receipt (GRN) History"
       rows={(g) => [
         ['GRN No.', <b>{g.grnNo}</b>],
-        ['Ordered', `${g.orderedQty ?? (Number(a.reqQty) || plannedTotal(a))} MT`],
-        ['Net received', g.netQty != null ? `${Number(g.netQty).toFixed(3)} MT` : 'In slip photo'],
-        ['Invoice qty', g.invoiceQty != null ? `${g.invoiceQty} MT` : '—'],
+        ['Ordered', `${g.orderedQty ?? (Number(a.reqQty) || plannedTotal(a))}`],
+        ['Net received', g.netQty != null ? `${Number(g.netQty).toFixed(3)}` : 'In slip photo'],
+        ['Invoice qty', g.invoiceQty != null ? `${g.invoiceQty}` : '—'],
         ['Quality', g.quality],
         g.remark && ['Remark', g.remark],
         ['Received', doneBy(g.time, g.by)],
@@ -946,7 +995,7 @@ function AccountsForm({ a, sub, done, edit }) {
     && (f.status !== 'Part paid' || (paid > 0 && paid < amount)) && (!hasPay || f.payDate);
   return (
     <>
-      <div className="alert info">GRN <b>{a.grn?.grnNo}</b> · Received {a.grn?.netQty != null ? `${Number(a.grn.netQty).toFixed(3)} MT` : 'see slip photo'} · Quality {a.grn?.quality}</div>
+      <div className="alert info">GRN <b>{a.grn?.grnNo}</b> · Received {a.grn?.netQty != null ? `${Number(a.grn.netQty).toFixed(3)}` : 'see slip photo'} · Quality {a.grn?.quality}</div>
       {whoField}
       <h4>Supplier Bill</h4>
       <div className="form-grid">
@@ -1034,10 +1083,16 @@ function GateOutForm({ a, sub, done }) {
   const items = [
     ...(purchase
       ? ['Vehicle is completely empty (fully unloaded)', 'No material of ours remains in the vehicle', 'Details recorded in Gate-Out Register / System']
-      : ['Details recorded in Gate-Out Register / System', 'No discrepancy found']),
-    ...(hasBelongings ? ["Driver's belongings match the Gate-In list (nothing extra going out)"] : []),
+      : []), // Sales: no checklist – the Gate Pass number is the check
+    ...(purchase && hasBelongings ? ['Vehicle belongings match the Gate-In list (nothing extra going out)'] : []),
   ];
-  const ok = items.every((x) => c[x]) && !t?.late;
+  // Sales: the gate-keeper enters the Gate Pass No. shown on the driver's pass; only when it matches
+  // the issued pass do the pass details and the security checks appear.
+  const issuedNo = a.dispatch?.gatePassNo || '';
+  const [enteredNo, setEnteredNo] = useState('');
+  const norm = (s) => String(s || '').trim().toLowerCase();
+  const passOk = purchase || !issuedNo || norm(enteredNo) === norm(issuedNo);
+  const ok = items.every((x) => c[x]) && !t?.late && passOk;
   return (
     <>
       {t && (t.late ? (
@@ -1051,18 +1106,42 @@ function GateOutForm({ a, sub, done }) {
       <ReweighList a={a} />
       {purchase
         ? <div className="alert ok">✔ GRN is done ({a.grn?.grnNo} · {a.grn?.by}) · Empty vehicle Gate-Out</div>
-        : <div className="alert ok">✔ Security clearance is done ({a.clearance?.by}) · Gate Pass {a.dispatch?.gatePassNo}</div>}
-      <h4>Driver's Belongings (recorded at Gate-In)</h4>
-      <BelongingsTable a={a} />
-      {whoField}
-      <h4>Gate-Out Recording</h4>
-      <Checks items={items} state={c} setState={setC} />
-      <button className="btn primary" disabled={!ok} onClick={() => {
-        updateAdvice(a.id, { stage: 'OUT', gateOut: { time: nowISO(), by: who } });
-        done();
-      }}>
-        Record Gate-Out → Vehicle Release
-      </button>
+        : <div className="alert ok">✔ Invoice and documents verified · Gate Pass issued · Enter the Gate Pass No. to continue</div>}
+      {!purchase && issuedNo && (
+        <div className="form-grid">
+          <Field label="Gate Pass No. *" hint="As written on the gate pass the driver carries">
+            <input value={enteredNo} onChange={(e) => setEnteredNo(e.target.value)} placeholder="Enter gate pass number" autoFocus />
+          </Field>
+        </div>
+      )}
+      {!passOk && enteredNo.trim() && <div className="alert danger">This Gate Pass No. does not match this truck's gate pass. Check the number on the pass.</div>}
+      {!passOk && !enteredNo.trim() && <small className="muted">Gate pass details and security checks appear after the Gate Pass No. is entered.</small>}
+      {passOk && (
+        <>
+          {!purchase && (
+            <>
+              <h4>Gate Pass</h4>
+              <GatePassTable a={a} gatePassNo={issuedNo} issued={a.dispatch} />
+              <GatePassDownload a={a} />
+            </>
+          )}
+          <h4>Vehicle Belongings (recorded at Gate-In)</h4>
+          <BelongingsTable a={a} />
+          {whoField}
+          {purchase && (
+            <>
+              <h4>Gate-Out Recording</h4>
+              <Checks items={items} state={c} setState={setC} />
+            </>
+          )}
+          <button className="btn primary" disabled={!ok} onClick={() => {
+            updateAdvice(a.id, { stage: 'OUT', gateOut: { time: nowISO(), by: who, ...(!purchase && issuedNo ? { gatePassNo: issuedNo } : {}) } });
+            done();
+          }}>
+            {purchase ? 'Record Gate-Out → Vehicle Release' : 'Gate-Out → Vehicle Release'}
+          </button>
+        </>
+      )}
     </>
   );
 }
@@ -1073,10 +1152,12 @@ function GateOutHistory({ a }) {
     <History
       rec={a.gateOut} notDone="Gate-Out is not done yet." title="Gate-Out History"
       rows={(g) => [
+        a.dispatch?.gatePassNo && ['Gate Pass No.', <b>{a.dispatch.gatePassNo}</b>],
         ['Released', doneBy(g.time, g.by)],
         a.final?.time && ['Final weighment → Gate-Out', minText(Math.floor((new Date(g.time) - new Date(a.final.time)) / 60000))],
       ]}
     >
+      {a.type === 'sales' && <GatePassDownload a={a} />}
       <ReweighList a={a} />
     </History>
   );
@@ -1096,10 +1177,89 @@ export function GateOutPage({ sub }) {
   };
   return (
     <StagePage
-      sub={sub} module="gateout" title="Gate-Out" subtitle="Vehicle release at the main gate and Gate-Out register entry. Truck must leave within the exit TAT after its last weighment."
+      sub={sub} module="gateout" title="Gate-Out" subtitle={sub === 'sales' ? 'Vehicle release at the main gate against the Gate Pass. Truck must leave within the exit TAT after its last weighment.' : 'Vehicle release at the main gate and Gate-Out register entry. Truck must leave within the exit TAT after its last weighment.'}
       tabs={[
         { key: 'out', label: 'Gate-Out Pending', stages: ['CLEARED'], title: 'Gate-Out Record', Form: GateOutForm, cols: [delayCol] },
-        { key: 'history', label: 'History', stages: afterStage('CLEARED'), title: 'Gate-Out History', Form: GateOutHistory, readOnly: true },
+        { key: 'history', label: 'History', stages: afterStage('CLEARED'), title: 'Gate-Out History', Form: GateOutHistory, readOnly: true, rowActions: sub === 'sales' ? (a) => <GatePassDownload a={a} /> : undefined },
+      ]}
+    />
+  );
+}
+
+/* ═══════════ Sales – Gate Pass (after Invoice & Document Verification, before Gate-Out) ═══════════ */
+/** Gate pass details – used while generating it and again at Gate-Out. */
+function GatePassTable({ a, gatePassNo, issued }) {
+  return (
+    <table className="tbl mini">
+      <tbody>
+        {[
+          ['Gate Pass No.', gatePassNo ? <b>{gatePassNo}</b> : ''],
+          issued?.time && ['Issued', doneBy(issued.time, issued.by)],
+          ['Advice', a.no], ['Party', a.party], ['Vehicle No.', a.transport.vehicle], ['Transporter', a.transport.name],
+          ['Material', materialText(a)], ['Net Weight', netText(a)],
+          ['Invoice No.', a.billing?.invoiceNo], ['E-Way Bill', a.billing?.ewayBill],
+          ['Invoice Value', a.billing?.total != null ? inr(a.billing.total) : ''],
+        ].filter(Boolean).map(([k, v]) => <tr key={k}><th>{k}</th><td>{v || '—'}</td></tr>)}
+      </tbody>
+    </table>
+  );
+}
+
+/** Download the issued gate pass as a PDF. */
+function GatePassDownload({ a }) {
+  if (!a.dispatch?.gatePassNo) return null;
+  return <button type="button" className="btn sm" onClick={() => downloadGatePass(a)}><Ico name="print" />Gate Pass</button>;
+}
+
+function GatePassForm({ a, sub, done }) {
+  const { updateAdvice, state } = useStore();
+  const [who, whoField] = useIncharge(sub, 'gatepass');
+  const [gatePassNo, setGatePassNo] = useState('');
+  const generate = () => {
+    const seq = String(state.advices.filter((x) => x.dispatch?.gatePassNo).length + 1).padStart(4, '0');
+    setGatePassNo(`GP-${new Date().getFullYear()}-${seq}`);
+  };
+  return (
+    <>
+      <div className="alert ok">✔ Invoice <b>{a.billing?.invoiceNo}</b> and documents verified · Generate the Gate Pass to release the truck to Gate-Out</div>
+      {whoField}
+      <h4>Gate Pass</h4>
+      <div className="form-grid">
+        <Field label="Gate Pass No. *" hint="Generate it, or type the number">
+          <div style={{ display: 'flex', gap: 8 }}>
+            <input value={gatePassNo} onChange={(e) => setGatePassNo(e.target.value)} placeholder="Gate pass number" />
+            <button type="button" className="btn sm" onClick={generate}>Generate Gate Pass</button>
+          </div>
+        </Field>
+      </div>
+      <GatePassTable a={a} gatePassNo={gatePassNo.trim()} />
+      <button className="btn primary" disabled={!gatePassNo.trim()} onClick={() => {
+        updateAdvice(a.id, { stage: 'CLEARED', dispatch: { gatePassNo: gatePassNo.trim(), time: nowISO(), by: who } });
+        done();
+      }}>Save Gate Pass → Send to Gate-Out</button>
+    </>
+  );
+}
+
+function GatePassHistory({ a }) {
+  return (
+    <History
+      rec={a.dispatch} notDone="Gate pass is not generated yet." title="Gate Pass History"
+      rows={(d) => [['Gate Pass No.', <b>{d.gatePassNo}</b>], ['Issued', doneBy(d.time, d.by)]]}
+    >
+      <GatePassTable a={a} gatePassNo={a.dispatch?.gatePassNo} />
+      <GatePassDownload a={a} />
+    </History>
+  );
+}
+
+export function GatePassPage({ sub }) {
+  return (
+    <StagePage
+      sub={sub} module="gatepass" title="Gate Pass" subtitle="Generate the gate pass after invoice & document verification. The truck then goes to Gate-Out."
+      tabs={[
+        { key: 'gp', label: 'Gate Pass Pending', stages: ['GATEPASS'], title: 'Generate Gate Pass', Form: GatePassForm },
+        { key: 'history', label: 'History', stages: afterStage('GATEPASS'), title: 'Gate Pass History', Form: GatePassHistory, readOnly: true, rowActions: (a) => <GatePassDownload a={a} /> },
       ]}
     />
   );

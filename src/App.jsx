@@ -8,28 +8,32 @@ import { supabaseReady } from './lib/supabase.js';
 import Profile from './pages/Profile.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import { InventoryPage } from './pages/Inventory.jsx';
-import { BiltyPage } from './pages/Documents.jsx';
 import {
-  BillingPage, ClearancePage, DocVerifyPage, FinalWeighmentPage, GateOutPage,
+  BillingPage, FinalWeighmentPage, GateOutPage, GatePassPage,
   GrnPage, LoadingPage, AccountsPage, VerificationPage, WeighmentPage,
 } from './pages/Stages.jsx';
 import TatSettings from './pages/TatSettings.jsx';
+import AiScanSettings from './pages/AiScanSettings.jsx';
 import Ico from './components/Icon.jsx';
 import ItemMaster from './pages/ItemMaster.jsx';
 import { DepartmentsPage, PaymentTermsPage, ShiftsPage, UomPage, VendorsPage } from './pages/MasterPages.jsx';
 import StockPage from './pages/Stock.jsx';
+import InventoryDashboard from './pages/InventoryDashboard.jsx';
+import SalesDashboard from './pages/SalesDashboard.jsx';
+import PurchaseDashboard from './pages/PurchaseDashboard.jsx';
 import { IndentApprovalPage, IndentPage, OrderApprovalPage, OrderPage, PoPage } from './pages/Orders.jsx';
+
+// the sidebar group "Inventory System" (Dashboard · Raw Material Data · Finished Good Data)
+const INVENTORY_PAGES = MENU_PAGES.filter((m) => ['inventory', 'invRaw', 'invFinished'].includes(m.key));
 
 const PAGES = {
   order: OrderPage, orderapproval: OrderApprovalPage, indent: IndentPage, indentapproval: IndentApprovalPage, po: PoPage, inventory: InventoryPage, gatein: VerificationPage, weighin: WeighmentPage, loading: LoadingPage,
-  weighout: FinalWeighmentPage, billing: BillingPage, docverify: DocVerifyPage,
-  clearance: ClearancePage, grn: GrnPage, accounts: AccountsPage, gateout: GateOutPage, bilty: BiltyPage,
+  weighout: FinalWeighmentPage, billing: BillingPage, gatepass: GatePassPage,
+  grn: GrnPage, accounts: AccountsPage, gateout: GateOutPage,
 };
 
-// Sales: the Gate Pass + our bilty are generated on Document Verification, so the bilty page sits right after it.
-// Purchase: no bilty page – the supplier's LR no. + photo are recorded at Gate-In.
 const ORDER = {
-  sales: ['order', 'orderapproval', 'inventory', 'gatein', 'weighin', 'loading', 'weighout', 'billing', 'docverify', 'bilty', 'clearance', 'gateout'],
+  sales: ['order', 'orderapproval', 'inventory', 'gatein', 'weighin', 'loading', 'weighout', 'billing', 'gatepass', 'gateout'],
   purchase: ['indent', 'indentapproval', 'po', 'inventory', 'gatein', 'weighin', 'loading', 'weighout', 'grn', 'accounts', 'gateout'],
 };
 // Pages folded under one collapsible heading inside a subsystem (down arrow opens them).
@@ -55,14 +59,18 @@ function MenuGuard({ k, children }) {
 /** Route → the page_data request it needs ({ page, sub }); page null = nothing to load. */
 function pageFor(pathname) {
   if (pathname === '/') return { page: 'dashboard' };
-  if (pathname === '/inventory') return { page: 'inventory' };
+  if (pathname === '/inventory' || pathname.startsWith('/inventory/')) return { page: 'inventory' };
   if (pathname === '/master/tat') return { page: 'tat' };
   // Company Shifts live in the app settings (sent with every page) – the light Profile request is enough
-  if (pathname === '/master/shifts') return { page: 'profile' };
+  if (pathname === '/master/shifts' || pathname === '/master/ai-scan') return { page: 'profile' };
   const menu = MENU_PAGES.find((m) => m.group === 'Master' && m.path === pathname);
   if (menu) return { page: `master:${menu.key}` };
   if (pathname.startsWith('/profile/permissions')) return { page: 'permissions' };
   if (pathname.startsWith('/profile')) return { page: 'profile' };
+  // Sales Dashboard reads the Sales Order page's data (orders + advices)
+  if (pathname === '/sales/dashboard') return { page: 'order', sub: 'sales' };
+  // Purchase Dashboard reads the PO page's data (indents + advices)
+  if (pathname === '/purchase/dashboard') return { page: 'po', sub: 'purchase' };
   const m = pathname.match(/^\/(sales|purchase)\/([^/]+)/);
   const module = m && moduleOfSlug(m[1], m[2]);
   // Accounts & Finance reads the same trucks as the GRN page (a truck with a GRN), so it loads that data
@@ -129,11 +137,16 @@ export default function App() {
         </div>
         <nav>
           {canMenu('dashboard') && <NavLink to="/" end><Ico name="dashboard" />Dashboard</NavLink>}
-          {canMenu('inventory') && <NavLink to="/inventory"><Ico name="stock" />Inventory</NavLink>}
+          {INVENTORY_PAGES.some((m) => canMenu(m.key)) && (
+            <Group title="Inventory System" icon="stock" id="inventory" paths={INVENTORY_PAGES.map((m) => m.path)}>
+              {INVENTORY_PAGES.filter((m) => canMenu(m.key)).map((m) => <NavLink key={m.key} to={m.path} end><Ico name={m.icon} /><span>{m.label.replace('Inventory ', '')}</span></NavLink>)}
+            </Group>
+          )}
           {SUBSYSTEMS.map((s) => {
             const order = ORDER[s.key];
             const mods = order.map((k) => MODULES.find((m) => m.key === k)).filter((m) => can(s.key, m.key, 'view'));
-            if (!mods.length) return null;
+            const dash = canMenu(s.key === 'sales' ? 'salesDashboard' : 'purchaseDashboard');
+            if (!mods.length && !dash) return null;
             // Approval / PO badges = indents waiting at that step; truck pages count trucks.
             // pending-work numbers from the database (sidebar_counts) – no truck data needed for the badges
             const count = (m) => Number(state.counts?.[s.key]?.[m.key]) || 0;
@@ -149,6 +162,7 @@ export default function App() {
             const groupOf = (k) => groups.find((g) => g.keys.includes(k));
             return (
               <Group key={s.key} icon={s.key} title={s.label} id={s.key} count={total}>
+                {dash && <NavLink to={`/${s.key}/dashboard`} end><Ico name="dashboard" /><span>Dashboard</span></NavLink>}
                 {mods.map((m) => {
                   const g = groupOf(m.key);
                   if (!g) return link(m);
@@ -187,13 +201,18 @@ export default function App() {
           {/* Permissions moved from Master to Profile */}
           <Route path="/master/permissions/*" element={<Navigate to="/profile/permissions" replace />} />
           <Route path="/master/tat" element={<MenuGuard k="tat"><Profile><TatSettings /></Profile></MenuGuard>} />
+          <Route path="/master/ai-scan" element={<MenuGuard k="aiScan"><Profile><AiScanSettings /></Profile></MenuGuard>} />
           <Route path="/master/products" element={<MenuGuard k="products"><Profile><ItemMaster /></Profile></MenuGuard>} />
           <Route path="/master/vendors" element={<MenuGuard k="vendors"><Profile><VendorsPage /></Profile></MenuGuard>} />
           <Route path="/master/payment-terms" element={<MenuGuard k="paymentTerms"><Profile><PaymentTermsPage /></Profile></MenuGuard>} />
           <Route path="/master/uom" element={<MenuGuard k="uom"><Profile><UomPage /></Profile></MenuGuard>} />
           <Route path="/master/shifts" element={<MenuGuard k="shifts"><Profile><ShiftsPage /></Profile></MenuGuard>} />
           <Route path="/master/departments" element={<MenuGuard k="departments"><Profile><DepartmentsPage /></Profile></MenuGuard>} />
-          <Route path="/inventory" element={<MenuGuard k="inventory"><StockPage /></MenuGuard>} />
+          <Route path="/inventory" element={<MenuGuard k="inventory"><InventoryDashboard /></MenuGuard>} />
+          <Route path="/inventory/raw-material" element={<MenuGuard k="invRaw"><StockPage kind="purchase" /></MenuGuard>} />
+          <Route path="/inventory/finished-goods" element={<MenuGuard k="invFinished"><StockPage kind="sales" /></MenuGuard>} />
+          <Route path="/sales/dashboard" element={<MenuGuard k="salesDashboard"><SalesDashboard /></MenuGuard>} />
+          <Route path="/purchase/dashboard" element={<MenuGuard k="purchaseDashboard"><PurchaseDashboard /></MenuGuard>} />
           <Route path="/:sub/:module" element={<ModuleRoute />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

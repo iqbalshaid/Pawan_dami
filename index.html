@@ -5,12 +5,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Pawan Putra Tubes</title>
     <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <!-- Splash: the logo shows at once while the app loads (styles inline so it appears before the JS / CSS bundle). -->
     <style>
       #splash { position: fixed; inset: 0; z-index: 9999; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: #0f1013; transition: opacity .4s ease; }
       #splash img { width: min(340px, 80vw); height: auto; border-radius: 14px; animation: splash-in .6s ease both; }
       #splash .bar { width: 140px; height: 4px; border-radius: 4px; background: #2a2d34; overflow: hidden; }
-      #splash .bar i { display: block; width: 40%; height: 100%; background: #f97316; border-radius: 4px; animation: splash-bar 1s ease-in-out infinite; }
+      #splash .bar i { display: block; width: 40%; height: 100%; background: #2563eb; border-radius: 4px; animation: splash-bar 1s ease-in-out infinite; }
       #splash.hide { opacity: 0; pointer-events: none; }
       @keyframes splash-in { from { opacity: 0; transform: scale(.9); } to { opacity: 1; transform: none; } }
       @keyframes splash-bar { from { transform: translateX(-100%); } to { transform: translateX(250%); } }

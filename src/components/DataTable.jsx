@@ -13,7 +13,11 @@ import { usePaged } from './Pager.jsx';
  *   <DataTable rows={list} empty="No units." columns={[['Name', (u) => u.name], actionsColumn(edit, remove)]} />
  */
 export default function DataTable({ rows, columns, empty, rowStyle, mini }) {
-  const cols = columns.filter(Boolean);
+  // the Edit / Delete (blank-header) column is always the first column, headed "Action"
+  const all = columns.filter(Boolean);
+  const actionFirst = mini ? all : [...all.filter((c) => c[0] === ''), ...all.filter((c) => c[0] !== '')];
+  const cols = [...actionFirst.filter((c) => c[0] !== 'Status'), ...actionFirst.filter((c) => c[0] === 'Status')]
+    .map((c) => (c[0] === '' ? ['Action', c[1], c[2]] : c));
   const { shown, pager } = usePaged(rows, mini ? Infinity : undefined);
   if (!rows.length && empty) return <Empty text={empty} />;
   return (

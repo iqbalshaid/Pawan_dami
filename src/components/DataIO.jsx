@@ -97,8 +97,8 @@ export function Dropdown({ label, icon, items, disabled }) {
  *   columns = [label, …]; locked = labels that must stay ticked (the import needs them).
  *   onConfirm(selectedLabels) – labels in their original order.
  */
-export function ColumnPicker({ title, hint, columns, locked = [], confirmLabel, onConfirm, onClose }) {
-  const [on, setOn] = useState(() => new Set(columns));
+export function ColumnPicker({ title, hint, columns, locked = [], confirmLabel, onConfirm, onClose, initial }) {
+  const [on, setOn] = useState(() => new Set(initial || columns));
   const flip = (c) => setOn((s) => { const n = new Set(s); n.has(c) ? n.delete(c) : n.add(c); return n; });
   const keep = columns.filter((c) => on.has(c) || locked.includes(c));
   return (

@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { DEFAULT_TAT, MODULES, SUBSYSTEMS, deptNameOf, menuAllowed, pendingFrom } from './data.js';
+import { DEFAULT_TAT, MODULES, SUBSYSTEMS, deptNameOf, menuAllowed, normalizeAdvice, pendingFrom } from './data.js';
 import { isAdminUser } from './components/auth.js';
 import { supabase } from './lib/supabase.js';
 
@@ -128,11 +128,12 @@ export function StoreProvider({ children }) {
     if (pageReq.current.n !== n) return; // the user has already moved to another page
     if (error) setSyncError(`Could not load this page: ${error.message}`);
     else {
+      const pageData = data.advices ? { ...data, advices: data.advices.map(normalizeAdvice) } : data;
       setState((s) => ({
         ...s, ...EMPTY_PAGE(),
-        ...Object.fromEntries(PAGE_KEYS.filter((k) => data[k] !== undefined).map((k) => [k, data[k]])),
-        settings: withTat(data.settings),
-        ...(['po', 'order', 'grn'].includes(pageName) ? (() => { const extra = extraFrom(pageName, data, s.extraCounts); return { extraCounts: extra, counts: mergeCounts(s.baseCounts || {}, extra) }; })() : {}),
+        ...Object.fromEntries(PAGE_KEYS.filter((k) => pageData[k] !== undefined).map((k) => [k, pageData[k]])),
+        settings: withTat(pageData.settings),
+        ...(['po', 'order', 'grn'].includes(pageName) ? (() => { const extra = extraFrom(pageName, pageData, s.extraCounts); return { extraCounts: extra, counts: mergeCounts(s.baseCounts || {}, extra) }; })() : {}),
       }));
     }
     setPage({ key, ready: true });
@@ -178,7 +179,16 @@ export function StoreProvider({ children }) {
   }, [status, state.currentUserId, user]);
 
   const can = useCallback(
-    (sub, module, action = 'view') => isAdminUser(user) || !!state.myAccess?.[`${sub}.${module}`]?.includes(action),
+    (sub, module, action = 'view') => {
+      if (isAdminUser(user)) return true;
+      // Existing users with the former Sales document/security permissions retain
+      // access to the corresponding combined step.
+      // Gate Pass is a new step: whoever could do Invoice or Gate-Out before keeps access.
+      const keys = sub === 'sales' && module === 'billing' ? ['billing', 'docverify']
+        : sub === 'sales' && module === 'gatepass' ? ['gatepass', 'billing', 'docverify']
+        : sub === 'sales' && module === 'gateout' ? ['gateout', 'clearance'] : [module];
+      return keys.some((key) => state.myAccess?.[`${sub}.${key}`]?.includes(action));
+    },
     [user, state.myAccess]
   );
   const canAny = useCallback(

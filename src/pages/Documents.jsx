@@ -8,7 +8,7 @@ import { usePaged } from '../components/Pager.jsx';
 
 // Bilty freight cell: amount when the cost is on our side, otherwise just the terms.
 const freightText = (a) =>
-  weBearFreight(a) ? `₹ ${Number(a.freight || 0).toLocaleString('en-IN')} (${termsOf(a).toUpperCase()})` : `${termsOf(a).toUpperCase()} – ${termsText(a.type, termsOf(a)).split('– ')[1]}`;
+  weBearFreight(a) ? `₹ ${Number(a.freight || 0).toLocaleString('en-IN')} (${termsOf(a).toUpperCase()})` : termsOf(a).toUpperCase();
 
 
 const Sheet = ({ title, children }) => (
@@ -35,13 +35,13 @@ export function BiltyPage({ sub }) {
   return (
     <>
       <PageHead
-        title="Sales · Bilty / LR" sub="The Bilty number is generated with the Gate Pass and matched at Security Clearance."
+        title="Sales · Bilty / LR" sub="The Bilty number is generated with the Gate Pass and matched at Gate-Out."
         right={
           <ExportButtons
             title="Bilty / LR" filename="bilty-lr" rows={rows}
             columns={[
               ['LR No.', (x) => biltyOf(x) || biltyPending(x)], ['Date', (x) => fmtDT(x.dispatch?.time) || fmtDT(x.date)], ['Advice', (x) => x.no], ['Party', (x) => x.party],
-              ['Transporter', (x) => x.transport.name], ['Truck', (x) => x.transport.vehicle], ['Route', (x) => `${x.transport.from} -> ${x.transport.to}`], ['Freight', freightText],
+              ['Transporter', (x) => x.transport.name], ['Truck', (x) => x.transport.vehicle], ['Freight', freightText],
             ]}
           />
         }
@@ -49,14 +49,14 @@ export function BiltyPage({ sub }) {
       <div className="card">
         {rows.length === 0 ? <Empty text="No bilty records." /> : (
           <table className="tbl">
-            <thead><tr><th>LR No.</th><th>Date</th><th>Transporter</th><th>Truck</th><th>Route</th><th>Freight</th><th /></tr></thead>
+            <thead><tr><th>Action</th><th>LR No.</th><th>Date</th><th>Transporter</th><th>Truck</th><th>Freight</th></tr></thead>
             <tbody>
               {shown.map((x) => (
                 <tr key={x.id}>
+                  <td className="acts"><button className="btn sm" onClick={() => setSel(x.id)}><Ico name="view" />View</button></td>
                   <td>{biltyOf(x) ? <b>{lr(x)}</b> : <span className="badge gray">{biltyPending(x)}</span>}</td><td>{fmtDT(x.dispatch?.time) || fmtDT(x.date)}</td><td>{x.transport.name}</td>
                   <td><span className="truck sm">{x.transport.vehicle}</span></td>
-                  <td>{x.transport.from} ➜ {x.transport.to}</td><td>{freightText(x)}</td>
-                  <td className="acts"><button className="btn sm" onClick={() => setSel(x.id)}><Ico name="view" />View</button></td>
+                  <td>{freightText(x)}</td>
                 </tr>
               ))}
             </tbody>
@@ -72,10 +72,8 @@ export function BiltyPage({ sub }) {
               <KV k="Date" v={fmtDT(a.date)} />
               <KV k="Advice Ref" v={a.no} />
               <KV k="Transporter" v={a.transport.name} /><KV k="Vehicle No." v={a.transport.vehicle} />
-              <KV k="Driver" v={`${a.transport.driver} ${a.transport.mobile}`} />
-              <KV k="From" v={a.transport.from} /><KV k="To" v={a.transport.to} />
               <KV k={L.party} v={a.party} /><KV k="Material" v={materialText(a)} />
-              <KV k="Planned Qty" v={`${plannedTotal(a)} MT`} />
+              <KV k="Planned Qty" v={`${plannedTotal(a)}`} />
               <KV k="Freight Terms" v={termsText(a.type, termsOf(a))} />
               <KV k="Freight" v={freightText(a)} />
             </tbody></table>
@@ -97,7 +95,7 @@ export function GatePassSheet({ a }) {
         <KV k="Material" v={materialText(a)} /><KV k="Net Weight" v={netText(a)} />
         <KV k="Invoice No." v={a.billing?.invoiceNo} /><KV k="E-Way Bill" v={a.billing?.ewayBill} />
         <KV k="Invoice Value" v={a.billing?.total != null ? '₹ ' + Math.round(a.billing.total).toLocaleString('en-IN') : ''} />
-        <KV k="Destination" v={a.transport.to} /><KV k="Issued by" v={a.dispatch.by} />
+        <KV k="Issued by" v={a.dispatch.by} />
       </tbody></table>
     </Sheet>
   );

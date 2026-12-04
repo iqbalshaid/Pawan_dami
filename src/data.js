@@ -7,10 +7,10 @@ export const SUBSYSTEMS = [
 ];
 
 // One subsystem per step.
-// Sales (loaded truck goes out):  Advice → Verification → Weighment → Loading → Final Weighment
-//   → Billing → Document Verification (Gate Pass generated here) → Security Clearance → Gate-Out
+// Sales (loaded truck goes out):  Advice → Verification → First Weighment → Loading → Final Weighment
+//   → Invoice & Document Verification → Gate Pass → Gate-Out
 // Purchase (truck unloads, leaves EMPTY – supplier already billed, nothing of ours travels with it):
-//   Advice → Verification → Weighment → Unloading → Final Weighment → Material Receipt (GRN) → Gate-Out
+//   Advice → Verification → First Weighment → Unloading → Final Weighment → Material Receipt (GRN) → Gate-Out
 // `only` limits a module to one subsystem.
 export const MODULES = [
   // Paperwork that comes BEFORE a truck: Sales Order (customer) / Purchase Indent (department → approval → PO).
@@ -21,17 +21,14 @@ export const MODULES = [
   { key: 'po', label: 'Purchase Order', actions: ['view', 'action'], only: 'purchase' },
   { key: 'inventory', label: 'Advice', actions: ['view', 'create', 'action'] },
   { key: 'gatein', label: 'Verification', actions: ['view', 'action'] },
-  { key: 'weighin', label: 'Weighment', actions: ['view', 'action'] },
+  { key: 'weighin', label: 'First Weighment', actions: ['view', 'action'] },
   { key: 'loading', label: 'Loading / Unloading', actions: ['view', 'action'] },
   { key: 'weighout', label: 'Final Weighment', actions: ['view', 'action'] },
-  { key: 'billing', label: 'Billing', actions: ['view', 'action'], only: 'sales' },
-  { key: 'docverify', label: 'Document Verification', actions: ['view', 'action'], only: 'sales' },
-  { key: 'clearance', label: 'Security Clearance', actions: ['view', 'action'], only: 'sales' },
+  { key: 'billing', label: 'Invoice & Document Verification', actions: ['view', 'action'], only: 'sales' },
+  { key: 'gatepass', label: 'Gate Pass', actions: ['view', 'action'], only: 'sales' },
   { key: 'grn', label: 'Material Receipt (GRN)', actions: ['view', 'action'], only: 'purchase' },
   { key: 'accounts', label: 'Accounts & Finance', actions: ['view', 'action'], only: 'purchase' },
   { key: 'gateout', label: 'Gate-Out', actions: ['view', 'action'] },
-  // Purchase has no bilty page: the driver's LR no. + photo are recorded at Gate-In.
-  { key: 'bilty', label: 'Bilty / LR', actions: ['view'], only: 'sales' },
 ];
 export const modulesFor = (sub) => MODULES.filter((m) => !m.only || m.only === sub);
 
@@ -42,7 +39,12 @@ export const ACTION_LABEL = { view: 'View', create: 'Create', action: 'Action / 
 // Dashboard and Inventory are on by default; Master pages are off by default. Admins see all.
 export const MENU_PAGES = [
   { key: 'dashboard', label: 'Dashboard', group: 'Main', path: '/', icon: 'dashboard', on: true },
-  { key: 'inventory', label: 'Inventory', group: 'Main', path: '/inventory', icon: 'stock', on: true },
+  // Sidebar group "Inventory System": Dashboard, Raw Material Data, Finished Good Data
+  { key: 'inventory', label: 'Inventory Dashboard', group: 'Main', path: '/inventory', icon: 'stock', on: true },
+  { key: 'salesDashboard', label: 'Sales Dashboard', group: 'Main', path: '/sales/dashboard', icon: 'dashboard', on: true },
+  { key: 'purchaseDashboard', label: 'Purchase Dashboard', group: 'Main', path: '/purchase/dashboard', icon: 'dashboard', on: true },
+  { key: 'invRaw', label: 'Raw Material Data', group: 'Main', path: '/inventory/raw-material', icon: 'rawmat', on: true },
+  { key: 'invFinished', label: 'Finished Good Data', group: 'Main', path: '/inventory/finished-goods', icon: 'finished', on: true },
   { key: 'products', label: 'Products', group: 'Master', path: '/master/products', icon: 'products' },
   { key: 'vendors', label: 'Vendors', group: 'Master', path: '/master/vendors', icon: 'vendors' },
   { key: 'paymentTerms', label: 'Payment Terms', group: 'Master', path: '/master/payment-terms', icon: 'payterms' },
@@ -50,6 +52,7 @@ export const MENU_PAGES = [
   { key: 'departments', label: 'Departments', group: 'Master', path: '/master/departments', icon: 'departments' },
   { key: 'shifts', label: 'Company Shifts', group: 'Master', path: '/master/shifts', icon: 'shifts' },
   { key: 'tat', label: 'TAT Settings', group: 'Master', path: '/master/tat', icon: 'tat' },
+  { key: 'aiScan', label: 'AI Photo Scan', group: 'Master', path: '/master/ai-scan', icon: 'products' },
 ];
 /** Is sidebar page `key` open to user `u`? */
 export const menuAllowed = (u, key) => {
@@ -60,8 +63,8 @@ export const menuAllowed = (u, key) => {
 
 export const labelsFor = (sub) =>
   sub === 'purchase'
-    ? { act: 'Unloading', advice: 'Unloading Advice', party: 'Supplier', prefix: 'PUR', from: 'Supplier Location', to: 'Plant / Destination' }
-    : { act: 'Loading', advice: 'Loading Advice', party: 'Customer', prefix: 'SLS', from: 'From (Plant)', to: 'Destination' };
+    ? { act: 'Unloading', advice: 'Unloading Advice', party: 'Vendor', prefix: 'PUR' }
+    : { act: 'Loading', advice: 'Loading Advice', party: 'Vendor', prefix: 'SLS' };
 
 // A truck's actual purpose (Loading / Unloading) is chosen per-advice via a dropdown at
 // creation, independent of the Sales/Purchase subsystem it was created under (e.g. a
@@ -82,8 +85,8 @@ export const termsOf = (a) => {
 };
 export const termsText = (sub, terms) =>
   ({
-    sales: { ex: 'Ex-Works (EX) – freight paid by the party', for: 'FOR – freight paid by us (added to invoice)' },
-    purchase: { ex: 'Ex-Works (EX) – freight paid by us', for: 'FOR – freight paid by the supplier' },
+    sales: { ex: 'EX', for: 'FOR' },
+    purchase: { ex: 'EX', for: 'FOR' },
   }[sub][terms]);
 // Do we carry the freight cost on our side (shown in billing / bilty)?
 export const weBearFreight = (a) => (a.type === 'purchase' ? termsOf(a) === 'ex' : termsOf(a) === 'for');
@@ -110,49 +113,56 @@ export const nameOf = (sub, key) => {
     po: 'Purchase Order',
     inventory: L.advice,
     gatein: 'Gate In (Verification)',
-    weighin: 'Weighment',
+    weighin: 'First Weighment',
     loading: L.act,
     weighout: 'Final Weighment',
-    billing: 'Billing',
-    docverify: 'Document Verification',
-    clearance: 'Security Clearance',
+    billing: 'Invoice & Document Verification',
+    // Legacy labels kept so existing TAT rules can still be identified and removed.
+    docverify: 'Document Verification (legacy)',
+    clearance: 'Security Clearance (legacy)',
     grn: 'Material Receipt (GRN)',
     accounts: 'Accounts & Finance',
+    gatepass: 'Gate Pass',
     gateout: 'Gate-Out',
-    bilty: 'Bilty / LR',
   }[key];
 };
 const slugify = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
-export const slugOf = (sub, key) => slugify(nameOf(sub, key));
+// Keep established URLs when a visible label changes, so existing bookmarks still work.
+export const slugOf = (sub, key) => ({ weighin: 'weighment', billing: 'billing', gateout: 'gate-out' }[key] || slugify(nameOf(sub, key)));
 export const moduleOfSlug = (sub, slug) => modulesFor(sub).map((m) => m.key).find((k) => slugOf(sub, k) === slug);
 
-// SOP: Advice → Verification → Weighment → Loading → Final Weighment → Billing
-//      → Document Verification (+ Gate Pass) → Security Clearance → Gate-Out
+// SOP: Advice → Verification → First Weighment → Loading → Final Weighment
+//      → Invoice & Document Verification → Gate-Out
 // Each stage names the step that is PENDING on that truck right now.
 // Each stage names the chain link that is PENDING on that truck. Tone = responsible department.
 export const STAGES = {
   CREATED: { label: 'Gate In (Verification)', tone: 'gray' },
-  GATED_IN: { label: 'Weighment', tone: 'blue' },
+  GATED_IN: { label: 'First Weighment', tone: 'blue' },
   TARE_DONE: { label: 'Loading / Unloading', tone: 'amber' },
   LOADED: { label: 'Final Weighment', tone: 'blue' },
-  FINAL_DONE: { label: 'Billing', tone: 'purple' },
-  BILLED: { label: 'Document Verification', tone: 'indigo' },
-  DOC_OK: { label: 'Gate Pass', tone: 'indigo' }, // legacy only – verification now issues the gate pass (→ GATEPASS)
-  GATEPASS: { label: 'Security Clearance', tone: 'teal' },
+  FINAL_DONE: { label: 'Invoice & Document Verification', tone: 'purple' },
+  BILLED: { label: 'Invoice & Document Verification', tone: 'purple' }, // legacy records are normalized to FINAL_DONE
+  DOC_OK: { label: 'Gate-Out', tone: 'teal' }, // legacy only
+  GATEPASS: { label: 'Gate Pass', tone: 'purple' }, // sales: gate pass pending (after invoice)
   CLEARED: { label: 'Gate-Out', tone: 'teal' },
   OUT: { label: 'Vehicle Released', tone: 'green' },
 };
 
 // The process-control chain per subsystem, shown on the dashboard.
-export const SOP_FLOW = ['Advice', 'Verification', 'Weighment', 'Loading', 'Final Weighment', 'Billing', 'Document Verification', 'Security Clearance', 'Gate-Out'];
-export const PURCHASE_FLOW = ['Advice', 'Verification', 'Weighment', 'Unloading', 'Final Weighment', 'Material Receipt (GRN)', 'Gate-Out'];
+export const SOP_FLOW = ['Advice', 'Verification', 'First Weighment', 'Loading', 'Final Weighment', 'Invoice & Document Verification', 'Gate Pass', 'Gate-Out'];
+export const PURCHASE_FLOW = ['Advice', 'Verification', 'First Weighment', 'Unloading', 'Final Weighment', 'Material Receipt (GRN)', 'Gate-Out'];
 export const STAGE_ORDER = Object.keys(STAGES);
 
 // Purchase never passes through our billing / dispatch-document / gate-pass stages:
 // after Final Weighment (FINAL_DONE = GRN pending) the GRN moves it straight to CLEARED (Gate-Out pending).
 const PURCHASE_SKIP = ['BILLED', 'DOC_OK', 'GATEPASS'];
-export const stagesFor = (sub) => (sub === 'purchase' ? STAGE_ORDER.filter((s) => !PURCHASE_SKIP.includes(s)) : STAGE_ORDER);
-export const stageLabel = (stage, sub) => (sub === 'purchase' && stage === 'FINAL_DONE' ? 'Material Receipt (GRN)' : STAGES[stage].label);
+const SALES_STAGES = ['CREATED', 'GATED_IN', 'TARE_DONE', 'LOADED', 'FINAL_DONE', 'GATEPASS', 'CLEARED', 'OUT'];
+export const stagesFor = (sub) => (sub === 'purchase' ? STAGE_ORDER.filter((s) => !PURCHASE_SKIP.includes(s)) : SALES_STAGES);
+// Gate-Out step label (same for Sales and Purchase).
+export const stageLabel = (stage, sub) =>
+  sub === 'purchase' && stage === 'FINAL_DONE' ? 'Material Receipt (GRN)'
+    : sub === 'purchase' && stage === 'CLEARED' ? 'Gate-Out'
+    : STAGES[stage].label;
 
 /**
  * Bring a purchase advice in line with the purchase flow: older records (and seed data
@@ -160,7 +170,18 @@ export const stageLabel = (stage, sub) => (sub === 'purchase' && stage === 'FINA
  * data. Those move to Gate-Out pending with a GRN record built from the weighment.
  */
 export function normalizeAdvice(a) {
-  if (a.type !== 'purchase') return a; // sales DOC_OK leftovers are handled by issueLegacyGatePasses
+  if (a.type === 'sales') {
+    // Before this flow was simplified, Billing, Document Verification and Security
+    // Clearance were separate steps. Present those records at the matching new step.
+    // GATEPASS = gate pass pending; an old GATEPASS record that already has its gate pass is at Gate-Out.
+    // A truck at Gate-Out without a gate pass (billed before the Gate Pass step existed) goes to Gate Pass first.
+    const hasPass = !!a.dispatch?.gatePassNo;
+    const stage = a.stage === 'BILLED' ? 'FINAL_DONE'
+      : a.stage === 'GATEPASS' ? (hasPass ? 'CLEARED' : 'GATEPASS')
+      : a.stage === 'DOC_OK' || a.stage === 'CLEARED' ? (hasPass ? 'CLEARED' : 'GATEPASS')
+      : a.stage;
+    return stage === a.stage ? a : { ...a, stage };
+  }
   const { billing, docVerify, dispatch, clearance, ...rest } = a;
   const stage = PURCHASE_SKIP.includes(a.stage) ? 'CLEARED' : a.stage;
   let grn = a.grn;
@@ -176,22 +197,6 @@ export function normalizeAdvice(a) {
 }
 // All stages strictly after `stage` – used to keep a completed step's History tab
 // visible no matter how far the truck has since moved along the chain.
-// Next Gate Pass / Bilty numbers – one running series over every truck that already has one.
-export const nextDispatchNos = (advices) => {
-  const y = new Date().getFullYear();
-  const seq = String(advices.filter((x) => x.dispatch).length + 1).padStart(4, '0');
-  return { gatePassNo: `GP-${y}-${seq}`, biltyNo: `LR-${y}-${seq}` };
-};
-// Sales trucks saved at DOC_OK (when Gate Pass was its own step) get their gate pass now,
-// issued by whoever verified the documents, and move on to Security Clearance.
-export const issueLegacyGatePasses = (advices) =>
-  advices.reduce((out, a, i) => {
-    if (a.type !== 'sales' || a.stage !== 'DOC_OK') return [...out, a];
-    const nos = nextDispatchNos([...out, ...advices.slice(i + 1)]);
-    const time = a.docVerify?.time || new Date().toISOString();
-    return [...out, { ...a, stage: 'GATEPASS', dispatch: { remark: '', time, by: a.docVerify?.by || '', ...nos } }];
-  }, []);
-
 // ═══ TAT (turn-around time) – set in Master → TAT Settings ═══
 // After the final weighment the truck must leave the plant within `exitMin` minutes.
 // If it is late, it must be weighed again before Gate-Out; every re-weighment restarts the clock.
@@ -227,7 +232,7 @@ export const TAT_FROM = { prev: 'Previous stage completed', advice: 'Advice crea
 
 /**
  * Truck steps a TAT rule can be set on, in order: when the step's clock starts (`from` = the previous
- * step's time) and when it is done. Purchase has GRN instead of Billing / Doc Verification / Clearance.
+ * step's time) and when it is done. Purchase has GRN; Sales combines invoice and document verification.
  */
 const STEP_TIMES = {
   gatein: { from: (a) => a.date, done: (a) => a.gateIn?.time },
@@ -235,10 +240,9 @@ const STEP_TIMES = {
   loading: { from: (a) => a.tare?.time, done: (a) => a.loading?.end },
   weighout: { from: (a) => a.loading?.end, done: (a) => a.final?.time },
   billing: { from: (a) => a.final?.time, done: (a) => a.billing?.time },
-  docverify: { from: (a) => a.billing?.time, done: (a) => a.docVerify?.time },
-  clearance: { from: (a) => a.docVerify?.time || a.dispatch?.time, done: (a) => a.clearance?.time },
   grn: { from: (a) => a.final?.time, done: (a) => a.grn?.time },
-  gateout: { from: (a) => (a.type === 'purchase' ? a.grn?.time : a.clearance?.time), done: (a) => a.gateOut?.time },
+  gatepass: { from: (a) => a.billing?.time, done: (a) => a.dispatch?.time },
+  gateout: { from: (a) => (a.type === 'purchase' ? a.grn?.time : a.dispatch?.time || a.billing?.time), done: (a) => a.gateOut?.time },
 };
 export const tatSteps = (sub) => modulesFor(sub).filter((m) => STEP_TIMES[m.key]);
 
@@ -326,12 +330,27 @@ export function stepTat(a, settings, module, now = Date.now()) {
   };
 }
 
+/** Unit (MT, Kg, Nos…) of an advice / order line, from Master → Products (matched by item, size and grade). '' if unknown. */
+export const unitOf = (masterItems, line) => {
+  const nm = (v) => String(v || '').trim().toLowerCase();
+  const byName = (masterItems || []).filter((m) => nm(m.name) === nm(line?.desc));
+  const m = byName.find((x) => nm(x.size) === nm(line?.size) && nm(x.grade) === nm(line?.grade))
+    || byName.find((x) => nm(x.size) === nm(line?.size))
+    || byName[0];
+  return m?.uom || '';
+};
+/** One unit for a whole list of lines when they all share it (for totals); '' otherwise. */
+export const commonUnit = (masterItems, lines) => {
+  const us = [...new Set((lines || []).map((l) => unitOf(masterItems, l)).filter(Boolean))];
+  return us.length === 1 ? us[0] : '';
+};
+
 export const afterStage = (stage) => STAGE_ORDER.slice(STAGE_ORDER.indexOf(stage) + 1);
 
 // Which page/module acts on a truck at each stage (purchase: GRN after final weighment).
 export const STAGE_MODULE = {
   CREATED: 'gatein', GATED_IN: 'weighin', TARE_DONE: 'loading', LOADED: 'weighout', FINAL_DONE: 'billing',
-  BILLED: 'docverify', DOC_OK: 'docverify', GATEPASS: 'clearance', CLEARED: 'gateout',
+  BILLED: 'billing', DOC_OK: 'gateout', GATEPASS: 'gatepass', CLEARED: 'gateout',
 };
 export const moduleAt = (stage, sub) => (sub === 'purchase' && stage === 'FINAL_DONE' ? 'grn' : STAGE_MODULE[stage]);
 // How many trucks of this subsystem are waiting on a module right now (sidebar badge).
@@ -368,6 +387,22 @@ export function orderProgress(o, advices) {
 }
 
 
+/** Ordered vs. advised vs. received quantity of a Purchase Order (advices are linked by orderRef = PO no.). Received = GRN quantity. */
+export function poProgress(o, advices) {
+  const linked = o.po?.no ? advices.filter((a) => a.type === 'purchase' && a.orderRef === o.po.no) : [];
+  const plan = (a) => a.items.reduce((s, i) => s + Number(i.planQty || 0), 0);
+  const r = (n) => Math.round(n * 100) / 100;
+  const ordered = r(o.items.reduce((s, i) => s + Number(i.qty || 0), 0));
+  const planned = r(linked.reduce((s, a) => s + plan(a), 0));
+  const received = r(linked.filter((a) => a.grn).reduce((s, a) => s + Number(a.grn.netQty ?? a.grn.invoiceQty ?? plan(a)), 0));
+  const status =
+    received >= ordered && ordered > 0 ? 'Completed'
+      : received > 0 ? 'Partly Received'
+      : planned >= ordered && ordered > 0 ? 'Fully Planned'
+      : planned > 0 ? 'Partly Planned' : 'Open';
+  return { ordered, planned, received, status, advices: linked };
+}
+
 // ═══ Sales & Purchase masters (Master → Products, Vendors, Payment Terms, UOM) ═══
 // Fields follow the Botivate Master System documentation (Products, UOM, Vendors, Payment Terms).
 
@@ -377,9 +412,9 @@ export const blankUom = () => ({ name: '', abbr: '', description: '' });
 // ── Parties (doc "Vendors"): Name, Address, Mobile (10 digits), Contact Name, GST (15), PAN (10), email, state, TDS, contact persons ──
 // Only two types: 'Sales' = our customers, 'Purchase' = our suppliers.
 export const VENDOR_TYPES = ['Sales', 'Purchase'];
-export const PARTY_LABEL = { Sales: 'Customer', Purchase: 'Supplier' };
+export const PARTY_LABEL = { Sales: 'Sales', Purchase: 'Purchase', Transport: 'Transport' };
 export const blankVendor = (type = 'Purchase') => ({
-  type, name: '', address: '', mobile: '', contactName: '', gst: '', pan: '', email: '', state: '', tds: 'No', contacts: [],
+  type, name: '', address: '', mobile: '', contactName: '', gst: '', email: '', state: '', district: '', tds: 'No', contacts: [],
 });
 // Doc rules: Mobile 10 digits, GST 15 chars, PAN 10 chars, valid email.
 export const vendorErrors = (v) => {
@@ -387,7 +422,6 @@ export const vendorErrors = (v) => {
   if (!v.name.trim()) e.name = 'Name is required';
   if (v.mobile && !/^\d{10}$/.test(v.mobile)) e.mobile = 'Mobile must be 10 digits';
   if (v.gst && v.gst.trim().length !== 15) e.gst = 'GST must be 15 characters';
-  if (v.pan && v.pan.trim().length !== 10) e.pan = 'PAN must be 10 characters';
   if (v.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email)) e.email = 'Enter a valid email';
   return e;
 };

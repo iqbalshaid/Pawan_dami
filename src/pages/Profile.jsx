@@ -236,13 +236,20 @@ function Users() {
       <div className="card">
         {rows.length === 0 ? <Empty text="No users found." /> : (
           <table className="tbl users-tbl">
-            <thead><tr><th>User</th><th>Department</th><th>Shift</th><th>Status</th><th>Password</th><th>Role</th><th>Joined</th><th /></tr></thead>
+            <thead><tr><th>Action</th><th>User</th><th>Department</th><th>Shift</th><th>Password</th><th>Role</th><th>Joined</th><th>Status</th></tr></thead>
             <tbody>
               {rows.map((u) => {
                 const can = canManage(user, u);
                 const off = u.active === false;
                 return (
                   <tr key={u.id} className={off ? 'row-off' : ''}>
+                    <td className="icon-acts">
+                      <button className="i-btn" title="Activity" onClick={() => setActFor(u.id)}><I n="activity" /></button>
+                      <button className="i-btn" title={can ? 'Edit' : 'Only a higher role can edit this user'} disabled={!can} onClick={() => setEdit(u.id)}><I n="edit" /></button>
+                      <button className="i-btn" title={can ? 'Reset password' : ''} disabled={!can} onClick={() => setResetFor(u.id)}><I n="key" /></button>
+                      <button className={`i-btn ${off ? 'ok' : ''}`} title={can ? (off ? 'Activate' : 'Deactivate') : ''} disabled={!can} onClick={() => updateUser(u.id, { active: off })}><I n={off ? 'shieldCheck' : 'shieldOff'} /></button>
+                      <button className="i-btn danger" title={can ? 'Delete' : ''} disabled={!can} onClick={() => setDelFor(u.id)}><I n="trash" /></button>
+                    </td>
                     <td>
                       <div className="u-cell">
                         <span className="avatar">{initial(u)}</span>
@@ -256,17 +263,10 @@ function Users() {
                     </td>
                     <td>{deptName(u.dept) || '—'}</td>
                     <td>{u.shift?.name ? <><b>{u.shift.name}</b>{u.shift.from && <small className="block muted">{fmtTime(u.shift.from)} – {fmtTime(u.shift.to)}</small>}</> : '—'}</td>
-                    <td>{off ? <span className="badge red">Inactive</span> : <span className="badge green">Active</span>}</td>
                     <td>{u.mustChange ? <span className="badge amber" title="Set by admin – user must change it at next login">Temp Password</span> : <span className="badge green">Set</span>}</td>
                     <td><RoleBadge role={u.role} /></td>
                     <td>{fmtDay(u.createdAt)}</td>
-                    <td className="icon-acts">
-                      <button className="i-btn" title="Activity" onClick={() => setActFor(u.id)}><I n="activity" /></button>
-                      <button className="i-btn" title={can ? 'Edit' : 'Only a higher role can edit this user'} disabled={!can} onClick={() => setEdit(u.id)}><I n="edit" /></button>
-                      <button className="i-btn" title={can ? 'Reset password' : ''} disabled={!can} onClick={() => setResetFor(u.id)}><I n="key" /></button>
-                      <button className={`i-btn ${off ? 'ok' : ''}`} title={can ? (off ? 'Activate' : 'Deactivate') : ''} disabled={!can} onClick={() => updateUser(u.id, { active: off })}><I n={off ? 'shieldCheck' : 'shieldOff'} /></button>
-                      <button className="i-btn danger" title={can ? 'Delete' : ''} disabled={!can} onClick={() => setDelFor(u.id)}><I n="trash" /></button>
-                    </td>
+                    <td>{off ? <span className="badge red">Inactive</span> : <span className="badge green">Active</span>}</td>
                   </tr>
                 );
               })}
@@ -407,8 +407,8 @@ function DeleteModal({ target, onClose }) {
 
 // What this user has done: their sign-in info plus the truck steps recorded under their name.
 const STEPS = [
-  ['gateIn', 'Gate-In verification'], ['tare', '1st weighment'], ['loading', 'Loading / unloading'], ['final', 'Final weighment'],
-  ['billing', 'Billing'], ['docVerify', 'Document verification'], ['clearance', 'Security clearance'], ['grn', 'Material receipt (GRN)'], ['accounts', 'Accounts & Finance'], ['gateOut', 'Gate-Out'],
+  ['gateIn', 'Gate-In verification'], ['tare', 'First weighment'], ['loading', 'Loading / unloading'], ['final', 'Final weighment'],
+  ['billing', 'Invoice & document verification'], ['grn', 'Material receipt (GRN)'], ['accounts', 'Accounts & Finance'], ['dispatch', 'Gate pass'], ['gateOut', 'Gate-Out'],
 ];
 function ActivityModal({ target, onClose }) {
   const { state } = useStore();
