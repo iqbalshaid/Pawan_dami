@@ -80,7 +80,7 @@ export function LoadingScreen() {
     <div className="login-wrap">
       <div className="login-card" style={{ alignItems: 'center' }}>
         <img src="/logo.jpg" alt="Pawan Putra Tubes" className="login-logo" />
-        <p className="muted" style={{ margin: 0 }}>Loading…</p>
+        <div className="page-loading" role="status" aria-label="Loading" style={{ minHeight: 0, padding: 0 }}><span /></div>
       </div>
     </div>
   );

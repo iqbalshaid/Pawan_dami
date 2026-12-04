@@ -177,7 +177,7 @@ export default function App() {
       <main className="main">
         {syncError && <div className="alert danger sync-err" onClick={clearSyncError} title="Click to close">{syncError}</div>}
         {want.page && page.key !== wantKey || (want.page && !page.ready)
-          ? <div className="page-loading"><span />Loading…</div>
+          ? <div className="page-loading" role="status" aria-label="Loading"><span /></div>
           : (
         <Routes>
           <Route path="/" element={<MenuGuard k="dashboard"><Dashboard /></MenuGuard>} />
