@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useStore } from '../store.jsx';
 import { MENU_PAGES, SUBSYSTEMS, modulesFor, nameOf } from '../data.js';
 import { MIN_PW, ROLE_LABEL, isAdminUser, rolesFor } from '../components/auth.js';
+import { ShiftModal } from './MasterPages.jsx';
 
 /*
  * Profile → Create User (Add New User).
@@ -61,18 +62,13 @@ export default function CreateUser({ onClose }) {
   };
   // shifts are a Master (Master → Company Shifts, saved in the app settings), so a new one added here stays for everybody
   const shifts = state.settings?.shifts || [];
-  const [newShift, setNewShift] = useState(null); // null = closed
-  const addShift = () => {
-    if (!newShift?.name.trim() || !newShift.from || !newShift.to) return;
-    const name = newShift.name.trim();
-    const same = shifts.find((x) => x.name.toLowerCase() === name.toLowerCase());
-    if (same) set('shift', same.id);
-    else {
-      const s = { id: `sh${Date.now()}`, name, from: newShift.from, to: newShift.to };
-      saveSettings({ shifts: [...shifts, s] });
-      set('shift', s.id);
-    }
-    setNewShift(null);
+  const [shiftForm, setShiftForm] = useState(false); // the same Add Shift form as Master → Company Shifts
+  const addShift = (data) => {
+    const same = shifts.find((x) => x.name.toLowerCase() === data.name.toLowerCase());
+    if (same) return set('shift', same.id);
+    const s = { id: `sh${Date.now()}`, ...data };
+    saveSettings({ shifts: [...shifts, s] });
+    set('shift', s.id);
   };
   const fmtShift = (s) => `${s.name}${s.from && s.to ? ` (${s.from} – ${s.to})` : ''}`;
 
@@ -199,16 +195,9 @@ export default function CreateUser({ onClose }) {
               <option value="">Select shift</option>
               {shifts.map((s) => <option key={s.id} value={s.id}>{fmtShift(s)}</option>)}
             </select>
-            <button type="button" className="cu-plus" title="Add shift" onClick={() => setNewShift(newShift ? null : { name: '', from: '', to: '' })}>+</button>
+            <button type="button" className="cu-plus" title="Add shift" onClick={() => setShiftForm(true)}>+</button>
           </div>
-          {newShift && (
-            <div className="cu-inline">
-              <input className="cu-in" autoFocus placeholder="Morning / Night / General" value={newShift.name} onChange={(e) => setNewShift({ ...newShift, name: e.target.value })} />
-              <input className="cu-in" type="time" value={newShift.from} onChange={(e) => setNewShift({ ...newShift, from: e.target.value })} />
-              <input className="cu-in" type="time" value={newShift.to} onChange={(e) => setNewShift({ ...newShift, to: e.target.value })} />
-              <button type="button" className="btn primary" onClick={addShift} disabled={!newShift.name.trim() || !newShift.from || !newShift.to}>Add</button>
-            </div>
-          )}
+          {shiftForm && <ShiftModal shift={null} list={shifts} onSave={addShift} onClose={() => setShiftForm(false)} />}
         </div>
       </div>
 

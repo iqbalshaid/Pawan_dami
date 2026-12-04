@@ -402,7 +402,7 @@ export function ShiftsPage() {
   );
 }
 
-function ShiftModal({ shift, list, onClose, onSave }) {
+export function ShiftModal({ shift, list, onClose, onSave }) {
   const [f, setF] = useState({ name: shift?.name || '', from: shift?.from || '', to: shift?.to || '' });
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
   const dup = list.some((s) => s.id !== shift?.id && lc(s.name) === lc(f.name));
