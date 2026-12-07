@@ -26,6 +26,9 @@ export const plannedTotal = (a) => a.items.reduce((s, i) => s + Number(i.planQty
 // extra items added there have planQty 0). Before that it is the plan.
 export const hasLoadQty = (a) => a.items.some((i) => i.loadQty != null);
 export const loadedTotal = (a) => Math.round(a.items.reduce((s, i) => s + Number(i.loadQty ?? i.planQty ?? 0), 0) * 1000) / 1000;
+// Material and Size as two separate table columns (row N of one matches row N of the other)
+export const materialNames = (a) => a.items.map((i) => i.desc).filter(Boolean).join(', ') || '—';
+export const materialSizes = (a) => a.items.map((i) => i.size || '—').join(', ') || '—';
 export const materialText = (a) =>
   a.items.length ? a.items.map((i) => `${i.desc} ${i.size}`.trim()).join(', ') : '—';
 
@@ -39,12 +42,14 @@ export function Badge({ a }) {
   return <span className={`badge ${s.tone}`}>{statusText(a)}</span>;
 }
 
-export function Modal({ title, sub, onClose, children, wide, footer, className = '' }) {
+// `icon` (optional) = a node shown in a tinted box before the title
+export function Modal({ title, sub, icon, onClose, children, wide, footer, className = '' }) {
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className={`modal ${wide ? 'wide' : ''} ${className}`}>
         <div className={`modal-head${sub ? ' has-sub' : ''}`}>
-          <div><h3>{title}</h3>{sub && <p className="modal-sub">{sub}</p>}</div>
+          {icon && <span className="modal-ic">{icon}</span>}
+          <div style={icon ? { flex: 1 } : undefined}><h3>{title}</h3>{sub && <p className="modal-sub">{sub}</p>}</div>
           <button className="icon-btn" onClick={onClose} aria-label="Close">✕</button>
         </div>
         <div className="modal-body">{children}</div>
@@ -166,12 +171,12 @@ export function AdviceSummary({ a, compact, hideItems }) {
       {!hideItems && <>
       <h4>Material to {act === 'Loading' ? 'load' : 'unload'}</h4>
       <table className="tbl mini">
-        <thead><tr><th>Item</th><th>Size</th><th>Grade</th><th>Req</th><th>Plan</th>{hasLoadQty(a) && <th>{act === 'Loading' ? 'Loaded' : 'Unloaded'}</th>}</tr></thead>
+        <thead><tr><th>Item</th><th>Size</th><th>Unit</th><th>Req</th><th>Plan</th>{hasLoadQty(a) && <th>{act === 'Loading' ? 'Loaded' : 'Unloaded'}</th>}</tr></thead>
         <tbody>
           {a.items.map((i, x) => (
             <tr key={x}>
-              <td>{i.desc}{i.extra && <span className="badge amber" style={{ marginLeft: 6 }}>Extra</span>}</td><td>{i.size}</td><td>{i.grade}</td><td>{i.reqQty} {u(i)}</td><td>{i.planQty} {u(i)}</td>
-              {hasLoadQty(a) && <td className={Number(i.loadQty) !== Number(i.planQty) ? 'tone-amber' : ''}><b>{i.loadQty ?? i.planQty} {u(i)}</b></td>}
+              <td>{i.desc}{i.extra && <span className="badge amber" style={{ marginLeft: 6 }}>Extra</span>}</td><td>{i.size}</td><td>{u(i)}</td><td>{i.reqQty}</td><td>{i.planQty}</td>
+              {hasLoadQty(a) && <td className={Number(i.loadQty) !== Number(i.planQty) ? 'tone-amber' : ''}><b>{i.loadQty ?? i.planQty}</b></td>}
             </tr>
           ))}
         </tbody>

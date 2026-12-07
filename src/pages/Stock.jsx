@@ -9,7 +9,7 @@ import { usePaged } from '../components/Pager.jsx';
 
 // Inventory import format. "Current Stock" = physical stock today; the product's Opening Qty is worked back
 // from it (Current Stock − received + dispatched) so In Stock on this page shows exactly that number.
-const IMPORT_COLS = ['SKU', 'Name', 'Size', 'Grade', 'Item Type', 'Unit', 'Current Stock', 'MOQ', 'Safety Stock', 'Max Level', 'Location'];
+const IMPORT_COLS = ['SKU', 'Name', 'Size', 'Item Type', 'Unit', 'Current Stock', 'MOQ', 'Safety Stock', 'Max Level', 'Location'];
 const r3 = (v) => Math.round(v * 1000) / 1000;
 
 /**
@@ -46,9 +46,9 @@ export function planImport(rows, use, state) {
 
     const base = found ? { ...blankItem(), ...found } : { ...blankItem(), use, category: use === 'purchase' ? 'Raw Material' : 'Finished Goods' };
     const next = { ...base };
-    ['Name', 'Size', 'Grade', 'Location'].forEach((col) => {
+    ['Name', 'Size', 'Location'].forEach((col) => {
       const v = String(r[col] ?? '').trim();
-      if (v) next[{ Name: 'name', Size: 'size', Grade: 'grade', Location: 'location' }[col]] = v;
+      if (v) next[{ Name: 'name', Size: 'size', Location: 'location' }[col]] = v;
     });
     if (category) next.category = category;
     if (uom) next.uom = uom;
@@ -112,7 +112,7 @@ export default function StockPage({ kind = 'purchase' }) {
     .map((x) => ({ ...x, s: stock(x), band: bandOf(stock(x).inStock, x.maxStock) }));
   const rows = mine
     .filter((x) => !band || x.band === band)
-    .filter((x) => !q || [x.code, x.name, x.size, x.grade].join(' ').toLowerCase().includes(q.toLowerCase()));
+    .filter((x) => !q || [x.code, x.name, x.size].join(' ').toLowerCase().includes(q.toLowerCase()));
   const { shown, pager } = usePaged(rows);
   const totalValue = mine.reduce((t, x) => t + Math.max(0, x.s.inStock) * (Number(x.rate) || 0), 0);
 
@@ -143,7 +143,7 @@ export default function StockPage({ kind = 'purchase' }) {
   // Format = every product of this list with today's stock, ready to edit and upload back.
   const downloadFormat = () => {
     const all = (state.items || []).filter((x) => x.use === kind && x.kind !== 'service');
-    const data = all.map((x) => [x.code, x.name, x.size, x.grade, x.category, x.uom, stock(x).inStock, x.moq ?? '', x.minStock ?? '', x.maxStock ?? '', x.location || '']);
+    const data = all.map((x) => [x.code, x.name, x.size, x.category, x.uom, stock(x).inStock, x.moq ?? '', x.minStock ?? '', x.maxStock ?? '', x.location || '']);
     downloadCsv(`inventory-import-${kind}.csv`, IMPORT_COLS, data);
   };
 

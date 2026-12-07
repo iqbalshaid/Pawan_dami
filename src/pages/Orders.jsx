@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import Ico from '../components/Icon.jsx';
 import { useStore } from '../store.jsx';
-import { INDENT_STATUS, lineIsItem, orderProgress, termsText } from '../data.js';
-import { Empty, Field, Modal, PageHead, fileToDataUrl } from '../components/ui.jsx';
+import { INDENT_STATUS, lineIsItem, orderProgress, poProgress, termsText, unitOf } from '../data.js';
+import { Badge, Empty, Field, Modal, PageHead, fileToDataUrl } from '../components/ui.jsx';
 import Combo from '../components/Combo.jsx';
-import { VendorModal } from './MasterPages.jsx';
+import PartyCard from '../components/PartyCard.jsx';
+import { UomModal, VendorModal } from './MasterPages.jsx';
+import { ItemModal } from './ItemMaster.jsx';
 import DataTable from '../components/DataTable.jsx';
 import ModalFooter from '../components/ModalFooter.jsx';
 import Tabs from '../components/Tabs.jsx';
@@ -18,6 +20,9 @@ export const OrderPage = () => <SalesOrderPage />;
 
 const qtyOf = (o) => o.items.reduce((s, i) => s + Number(i.qty || 0), 0);
 const itemsText = (o) => o.items.map((i) => `${i.desc} ${i.size}`.trim()).join(', ') || '—';
+// item names and their sizes as two separate columns (same order, so row N of one matches row N of the other)
+const namesText = (o) => o.items.map((i) => i.desc).filter(Boolean).join(', ') || '—';
+const sizesText = (o) => o.items.map((i) => i.size || '—').join(', ') || '—';
 const today = () => new Date().toISOString().slice(0, 10);
 
 // Shared list cells / buttons of the order and indent tables
@@ -141,10 +146,10 @@ const SO_FORMAT = {
 const INDENT_FORMAT = {
   filename: 'purchase-indents-format.csv',
   required: ['Indent Ref', 'Department', 'Required By', 'Item', 'Qty'],
-  headers: ['Indent Ref', 'Date', 'Department', 'Required By', 'Priority (Normal/Urgent)', 'Purpose', 'Suggested Supplier', 'Item', 'Size', 'Grade', 'Qty'],
+  headers: ['Indent Ref', 'Date', 'Department', 'Required By', 'Priority (Normal/Urgent)', 'Purpose', 'Item', 'Size', 'Unit', 'Qty'],
   sample: [
-    ['1', '18-11-2026', 'Production', '25-11-2026', 'Normal', 'Tube mill – next week plan', 'Godawari Ispat Ltd', 'HR Coil', '2.5 mm x 1250 mm', 'IS 10748', '50'],
-    ['1', '', '', '', '', '', '', 'MS Packing Strap', '32 mm', '', '1'],
+    ['1', '18-11-2026', 'Production', '25-11-2026', 'Normal', 'Tube mill – next week plan', 'HR Coil', '2.5 mm x 1250 mm', 'MT', '50'],
+    ['1', '', '', '', '', '', 'MS Packing Strap', '32 mm', 'Nos', '1'],
   ],
 };
 
@@ -179,7 +184,7 @@ export function OrderApprovalPage() {
           <ExportButtons
             title={`Order Approval – ${tab.label}`} filename={`order-approval-${tab.key}`} rows={rows}
             columns={[
-              ['SO No.', (o) => o.no], ['Date', (o) => fmtDate(o.date)], ['Customer', (o) => o.party], ['Material', itemsText], ['Qty', qtyOf],
+              ['SO No.', (o) => o.no], ['Date', (o) => fmtDate(o.date)], ['Customer', (o) => o.party], ['Material', namesText], ['Size', sizesText], ['Qty', qtyOf],
               ['Value (Rs.)', (o) => Math.round(o.items.reduce((s, i) => s + i.qty * i.rate, 0))], ['Payment Terms', (o) => o.paymentTerms],
               ['Created By', (o) => o.by], ['Status', (o) => soStatus(o, orderProgress(o, state.advices))[0]],
             ]}
@@ -193,7 +198,8 @@ export function OrderApprovalPage() {
           columns={[
             ['SO No.', noCell],
             ['Customer', (o) => o.party],
-            ['Material', itemsText, 'clip'],
+            ['Material', namesText, 'clip'],
+            ['Size', sizesText, 'clip'],
             ['Qty', (o) => `${qtyOf(o)}`],
             ['Value', (o) => inr(o.items.reduce((s, i) => s + i.qty * i.rate, 0))],
             ['Created By', (o) => o.by],
@@ -287,7 +293,7 @@ function SalesOrderPage() {
             <ExportButtons
               title="Sales Orders" filename="sales-orders" rows={rows}
               columns={[
-                ['SO No.', (o) => o.no], ['Date', (o) => fmtDate(o.date)], ['Customer', (o) => o.party], ['Material', itemsText],
+                ['SO No.', (o) => o.no], ['Date', (o) => fmtDate(o.date)], ['Customer', (o) => o.party], ['Material', namesText], ['Size', sizesText],
                 ['Order Qty', (o) => orderProgress(o, state.advices).ordered], ['Advice Qty', (o) => orderProgress(o, state.advices).planned],
                 ['Dispatched', (o) => orderProgress(o, state.advices).dispatched], ['Delivery Date', (o) => fmtDate(o.deliveryDate)],
                 ['Customer PO / Ref', (o) => o.custRef], ['PO Value with GST', (o) => o.poValue || ''], ['Sales Person', (o) => o.salesPerson], ['Status', (o) => soStatus(o, orderProgress(o, state.advices))[0]],
@@ -318,7 +324,8 @@ function SalesOrderPage() {
           columns={[
             ['SO No.', noCell],
             ['Customer', (o) => o.party],
-            ['Material', itemsText, 'clip'],
+            ['Material', namesText, 'clip'],
+            ['Size', sizesText, 'clip'],
             ['Order Qty', (o) => `${o.p.ordered}`],
             ['Advice Qty', (o) => `${o.p.planned}`],
             ['Dispatched', (o) => `${o.p.dispatched}`],
@@ -344,14 +351,20 @@ function SalesOrderPage() {
 function SalesOrderView({ o, onClose, approve, hidePay }) {
   const { state, updateOrder, user } = useStore();
   const [remark, setRemark] = useState('');
+  const [decision, setDecision] = useState(''); // '' | 'approve' | 'reject'
   const p = orderProgress(o, state.advices);
   const basic = o.items.reduce((s, i) => s + Number(i.qty || 0) * Number(i.rate || 0), 0);
   const approving = approve && o.status === 'pending';
-  const decide = (status) => { updateOrder(o.id, { status, approval: { by: user.name, time: new Date().toISOString(), remark } }); onClose(); };
+  const decide = () => {
+    updateOrder(o.id, { status: decision === 'approve' ? 'approved' : 'rejected', approval: { by: user.name, time: new Date().toISOString(), remark: remark.trim() } });
+    onClose();
+  };
   return (
     <Modal title={`${o.no} – Sales Order`} wide onClose={onClose}
       footer={approving ? (
-        <><button className="btn danger" onClick={() => decide('rejected')}><Ico name="reject" />Reject</button><button className="btn primary" onClick={() => decide('approved')}><Ico name="approve" />Approve</button></>
+        <button className={`btn ${decision === 'reject' ? 'danger' : 'primary'}`} disabled={!decision || (decision === 'reject' && !remark.trim())} onClick={decide}>
+          <Ico name={decision === 'reject' ? 'reject' : 'approve'} />Submit{decision ? ` (${decision === 'approve' ? 'Approve' : 'Reject'})` : ''}
+        </button>
       ) : null}>
       <div className="grid2">
         <Row k="Order Date" v={fmtDate(o.date)} />
@@ -371,10 +384,10 @@ function SalesOrderView({ o, onClose, approve, hidePay }) {
       </div>
       <h4>Items</h4>
       <table className="tbl mini">
-        <thead><tr><th>Item</th><th>Size</th><th>Grade</th><th>Qty</th><th>Rate (₹)</th><th>Amount</th></tr></thead>
+        <thead><tr><th>Item</th><th>Size</th><th>Unit</th><th>Qty</th><th>Rate (₹)</th><th>Amount</th></tr></thead>
         <tbody>
           {o.items.map((i, x) => (
-            <tr key={x}><td>{i.desc}</td><td>{i.size}</td><td>{i.grade}</td><td>{i.qty}</td><td>{Number(i.rate || 0).toLocaleString('en-IN')}</td><td>{inr(i.qty * i.rate)}</td></tr>
+            <tr key={x}><td>{i.desc}</td><td>{i.size}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{i.qty}</td><td>{Number(i.rate || 0).toLocaleString('en-IN')}</td><td>{inr(i.qty * i.rate)}</td></tr>
           ))}
           <tr><td colSpan={3}><b>Total (before GST / freight)</b></td><td><b>{qtyOf(o)}</b></td><td /><td><b>{inr(basic)}</b></td></tr>
         </tbody>
@@ -385,9 +398,19 @@ function SalesOrderView({ o, onClose, approve, hidePay }) {
           {o.status === 'rejected' ? 'Rejected' : 'Approved'} by <b>{o.approval.by}</b> · {fmtDT(o.approval.time)}{o.approval.remark ? ` – “${o.approval.remark}”` : ''}
         </div>
       )}
+      {o.approval?.vendor && (<><h4>Vendor</h4><VendorCard name={o.approval.vendor} /></>)}
       {approving && (
         <div className="form-grid">
-          <Field label="Approval / rejection remark" span={2}><input value={remark} onChange={(e) => setRemark(e.target.value)} placeholder="e.g. Rate is fine / dispatch after advance is received" /></Field>
+          <Field label="Approve / Reject *">
+            <select value={decision} onChange={(e) => setDecision(e.target.value)}>
+              <option value="">— Select —</option>
+              <option value="approve">Approve</option>
+              <option value="reject">Reject</option>
+            </select>
+          </Field>
+          <Field label={decision === 'reject' ? 'Reason for rejection *' : 'Approval remark'}>
+            <input value={remark} onChange={(e) => setRemark(e.target.value)} placeholder={decision === 'reject' ? 'e.g. Rate too low' : 'e.g. Rate is fine / dispatch after advance is received'} />
+          </Field>
         </div>
       )}
       <h4>Advices against this order</h4>
@@ -425,7 +448,6 @@ function SalesOrderForm({ onClose, order }) {
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
   const nest = (k, v) => setF((s) => ({ ...s, billingInfo: { ...s.billingInfo, [k]: v } }));
   // picking a customer from Master → Vendors fills the billing / delivery details it already has (never over what was typed)
-  const custInfo = (state.vendors || []).find((x) => x.type === 'Sales' && x.name.trim().toLowerCase() === (f.party || '').trim().toLowerCase());
   const pickCustomer = (name) => setF((s) => {
     const v = (state.vendors || []).find((x) => x.type === 'Sales' && x.name.trim().toLowerCase() === name.trim().toLowerCase());
     if (!v) return { ...s, party: name };
@@ -483,14 +505,7 @@ function SalesOrderForm({ onClose, order }) {
             <button type="button" className="so-plus" title="Add a new customer" onClick={() => setAddingCust(true)}><Ico name="add" /></button>
           </div>
         </Field>
-        {custInfo && (
-          <div className="so-cust" style={{ gridColumn: '1 / -1' }}>
-            {[['Contact Person', custInfo.contactName], ['Mobile Number', custInfo.mobile], ['GST Number', custInfo.gst], ['Email', custInfo.email]].map(([k, v]) => (
-              <div key={k}><small>{k}</small><b>{v || '—'}</b></div>
-            ))}
-            <div className="wide"><small>Address</small><b>{[custInfo.address, custInfo.district, custInfo.state].filter(Boolean).join(', ') || '—'}</b></div>
-          </div>
-        )}
+        <PartyCard name={f.party} type="Sales" />
         {I('Sales Person', f.salesPerson, (v) => set('salesPerson', v), { options: people })}
         {I('Customer Requested Delivery Date', f.deliveryDate, (v) => set('deliveryDate', v), { type: 'date' })}
         <Field label="Transport Type">
@@ -548,7 +563,7 @@ export const PoPage = () => (
     subtitle="Create a PO for an approved indent (supplier, rate, EX/FOR). Once the PO is created, it can be selected in an Unloading Advice."
     tabs={[
       { key: 'pending', label: 'PO Pending', statuses: ['approved'], pending: true },
-      { key: 'done', label: 'PO Created', statuses: ['po'] },
+      { key: 'done', label: 'PO History', statuses: ['po'] },
     ]}
   />
 );
@@ -590,12 +605,12 @@ function IndentQueue({ title, subtitle, create, step, tabs }) {
                       errors: e,
                       data: {
                         date: date || today(), dept: String(r.Department || '').trim(), requiredBy: req || '', priority: pr === 'urgent' ? 'Urgent' : 'Normal',
-                        purpose: String(r.Purpose || '').trim(), suggestedSupplier: String(r['Suggested Supplier'] || '').trim(), by: user.name, status: 'pending',
+                        purpose: String(r.Purpose || '').trim(), by: user.name, status: 'pending',
                       },
                     };
                   }, (r) => ({
                     errors: lineErrors(r),
-                    data: { desc: String(r.Item || '').trim(), size: String(r.Size || '').trim(), grade: String(r.Grade || '').trim(), qty: Number(numCell(r['Qty'])) || 0 },
+                    data: { desc: String(r.Item || '').trim(), size: String(r.Size || '').trim(), uom: String(r.Unit || '').trim(), qty: Number(numCell(r['Qty'])) || 0 },
                   }));
                   if (orders.length) createOrders('purchase', orders);
                   setMsg(importMessage(orders.length, errors, 'Indent'));
@@ -606,8 +621,8 @@ function IndentQueue({ title, subtitle, create, step, tabs }) {
               title={`${title}${tab ? ` – ${tab.label}` : ''}`} filename={`purchase-${step || 'indent'}${tab ? `-${tab.key}` : ''}`} rows={rows}
               columns={[
                 ['Indent No.', (o) => o.no], ['Date', (o) => fmtDate(o.date)], ['Department', (o) => o.dept], ['Indented By', (o) => o.by],
-                ['Material', itemsText], ['Qty', qtyOf], ['Required By', (o) => fmtDate(o.requiredBy)], ['Priority', (o) => o.priority],
-                ['PO No.', (o) => o.po?.no], ['Supplier', (o) => o.po?.supplier || o.suggestedSupplier], ['Status', (o) => INDENT_STATUS[o.status].label],
+                ['Material', namesText], ['Size', sizesText], ['Qty', qtyOf], ['Required By', (o) => fmtDate(o.requiredBy)], ['Priority', (o) => o.priority],
+                ['PO No.', (o) => o.po?.no], ['Vendor', (o) => o.po?.supplier || o.approval?.vendor], ['Status', (o) => INDENT_STATUS[o.status].label],
               ]}
             />
             {create && can('purchase', 'indent', 'create') && <button className="btn primary" onClick={() => setCreating(true)}><Ico name="add" />Create Indent</button>}
@@ -623,12 +638,19 @@ function IndentQueue({ title, subtitle, create, step, tabs }) {
             ['Indent No.', noCell],
             ['Department', (o) => o.dept],
             ['Indented By', (o) => o.by],
-            ['Material', itemsText, 'clip'],
+            ['Material', namesText, 'clip'],
+            ['Size', sizesText, 'clip'],
             ['Qty', (o) => `${qtyOf(o)}`],
             ['Required By', (o) => fmtDate(o.requiredBy)],
             ['Priority', (o) => (o.priority === 'Urgent' ? <span className="badge amber">Urgent</span> : 'Normal')],
             ['PO No.', (o) => o.po?.no || <span className="muted">—</span>],
             ['Status', (o) => <IndentStatus o={o} />],
+            // PO tracking at a glance: received / ordered and the PO's progress
+            ['Received', (o) => {
+              if (!o.po) return <span className="muted">—</span>;
+              const p = poProgress(o, state.advices);
+              return <><b>{p.received}</b> / {p.ordered}<div><span className={`badge ${PO_TONE[p.status] || 'gray'}`}>{p.status}</span></div></>;
+            }],
             ['', (o) => (
               <>
                 <ViewBtn onClick={() => setView({ id: o.id, act: null })} />{' '}
@@ -639,9 +661,166 @@ function IndentQueue({ title, subtitle, create, step, tabs }) {
           ]}
         />
       </div>
-      {sel && <IndentView o={sel} act={view.act} onClose={() => setView(null)} />}
+      {sel && (view.act === 'indentapproval' && sel.status === 'pending'
+        ? <IndentReview o={sel} onClose={() => setView(null)} />
+        : <IndentView o={sel} act={view.act} onClose={() => setView(null)} />)}
       {creating && <IndentForm onClose={() => setCreating(false)} />}
       {editOrder && <IndentForm order={editOrder} onClose={() => setEditing(null)} />}
+    </>
+  );
+}
+
+const VENDOR_TYPES_PO = ['Regular', 'Three Party'];
+
+/**
+ * Indent Approval → "Group Review": one card per item of the indent, each with a tick box and an Approved Qty.
+ * Only ticked items get the decision; unticked ones stay Pending – they are moved into a new pending indent,
+ * so this indent carries just the decided items (and its approved qty is what the PO is made for).
+ */
+function IndentReview({ o, onClose }) {
+  const { state, updateOrder, createOrders, user } = useStore();
+  const products = (state.items || []).filter((x) => x.use === 'purchase');
+  const [rows, setRows] = useState(() => o.items.map((i) => ({ on: true, approvedQty: String(i.qty ?? '') })));
+  const [decision, setDecision] = useState('approve');
+  const [vendorType, setVendorType] = useState('Regular');
+  const [vendor, setVendor] = useState('');
+  const [remark, setRemark] = useState('');
+  const setRow = (x, patch) => setRows((s) => s.map((r, n) => (n === x ? { ...r, ...patch } : r)));
+  const picked = rows.filter((r) => r.on).length;
+  const approve = decision === 'approve';
+  const qtyOk = rows.every((r) => !r.on || !approve || Number(r.approvedQty) > 0);
+  const valid = picked > 0 && qtyOk && (!approve || vendor.trim());
+  const letter = (x) => (o.items.length > 1 ? `-${String.fromCharCode(65 + (x % 26))}` : '-A');
+  const unitOfLine = (i) => i.uom || unitOf(state.items, i) || '';
+
+  const submit = () => {
+    const status = approve ? 'approved' : 'rejected';
+    const decided = o.items.flatMap((i, x) => {
+      if (!rows[x].on) return [];
+      if (!approve) return [i];
+      const q = Number(rows[x].approvedQty) || 0;
+      return [{ ...i, qty: q, ...(q !== Number(i.qty) ? { indentQty: i.qty } : {}) }];
+    });
+    const left = o.items.filter((_, x) => !rows[x].on);
+    updateOrder(o.id, {
+      status, items: decided,
+      approval: { by: user.name, time: nowISO(), remark: remark.trim(), ...(approve ? { vendor: vendor.trim(), vendorType } : {}) },
+    });
+    // unticked items stay Pending as their own indent
+    if (left.length) {
+      const { id, no, approval, ...rest } = o;
+      createOrders('purchase', [{ ...rest, items: left, status: 'pending', splitFrom: o.no }]);
+    }
+    onClose();
+  };
+
+  const label = !picked ? 'Submit'
+    : `Submit (${approve ? 'Approve' : 'Reject'} ${picked === rows.length ? 'All' : `${picked} of ${rows.length}`})`;
+
+  return (
+    <Modal className="rv-modal" onClose={onClose} title={`Group Review — ${o.no || 'Indent'}`}
+      sub={`${o.items.length} item${o.items.length > 1 ? 's' : ''} in this indent group. Uncheck an item to leave it Pending — only checked items are submitted.`}
+      footer={(
+        <>
+          <button className="btn" onClick={onClose}>Cancel</button>
+          <button className={`btn ${approve ? 'primary' : 'danger'}`} disabled={!valid} onClick={submit}>{label}</button>
+        </>
+      )}>
+      {o.items.map((i, x) => {
+        const r = rows[x];
+        const cat = products.find((m) => lineIsItem(i, m))?.category;
+        return (
+          <div className={`rv-item${r.on ? '' : ' off'}`} key={x}>
+            <div className="rv-top">
+              <label className="rv-check">
+                <input type="checkbox" checked={r.on} onChange={(e) => setRow(x, { on: e.target.checked })} />
+                <b>{o.no || 'IN'}{letter(x)}</b>
+              </label>
+              <span className="muted">{i.desc}{i.size ? ` ${i.size}` : ''} · {unitOfLine(i) || '—'}</span>
+            </div>
+            <div className="rv-facts">
+              <div><small>Type</small><b>{cat || '—'}</b></div>
+              <div><small>Priority</small><b className={o.priority === 'Urgent' ? 'tone-amber' : ''}>{o.priority || '—'}</b></div>
+              <div><small>Department</small><b>{o.dept || '—'}</b></div>
+              <div><small>Stock</small><b>{i.factoryStock ?? '—'}</b></div>
+              <div><small>Notes</small><b>{o.purpose || '-'}</b></div>
+              <div><small>Required</small><b>{fmtDate(o.requiredBy) || '—'}</b></div>
+            </div>
+            {approve && (
+              <label className="field rv-qty">
+                <span>Approved Qty <em>(total: {i.qty} {unitOfLine(i)})</em></span>
+                <input type="number" min="0" step="0.001" value={r.approvedQty} disabled={!r.on} onChange={(e) => setRow(x, { approvedQty: e.target.value })} />
+              </label>
+            )}
+          </div>
+        );
+      })}
+
+      <div className="form-grid">
+        <Field label="Decision">
+          <select value={decision} onChange={(e) => setDecision(e.target.value)}>
+            <option value="approve">Approve</option>
+            <option value="reject">Reject</option>
+          </select>
+        </Field>
+        {approve && (
+          <Field label="Vendor Type">
+            <select value={vendorType} onChange={(e) => setVendorType(e.target.value)}>
+              {VENDOR_TYPES_PO.map((v) => <option key={v}>{v}</option>)}
+            </select>
+          </Field>
+        )}
+        {approve && (
+          <Field label="Vendor *" span={2} hint="Pick from Master → Vendors (Purchase) – the PO opens with this vendor">
+            <Combo options={names(state, 'Purchase')} value={vendor} onChange={setVendor} placeholder="Select vendor" />
+          </Field>
+        )}
+        {approve && vendor && <div style={{ gridColumn: 'span 2' }}><PartyCard name={vendor} type="Purchase" /></div>}
+        <Field label="Remarks (optional)" span={2}>
+          <textarea rows={3} value={remark} placeholder="Add remarks..." onChange={(e) => setRemark(e.target.value)} />
+        </Field>
+      </div>
+    </Modal>
+  );
+}
+
+const PO_TONE = { Open: 'gray', 'Partly Planned': 'blue', 'Fully Planned': 'indigo', 'Partly Received': 'amber', Completed: 'green' };
+const pct = (n, d) => (d > 0 ? Math.min(100, Math.round((n / d) * 100)) : 0);
+
+/** PO tracking: ordered → planned on trucks → received (GRN), and where every truck of this PO is right now. */
+function PoTracking({ o }) {
+  const { state } = useStore();
+  const p = poProgress(o, state.advices);
+  const left = Math.max(0, Math.round((p.ordered - p.received) * 100) / 100);
+  const recvOf = (a) => (a.grn ? Number(a.grn.netQty ?? a.grn.invoiceQty ?? 0) : null);
+  return (
+    <>
+      <h4>PO Tracking <span className={`badge ${PO_TONE[p.status] || 'gray'}`} style={{ marginLeft: 8 }}>{p.status}</span></h4>
+      <div className="po-track">
+        <div><small>Ordered</small><b>{p.ordered}</b></div>
+        <div><small>Planned on trucks</small><b>{p.planned}</b><div className="pbar"><i className="tone-blue" style={{ width: `${pct(p.planned, p.ordered)}%` }} /></div></div>
+        <div><small>Received (GRN)</small><b>{p.received}</b><div className="pbar"><i className="tone-green" style={{ width: `${pct(p.received, p.ordered)}%` }} /></div></div>
+        <div><small>Pending to receive</small><b className={left > 0 ? 'tone-amber' : 'tone-green'}>{left}</b><em>{pct(p.received, p.ordered)}% received</em></div>
+      </div>
+      <h4>Trucks against this PO ({p.advices.length})</h4>
+      {p.advices.length === 0 ? <Empty text="No Unloading Advice created against this PO yet." /> : (
+        <table className="tbl mini">
+          <thead><tr><th>Advice</th><th>Truck</th><th>Planned</th><th>Unloaded</th><th>GRN / Received</th><th>Where now</th><th>Gate-Out</th></tr></thead>
+          <tbody>
+            {p.advices.map((a) => (
+              <tr key={a.id}>
+                <td><b>{a.no}</b><div className="muted">{fmtDT(a.date)}</div></td>
+                <td>{a.transport?.vehicle || '—'}</td>
+                <td>{a.items.reduce((s, i) => s + Number(i.planQty || 0), 0)}</td>
+                <td>{a.loading?.end ? a.items.reduce((s, i) => s + Number(i.loadQty ?? i.planQty ?? 0), 0) : <span className="muted">—</span>}</td>
+                <td>{a.grn ? <><b>{recvOf(a)}</b><div className="muted">{a.grn.grnNo} · {a.grn.quality}</div></> : <span className="muted">Not yet</span>}</td>
+                <td><Badge a={a} /></td>
+                <td>{a.gateOut ? fmtDT(a.gateOut.time) : <span className="muted">Pending</span>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </>
   );
 }
@@ -653,10 +832,17 @@ function IndentView({ o, act, onClose }) {
   const makingPo = act === 'po' && o.status === 'approved';
   const [remark, setRemark] = useState('');
   const [po, setPo] = useState({ no: '', supplier: '', acName: '', rate: '', freightTerms: 'for' });
-  const decide = (status) => { updateOrder(o.id, { status, approval: { by: user.name, time: nowISO(), remark } }); onClose(); };
+  const [decision, setDecision] = useState('');
+  const [vendor, setVendor] = useState('');
+  const decide = () => {
+    const status = decision === 'approve' ? 'approved' : 'rejected';
+    updateOrder(o.id, { status, approval: { by: user.name, time: nowISO(), remark, ...(status === 'approved' ? { vendor } : {}) } });
+    onClose();
+  };
   const savePo = () => { updateOrder(o.id, { status: 'po', po: { ...po, rate: Number(po.rate) || 0, by: user.name, time: nowISO() } }); onClose(); };
-  // advices made against this indent's PO
-  const advices = state.advices.filter((a) => a.type === 'purchase' && o.po?.no && a.orderRef === o.po.no);
+  // PO opens with the vendor chosen at approval
+  React.useEffect(() => { if (makingPo && o.approval?.vendor) setPo((p) => (p.supplier ? p : { ...p, supplier: o.approval.vendor })); }, [makingPo, o.approval?.vendor]);
+  const VendorCard = ({ name }) => <PartyCard name={name} type="Purchase" style={{ marginBottom: 10 }} />;
 
   return (
     <Modal title={`${o.no} – Purchase Indent`} wide onClose={onClose}
@@ -672,13 +858,14 @@ function IndentView({ o, act, onClose }) {
         <Row k="Indented By" v={o.by} />
         <Row k="Required By" v={fmtDate(o.requiredBy)} />
         <Row k="Priority" v={o.priority} />
-        <Row k="Suggested Supplier" v={o.suggestedSupplier} />
         <Row k="Purpose / Use" v={o.purpose} />
+        {o.approval?.vendorType && <Row k="Vendor Type" v={o.approval.vendorType} />}
+        {o.splitFrom && <Row k="Split from" v={`${o.splitFrom} (left pending at review)`} />}
       </div>
       <h4>Items</h4>
       <table className="tbl mini">
-        <thead><tr><th>Item</th><th>Size</th><th>Grade</th><th>Qty</th></tr></thead>
-        <tbody>{o.items.map((i, x) => <tr key={x}><td>{i.desc}</td><td>{i.size}</td><td>{i.grade}</td><td>{i.qty}</td></tr>)}</tbody>
+        <thead><tr><th>Item</th><th>Size</th><th>Unit</th><th>Qty</th><th>Factory Stock</th></tr></thead>
+        <tbody>{o.items.map((i, x) => <tr key={x}><td>{i.desc}</td><td>{i.size}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{i.qty}{i.indentQty != null && <span className="muted"> (indent {i.indentQty})</span>}</td><td>{i.factoryStock ?? '—'}</td></tr>)}</tbody>
       </table>
 
       {o.approval && (
@@ -689,29 +876,46 @@ function IndentView({ o, act, onClose }) {
       {o.po && (
         <>
           <h4>Purchase Order</h4>
+          <VendorCard name={o.po.supplier} />
           <div className="grid2">
             <Row k="PO No." v={o.po.no} />
             <Row k="Supplier" v={o.po.supplier} />
             <Row k="Rate (₹)" v={o.po.rate ? Number(o.po.rate).toLocaleString('en-IN') : ''} />
             <Row k="Freight Terms" v={termsText('purchase', o.po.freightTerms)} />
             <Row k="PO By" v={`${o.po.by} · ${fmtDT(o.po.time)}`} />
-            <Row k="Unloading Advices" v={advices.map((a) => a.no).join(', ') || 'None yet'} />
           </div>
+          <PoTracking o={o} />
         </>
       )}
 
       {approving && (
-        <div className="form-grid">
-          <Field label="Approval / rejection remark" span={2}><input value={remark} onChange={(e) => setRemark(e.target.value)} /></Field>
-        </div>
+        <>
+          <div className="form-grid">
+            <Field label="Approve / Reject *">
+              <select value={decision} onChange={(e) => setDecision(e.target.value)}>
+                <option value="">— Select —</option>
+                <option value="approve">Approve</option>
+                <option value="reject">Reject</option>
+              </select>
+            </Field>
+            {decision === 'approve' && (
+              <Field label="Vendor *" hint="Pick from Master → Vendors (Purchase)">
+                <Combo options={names(state, 'Purchase')} value={vendor} onChange={setVendor} />
+              </Field>
+            )}
+            <Field label="Approval / rejection remark" span={2}><input value={remark} onChange={(e) => setRemark(e.target.value)} /></Field>
+          </div>
+          {decision === 'approve' && vendor && <VendorCard name={vendor} />}
+        </>
       )}
       {makingPo && (
         <>
           <h4>Create PO</h4>
+          {po.supplier && <VendorCard name={po.supplier} />}
           <div className="form-grid">
             <Field label="PO No. *"><input value={po.no} placeholder="PO/26/060" onChange={(e) => setPo({ ...po, no: e.target.value.toUpperCase() })} /></Field>
             <Field label="Vendor *" hint="Pick from Master → Vendors (Purchase) or type a name">
-              <Combo options={names(state, 'Purchase')} value={po.supplier} placeholder={o.suggestedSupplier} onChange={(v) => setPo({ ...po, supplier: v })} />
+              <Combo options={names(state, 'Purchase')} value={po.supplier} placeholder={o.approval?.vendor || ''} onChange={(v) => setPo({ ...po, supplier: v })} />
             </Field>
             <Field label="A/c Name"><input value={po.acName} onChange={(e) => setPo({ ...po, acName: e.target.value })} /></Field>
             <Field label="Rate (₹)"><input type="number" value={po.rate} onChange={(e) => setPo({ ...po, rate: e.target.value })} /></Field>
@@ -728,59 +932,200 @@ function IndentView({ o, act, onClose }) {
   );
 }
 
-/** `order` given = edit that indent (allowed while pending / rejected; saving sends it back for approval). */
+// Indent form icons (line icons in the same style as Icon.jsx)
+const svg = (d) => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{d}</svg>;
+const IND_IC = {
+  doc: svg(<><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /><path d="M9 13h6M9 17h6" /></>),
+  user: svg(<><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></>),
+  layers: svg(<><path d="m12 3 9 5-9 5-9-5z" /><path d="m3 13 9 5 9-5" /></>),
+  note: svg(<><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" /></>),
+  check: svg(<><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></>),
+};
+// defined outside the form, so typing in a field never remounts it (keeps the focus)
+const Lab = ({ text, onPlus, plusTitle }) => (
+  <span className="ind-lab">{text} <i>*</i>{onPlus && <button type="button" className="ind-plus" title={plusTitle} onClick={onPlus}><Ico name="add" /></button>}</span>
+);
+const Card = ({ icon, title, sub, right, children }) => (
+  <section className="ind-card">
+    <div className="ind-card-head">
+      <span className="ind-ic">{icon}</span>
+      <div><h4>{title}</h4><p>{sub}</p></div>
+      {right}
+    </div>
+    {children}
+  </section>
+);
+const blankRow = { cat: '', desc: '', size: '', grade: '', uom: '', qty: '', priority: '', requiredBy: '', factoryStock: '' };
+
+/**
+ * Purchase Indent form: common details once, then one card per material.
+ * Create → every material row becomes its own indent ("Generate N Indents"), each with its own priority and required date.
+ * `order` given = edit that one indent (allowed while pending / rejected; saving sends it back for approval) – its
+ * priority / required date are indent-level, so they sit in Common details and the rows hold only the materials.
+ */
 function IndentForm({ onClose, order }) {
-  const { createOrder, updateOrder, user, state } = useStore();
-  const [f, setF] = useState(() => order
-    ? {
-        date: order.date || today(), dept: order.dept || '', requiredBy: order.requiredBy || '', priority: order.priority || 'Normal',
-        purpose: order.purpose || '', suggestedSupplier: order.suggestedSupplier || '',
-        items: order.items.map((i) => ({ ...emptyLine, ...i, qty: String(i.qty ?? '') })),
-      }
-    : {
-        date: today(), dept: '', requiredBy: '', priority: 'Normal', purpose: '', suggestedSupplier: '',
-        items: [{ ...emptyLine }],
-      });
+  const { createOrders, updateOrder, addRows, user, state } = useStore();
+  const editing = !!order;
+  const products = (state.items || []).filter((x) => x.active && x.use === 'purchase');
+  const cats = [...new Set(products.map((p) => p.category).filter(Boolean))];
+  const people = [...new Set([user.name, ...(state.users || []).map((u) => u.name)].filter(Boolean))];
+  const prodOf = (r) => products.find((m) => lineIsItem(r, m));
+
+  const [f, setF] = useState(() => ({
+    by: order?.by || user.name, dept: order?.dept || '', date: order?.date || today(), purpose: order?.purpose || '',
+    priority: order?.priority || 'Normal', requiredBy: order?.requiredBy || '',
+    rows: order
+      ? order.items.map((i) => ({ ...blankRow, ...i, cat: products.find((m) => lineIsItem(i, m))?.category || '', qty: String(i.qty ?? ''), factoryStock: String(i.factoryStock ?? '') }))
+      : [{ ...blankRow }],
+  }));
+  const [addProd, setAddProd] = useState(null); // row index the "+" (new product) was clicked on
+  const [addUom, setAddUom] = useState(null);
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
-  const valid = f.dept && f.requiredBy && f.items.every((i) => i.desc && Number(i.qty) > 0);
+  const setRow = (x, patch) => setF((s) => ({ ...s, rows: s.rows.map((r, n) => (n === x ? { ...r, ...patch } : r)) }));
+  const pickProduct = (x, id) => {
+    const m = products.find((p) => p.id === id);
+    setRow(x, m ? { desc: m.name, size: m.size, grade: m.grade, uom: m.uom || '' } : { desc: '', size: '', grade: '' });
+  };
+  const addRow = () => setF((s) => ({ ...s, rows: [...s.rows, { ...blankRow }] }));
+
+  const rowOk = (r) => r.desc && Number(r.qty) > 0 && r.uom && r.factoryStock !== '' && Number(r.factoryStock) >= 0
+    && (editing || (r.priority && r.requiredBy));
+  const valid = f.by && f.rows.length > 0 && f.rows.every(rowOk) && (!editing || f.requiredBy);
+  const n = f.rows.length;
+
   const save = () => {
-    const items = f.items.map(({ rate, ...i }) => ({ ...i, qty: Number(i.qty) || 0 }));
-    const time = new Date().toISOString();
+    const line = ({ cat, priority, requiredBy, ...r }) => ({ ...r, qty: Number(r.qty) || 0, factoryStock: Number(r.factoryStock) || 0 });
     // every indent (Normal or Urgent) goes for approval
     const flow = { status: 'pending', approval: undefined, urgent: undefined };
-    if (order) updateOrder(order.id, { ...f, items, ...flow, editedBy: user.name, editedAt: time });
-    else createOrder('purchase', { ...f, by: user.name, items, ...flow });
+    const head = { by: f.by, dept: f.dept, date: f.date, purpose: f.purpose.trim() };
+    if (editing) {
+      updateOrder(order.id, { ...head, priority: f.priority, requiredBy: f.requiredBy, items: f.rows.map(line), ...flow, editedBy: user.name, editedAt: new Date().toISOString() });
+    } else {
+      createOrders('purchase', f.rows.map((r) => ({ ...head, priority: r.priority, requiredBy: r.requiredBy, items: [line(r)], ...flow })));
+    }
     onClose();
   };
-  const I = (label, value, onChange, props = {}, span = 1) => (
-    <Field label={label} span={span}>{props.options ? <Combo value={value} onChange={onChange} {...props} /> : <input value={value} onChange={(e) => onChange(e.target.value)} {...props} />}</Field>
-  );
 
   return (
-    <Modal title={order ? `Edit Purchase Indent – ${order.no}` : 'Create Purchase Indent'} wide onClose={onClose}
-      footer={<ModalFooter onClose={onClose} onSave={save} disabled={!valid} label={order ? 'Save Changes' : 'Submit Indent'} />}>
-      <p className="muted">{order ? 'After saving, the indent goes for approval again.' : 'The indent number is generated automatically. After submitting, it goes for approval.'}</p>
-      <h4>1. Indent Details</h4>
-      <div className="form-grid">
-        {I('Indent Date *', f.date, (v) => set('date', v), { type: 'date' })}
-        <Field label="Indented By"><input value={user.name} disabled /></Field>
-        {I('Department *', f.dept, (v) => set('dept', v), { placeholder: 'Production / Store / Maintenance…', options: (state.departments || []).map((d) => d.name) })}
-        {I('Required By *', f.requiredBy, (v) => set('requiredBy', v), { type: 'date' })}
-        <Field label="Priority">
-          <select value={f.priority} onChange={(e) => set('priority', e.target.value)}>
-            {PRIORITIES.map((p) => <option key={p}>{p}</option>)}
-          </select>
-        </Field>
-        {I('Suggested Supplier', f.suggestedSupplier, (v) => set('suggestedSupplier', v), { options: names(state, 'Purchase') })}
-        {I('Purpose / Reason for request', f.purpose, (v) => set('purpose', v), {}, 2)}
-      </div>
-      <h4>2. Material Required</h4>
-      <ItemTable
-        use="purchase"
-        items={f.items}
-        onChange={(v) => set('items', v)}
-        cols={[['size', 'Size'], ['qty', 'Qty *', 'number']]}
-      />
+    <>
+    <Modal className="ind-modal" wide onClose={onClose} icon={IND_IC.doc}
+      title={editing ? `Edit Indent – ${order.no}` : 'Indent'}
+      sub={editing ? 'After saving, the indent goes for approval again.' : 'Fill shared details once, then add one or more material rows'}
+      footer={(
+        <div className="ind-foot">
+          <span>{editing ? `${n} material row${n > 1 ? 's' : ''} in this indent` : `${n} material row${n > 1 ? 's' : ''} ready to submit`}</span>
+          <button className="btn primary ind-go" disabled={!valid} onClick={save}>
+            {IND_IC.check}{editing ? 'Save Changes' : `Generate ${n} Indent${n > 1 ? 's' : ''}`}
+          </button>
+        </div>
+      )}>
+      <Card icon={IND_IC.user} title="Common details" sub="Shared by every material row below">
+        <div className="ind-grid">
+          <div className="field">
+            <Lab text="Generated By" />
+            <select value={f.by} onChange={(e) => set('by', e.target.value)}>
+              <option value="">Select generator</option>
+              {people.map((p) => <option key={p}>{p}</option>)}
+            </select>
+          </div>
+          {editing && (
+            <>
+              <div className="field">
+                <Lab text="Priority" />
+                <select value={f.priority} onChange={(e) => set('priority', e.target.value)}>{PRIORITIES.map((p) => <option key={p}>{p}</option>)}</select>
+              </div>
+              <div className="field">
+                <Lab text="Expected Requirement Date" />
+                <input type="date" value={f.requiredBy} onChange={(e) => set('requiredBy', e.target.value)} />
+              </div>
+            </>
+          )}
+        </div>
+      </Card>
+
+      <Card
+        icon={IND_IC.layers} sub="One row per material you need"
+        title={<>Material rows <span className="ind-count">{n}</span></>}
+        right={<button type="button" className="ind-addbtn" onClick={addRow}><Ico name="add" />Add Row</button>}
+      >
+        {products.length === 0 && (
+          <div className="alert warn">No Purchase products yet. Add one with the <b>+</b> next to Material Name, or in <b>Master → Products (Purchase tab)</b>.</div>
+        )}
+        {f.rows.map((r, x) => {
+          const list = products.filter((p) => !r.cat || p.category === r.cat);
+          const cur = prodOf(r);
+          return (
+            <div className="ind-row" key={x}>
+              <div className="ind-row-top">
+                <span className="ind-tag">Row {x + 1}</span>
+                {n > 1 && <button type="button" className="ind-del" onClick={() => set('rows', f.rows.filter((_, k) => k !== x))}>✕ Remove</button>}
+              </div>
+              <div className="ind-grid">
+                <div className="field">
+                  <Lab text="Type Of Material" />
+                  <select value={r.cat} onChange={(e) => setRow(x, { cat: e.target.value, ...(cur && cur.category !== e.target.value ? { desc: '', size: '', grade: '' } : {}) })}>
+                    <option value="">Select type</option>
+                    {cats.map((c) => <option key={c}>{c}</option>)}
+                  </select>
+                </div>
+                <div className="field">
+                  <Lab text="Material Name" onPlus={() => setAddProd(x)} plusTitle="Add a new product (Master → Products)" />
+                  <select value={cur?.id || ''} disabled={!r.cat && !cur} onChange={(e) => pickProduct(x, e.target.value)}>
+                    <option value="">{!r.cat && !cur ? 'Select type of material first' : 'Select material'}</option>
+                    {!cur && r.desc && <option value="" disabled>{r.desc} {r.size}</option>}
+                    {list.map((m) => <option key={m.id} value={m.id}>{m.name}{m.size ? ` – ${m.size}` : ''}</option>)}
+                  </select>
+                </div>
+                {!editing && (
+                  <>
+                    <div className="field">
+                      <Lab text="Priority" />
+                      <select value={r.priority} onChange={(e) => setRow(x, { priority: e.target.value })}>
+                        <option value="">Select priority</option>
+                        {PRIORITIES.map((p) => <option key={p}>{p}</option>)}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <Lab text="Expected Requirement Date" />
+                      <input type="date" value={r.requiredBy} min={today()} onChange={(e) => setRow(x, { requiredBy: e.target.value })} />
+                    </div>
+                  </>
+                )}
+                <div className="field">
+                  <Lab text="Quantity" />
+                  <input type="number" min="0" step="0.001" value={r.qty} placeholder="Enter quantity" onChange={(e) => setRow(x, { qty: e.target.value })} />
+                </div>
+                <div className="field">
+                  <Lab text="UOM" onPlus={() => setAddUom(x)} plusTitle="Add a new unit (Master → UOM)" />
+                  <select value={r.uom} onChange={(e) => setRow(x, { uom: e.target.value })}>
+                    <option value="">Select UOM</option>
+                    {r.uom && !(state.uoms || []).some((u) => u.abbr === r.uom) && <option value={r.uom}>{r.uom}</option>}
+                    {(state.uoms || []).map((u) => <option key={u.abbr} value={u.abbr}>{u.abbr} – {u.name}</option>)}
+                  </select>
+                </div>
+                <div className="field">
+                  <Lab text="Current Stock As Per Factory" />
+                  <input type="number" min="0" step="0.001" value={r.factoryStock} placeholder="Enter current stock" onChange={(e) => setRow(x, { factoryStock: e.target.value })} />
+                </div>
+              </div>
+            </div>
+          );
+        })}
+        <button type="button" className="ind-addline" onClick={addRow}><Ico name="add" />Add Another Indent Row</button>
+      </Card>
+
+      <Card icon={IND_IC.note} title="Notes" sub="Anything the purchase team should know (optional)">
+        <textarea className="ind-notes" rows={4} value={f.purpose} placeholder="Additional notes or requirements" onChange={(e) => set('purpose', e.target.value)} />
+      </Card>
     </Modal>
+    {addProd !== null && (
+      <ItemModal use="purchase" item={null} onClose={() => setAddProd(null)}
+        onSaved={(d) => setRow(addProd, { cat: d.category, desc: d.name, size: d.size, grade: d.grade, uom: d.uom || '' })} />
+    )}
+    {addUom !== null && (
+      <UomModal uom={null} list={state.uoms || []} onClose={() => setAddUom(null)}
+        onSave={(d) => { addRows('uoms', [d]); setRow(addUom, { uom: d.abbr }); }} />
+    )}
+    </>
   );
 }

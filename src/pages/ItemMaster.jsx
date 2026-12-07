@@ -19,7 +19,7 @@ import useSafeDelete from '../components/useSafeDelete.js';
 const CSV_COLS = [
   ['Name', 'name'], ['SKU', 'code'], ['Unit', 'uom'], ['Price', 'rate'], ['Item/Service', 'kind'], ['Item Type', 'category'],
   ['Group Head', 'groupHead'], ['Opening Qty', 'openingStock'], ['MOQ', 'moq'], ['Safety Stock', 'minStock'], ['Max Level', 'maxStock'],
-  ['Suppliers', 'vendorIds'], ['Size', 'size'], ['Grade', 'grade'], ['HSN', 'hsn'], ['GST %', 'gstPct'], ['Location', 'location'],
+  ['Suppliers', 'vendorIds'], ['Size', 'size'], ['HSN', 'hsn'], ['GST %', 'gstPct'], ['Location', 'location'],
 ];
 // Sales products start as Finished Goods, Purchase products as Raw Material.
 const newItem = (use) => ({ ...blankItem(), use, category: use === 'purchase' ? 'Raw Material' : 'Finished Goods' });
@@ -72,7 +72,7 @@ export default function ItemMaster() {
     <>
       <PageHead
         title="Master · Products"
-        sub={`${purchase ? 'Products we buy (raw material, packing…).' : 'Products we sell.'} SKU is made automatically when left blank (e.g. ${purchase ? 'RM-0001' : 'FG-0001'}). Opening Qty, MOQ, Safety Stock and Max Level drive the Inventory page. Name + size + grade must match what is written on ${purchase ? 'indents / unloading advices' : 'sales orders / loading advices'}.`}
+        sub={`${purchase ? 'Products we buy (raw material, packing…).' : 'Products we sell.'} SKU is made automatically when left blank (e.g. ${purchase ? 'RM-0001' : 'FG-0001'}). Opening Qty, MOQ, Safety Stock and Max Level drive the Inventory page. Name + size must match what is written on ${purchase ? 'indents / unloading advices' : 'sales orders / loading advices'}.`}
         right={
           <>
             <button className="btn" onClick={() => setHeads(true)}><Ico name="group" />Group Heads</button>
@@ -85,7 +85,7 @@ export default function ItemMaster() {
             <ExportButtons
               title={`Products – ${purchase ? 'Purchase' : 'Sales'}`} filename={`products-${use}`} rows={rows}
               columns={[
-                ['SKU', (x) => x.code], ['Name', (x) => x.name], ['Size', (x) => x.size], ['Grade', (x) => x.grade], ['Item Type', (x) => x.category],
+                ['SKU', (x) => x.code], ['Name', (x) => x.name], ['Size', (x) => x.size], ['Item Type', (x) => x.category],
                 ['Group Head', (x) => headName(x.groupHead) || ''], ['Unit', (x) => x.uom], ['Price', (x) => x.rate], ['HSN', (x) => x.hsn], ['GST %', (x) => x.gstPct],
                 ['Opening Qty', (x) => x.openingStock], ['MOQ', (x) => x.moq], ['Safety Stock', (x) => x.minStock], ['Max Level', (x) => x.maxStock],
                 ...(purchase ? [['Suppliers', (x) => (x.vendorIds || []).map(vendorName).filter(Boolean).join('; ')]] : []),
@@ -103,7 +103,7 @@ export default function ItemMaster() {
       />
       <div className="card">
         <div className="toolbar" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <input placeholder="Search SKU / name / size / grade / group head / HSN…" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input placeholder="Search SKU / name / size / group head / HSN…" value={q} onChange={(e) => setQ(e.target.value)} />
           {/* Item Type filter – each type shows how many products of this tab it has */}
           <select value={type} onChange={(e) => setType(e.target.value)} style={{ maxWidth: 240 }} aria-label="Item Type">
             <option value="">All Item Types</option>
@@ -118,7 +118,7 @@ export default function ItemMaster() {
           columns={[
             ['SKU', (x) => <><b>{x.code}</b>{x.kind === 'service' && <div className="muted">Service</div>}</>],
             ['Name', (x) => x.name],
-            ['Size / Grade', (x) => <>{x.size}{x.grade && <div className="muted">{x.grade}</div>}</>],
+            ['Size', (x) => x.size || '—'],
             ['Item Type', (x) => x.category],
             ['Group Head', (x) => headName(x.groupHead) || '—'],
             ['Unit', (x) => x.uom],
@@ -134,7 +134,7 @@ export default function ItemMaster() {
       {picking && (
         <ChoiceModal
           title="Add Product" question="This product is for…" onClose={() => setPicking(false)}
-          options={[['sales', 'Sales', 'what we sell'], ['purchase', 'Purchase', 'what we buy']]}
+          options={[['sales', 'Sales'], ['purchase', 'Purchase']]}
           onPick={(u) => { setPicking(false); setNewUse(u); setEdit('new'); }}
         />
       )}
@@ -145,7 +145,8 @@ export default function ItemMaster() {
 }
 
 // `use` = 'sales' | 'purchase' – chosen in the popup before this form opened (or the saved product's own list)
-function ItemModal({ use, item, onClose }) {
+// `onSaved(data)` – optional, e.g. the Indent form picks the product it just added.
+export function ItemModal({ use, item, onClose, onSaved }) {
   const { state, addRows, updateRow } = useStore();
   const items = state.items || [];
   const purchase = use === 'purchase';
@@ -162,6 +163,7 @@ function ItemModal({ use, item, onClose }) {
       gstPct: Number(f.gstPct) || 0, rate: num(f.rate), openingStock: num(f.openingStock), moq: num(f.moq), minStock: num(f.minStock), maxStock: num(f.maxStock),
     };
     item ? updateRow('items', item.id, data) : addRows('items', [data]);
+    onSaved?.(data);
     onClose();
   };
   const { input: I, select: S } = formFields(f, set, err);
@@ -199,8 +201,8 @@ function ItemModal({ use, item, onClose }) {
         {I('Store / Yard Location', 'location', { placeholder: 'e.g. FG Yard A' })}
         <Field label="Active">
           <select value={f.active ? 'yes' : 'no'} onChange={(e) => set('active', e.target.value === 'yes')}>
-            <option value="yes">Yes – show on Inventory</option>
-            <option value="no">No – hidden</option>
+            <option value="yes">Yes</option>
+            <option value="no">No</option>
           </select>
         </Field>
       </div>

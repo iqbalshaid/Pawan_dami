@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { DEFAULT_TAT, MODULES, SUBSYSTEMS, deptNameOf, menuAllowed, normalizeAdvice, pendingFrom } from './data.js';
+import { DEFAULT_TAT, MODULES, SUBSYSTEMS, cleanPageSizes, deptNameOf, menuAllowed, normalizeAdvice, pendingFrom } from './data.js';
 import { isAdminUser } from './components/auth.js';
 import { supabase } from './lib/supabase.js';
 
@@ -128,7 +128,7 @@ export function StoreProvider({ children }) {
     if (pageReq.current.n !== n) return; // the user has already moved to another page
     if (error) setSyncError(`Could not load this page: ${error.message}`);
     else {
-      const pageData = data.advices ? { ...data, advices: data.advices.map(normalizeAdvice) } : data;
+      const pageData = cleanPageSizes(data.advices ? { ...data, advices: data.advices.map(normalizeAdvice) } : data);
       setState((s) => ({
         ...s, ...EMPTY_PAGE(),
         ...Object.fromEntries(PAGE_KEYS.filter((k) => pageData[k] !== undefined).map((k) => [k, pageData[k]])),

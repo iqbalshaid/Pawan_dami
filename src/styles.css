@@ -646,6 +646,99 @@ select:disabled { background-color: #f1f5f9; cursor: not-allowed; }
 .so-file b { color: var(--brand); font-size: 13px; }
 .so-clear { margin-top: 4px; border: 0; background: none; color: #dc2626; font-size: 12px; cursor: pointer; text-align: left; padding: 0; }
 
+/* Purchase Indent form (white header with icon, section cards, one card per material row) */
+.modal-ic { width: 52px; height: 52px; border-radius: 50%; background: #eff6ff; border: 1px solid #dbeafe; color: var(--brand); display: grid; place-items: center; flex: none; margin-right: 14px; }
+.ind-modal.modal.wide { max-width: 1180px; }
+.ind-modal .modal-head, .ind-modal .modal-head.has-sub { background: #fff; align-items: center; padding: 22px 26px; }
+.ind-modal .modal-head h3 { font-size: 26px; margin: 0; }
+.ind-modal .modal-head .modal-sub { font-size: 15px; }
+.ind-modal .modal-body { padding: 22px 26px 6px; background: #fff; }
+.ind-modal .modal-foot { border-top: 0; padding: 0 26px 22px; display: block; }
+.ind-modal input:not([type=checkbox]), .ind-modal select, .ind-modal textarea { border-radius: 12px; padding: 12px 15px; font-size: 15px; width: 100%; }
+.ind-card { border: 1px solid #e4e4e7; border-radius: 22px; padding: 22px 24px; margin-bottom: 18px; background: #fff; }
+.ind-card-head { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+.ind-card-head h4 { margin: 0; font-size: 17px; display: flex; align-items: center; gap: 8px; }
+.ind-card-head p { margin: 2px 0 0; color: var(--muted); font-size: 13.5px; }
+.ind-ic { width: 40px; height: 40px; border-radius: 50%; background: #eff6ff; color: var(--brand); display: grid; place-items: center; flex: none; }
+.ind-ic svg { width: 19px; height: 19px; }
+.ind-count { display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 7px; border-radius: 99px; background: #eff6ff; color: var(--brand); font-size: 12px; font-weight: 700; }
+.ind-addbtn { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; border: 1px solid #93c5fd; background: #eff6ff; color: var(--brand); border-radius: 999px; padding: 10px 18px; font-weight: 600; cursor: pointer; }
+.ind-addbtn:hover { background: #dbeafe; }
+.ind-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px 20px; }
+.ind-card > .ind-grid { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.ind-grid .field { gap: 8px; min-width: 0; }
+.ind-lab { display: flex; align-items: center; gap: 4px; font-size: 15px; font-weight: 600; color: var(--ink); min-height: 34px; }
+.ind-lab i { color: #ef4444; font-style: normal; }
+.ind-plus { margin-left: auto; width: 34px; height: 34px; border-radius: 50%; border: 1px solid #93c5fd; background: #eff6ff; color: var(--brand); display: grid; place-items: center; cursor: pointer; padding: 0; }
+.ind-plus:hover { background: #dbeafe; }
+.ind-plus svg { width: 17px; height: 17px; }
+.ind-row { border: 1px solid #e4e4e7; border-radius: 20px; background: #fafafa; padding: 18px 24px 22px; margin-bottom: 16px; }
+.ind-row-top { display: flex; align-items: center; margin-bottom: 10px; }
+.ind-tag { border: 1px solid #e4e4e7; background: #fff; border-radius: 999px; padding: 5px 13px; font-weight: 700; font-size: 14px; }
+.ind-del { margin-left: auto; border: 0; background: none; color: #dc2626; font-size: 13px; cursor: pointer; }
+.ind-addline { width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px; border: 1.5px dashed #d4d4d8; background: #fff; border-radius: 16px; padding: 13px; color: #3f3f46; font-weight: 600; font-size: 15px; cursor: pointer; }
+.ind-addline:hover { border-color: var(--brand); color: var(--brand); background: #f8fbff; }
+.ind-notes { min-height: 110px; resize: vertical; }
+.ind-foot { display: flex; align-items: center; gap: 16px; border: 1px solid #e4e4e7; border-radius: 22px; padding: 16px 24px; }
+.ind-foot span { color: var(--muted); font-size: 14px; }
+.ind-go { margin-left: auto; display: inline-flex; align-items: center; gap: 10px; padding: 12px 24px; font-size: 15px; font-weight: 700; }
+.ind-go:disabled { opacity: .55; cursor: not-allowed; }
+@media (max-width: 1000px) { .ind-grid { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 640px) {
+  .ind-grid, .ind-card > .ind-grid { grid-template-columns: 1fr; }
+  .ind-card, .ind-row { padding: 16px; }
+  .ind-modal .modal-body { padding: 16px 16px 4px; }
+  .ind-modal .modal-foot { padding: 0 16px 16px; }
+  .ind-foot { flex-direction: column; align-items: stretch; }
+  .ind-go { margin-left: 0; justify-content: center; }
+  .modal-ic { width: 42px; height: 42px; margin-right: 10px; }
+}
+
+/* clickable table rows (dashboard lists) */
+tr.row-link { cursor: pointer; }
+tr.row-link:hover td, tr.row-link:focus-visible td { background: #eff6ff; }
+tr.row-link:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+tr.row-link .link-txt { color: var(--brand); text-decoration: underline; text-underline-offset: 2px; }
+
+/* Purchase – PO tracking (Indent / PO view) */
+.po-track { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 12px; }
+.po-track > div { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: #fafafa; }
+.po-track small { display: block; color: var(--muted); font-size: 12px; }
+.po-track b { font-size: 20px; }
+.po-track em { display: block; font-style: normal; font-size: 12px; color: var(--muted); }
+.po-track .pbar { margin-top: 6px; }
+@media (max-width: 700px) { .po-track { grid-template-columns: 1fr 1fr; } }
+
+/* Accounts & Finance – earlier payments of a part-paid bill */
+.pay-hist { border: 1px solid #fde68a; background: #fffbeb; border-radius: 14px; padding: 12px 14px; margin-bottom: 12px; }
+.pay-hist h4 { margin: 0 0 8px; }
+.pay-hist .tbl { background: #fff; }
+
+/* Indent Approval → Group Review */
+.rv-modal.modal { max-width: 720px; }
+.rv-modal .modal-head, .rv-modal .modal-head.has-sub { background: #fff; border-bottom: 0; padding: 24px 28px 6px; }
+.rv-modal .modal-head h3 { font-size: 22px; margin: 0; }
+.rv-modal .modal-head .modal-sub { font-size: 14px; }
+.rv-modal .modal-body { padding: 14px 28px 4px; }
+.rv-modal .modal-foot { margin: 0 28px; padding: 16px 0 22px; gap: 12px; }
+.rv-modal input:not([type=checkbox]), .rv-modal select, .rv-modal textarea { border-radius: 14px; padding: 11px 15px; font-size: 15px; }
+.rv-modal .field > span { font-size: 14px; color: var(--ink); font-weight: 600; }
+.rv-item { border: 1px solid #e4e4e7; border-radius: 18px; padding: 16px 16px 18px; margin-bottom: 18px; transition: opacity .15s; }
+.rv-item.off { opacity: .55; background: #fafafa; }
+.rv-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+.rv-check { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.rv-check input { width: 18px; height: 18px; }
+.rv-check b { color: var(--brand); }
+.rv-facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px 20px; margin-bottom: 14px; }
+.rv-facts small { display: block; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.rv-facts b { font-weight: 500; overflow-wrap: anywhere; }
+.rv-qty em { font-style: normal; font-weight: 400; color: var(--muted); margin-left: 4px; }
+@media (max-width: 560px) {
+  .rv-facts { grid-template-columns: 1fr 1fr; }
+  .rv-modal .modal-body { padding: 12px 16px 4px; }
+  .rv-modal .modal-foot { margin: 0 16px; }
+}
+
 /* ═══════════ Theme: Botivate 2.0 look (blue primary, zinc neutrals, round corners, white sidebar, Inter) ═══════════ */
 :root { --radius: 12px; --radius-card: 20px; --shadow-premium: 0 20px 50px -12px rgba(29, 78, 216, .12); }
 body { font-family: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif; -webkit-font-smoothing: antialiased; }
@@ -784,3 +877,5 @@ input:focus, select:focus, textarea:focus { outline: 3px solid rgba(29, 78, 216,
 /* Status badges: long names (e.g. "Invoice & Document Verification") wrap inside the cell instead of being cut off */
 .tbl td .badge { white-space: normal; max-width: 100%; line-height: 1.3; padding: 3px 10px; border-radius: 14px; text-align: left; }
 .stage-tbl .stage-col-status { width: 230px; }
+.stage-tbl .stage-col-material { width: 170px; }
+.stage-tbl .stage-col-size { width: 120px; }

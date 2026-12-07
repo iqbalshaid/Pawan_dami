@@ -3,7 +3,7 @@ import Ico from './Icon.jsx';
 import { useStore } from '../store.jsx';
 import { labelsFor, stepTat, tatRuleFor, tatStatusText } from '../data.js';
 import { fmtWeekDT } from './format.js';
-import { AdviceSummary, Badge, Empty, Modal, PageHead, Timeline, fmtDT, materialText, statusText } from './ui.jsx';
+import { AdviceSummary, Badge, Empty, Modal, PageHead, Timeline, fmtDT, materialNames, materialSizes, statusText } from './ui.jsx';
 import { ExportButtons } from './DataIO.jsx';
 import Tabs from './Tabs.jsx';
 import { usePaged } from './Pager.jsx';
@@ -55,7 +55,7 @@ export default function StagePage({ sub, module, title, subtitle, tabs }) {
             rows={rows}
             columns={[
               ['Advice', (a) => a.no], ['Date', (a) => fmtDT(a.date)], ['Truck No.', (a) => a.transport.vehicle], [L.party, (a) => a.party],
-              ['Material', materialText], ...cols.map((c) => [c.label, c.value]), ['Status', statusText],
+              ['Material', materialNames], ['Size', materialSizes], ...cols.map((c) => [c.label, c.value]), ['Status', statusText],
             ]}
           />
         }
@@ -73,11 +73,12 @@ export default function StagePage({ sub, module, title, subtitle, tabs }) {
               <col className="stage-col-truck" />
               <col className="stage-col-party" />
               <col className="stage-col-material" />
+              <col className="stage-col-size" />
               {cols.map((c) => <col className="stage-col-extra" key={c.label} />)}
               <col className="stage-col-status" />
             </colgroup>
             <thead>
-              <tr><th>Action</th><th>Advice</th><th>Truck No.</th><th>{L.party}</th><th>Material</th>{cols.map((c) => <th key={c.label}>{c.label}</th>)}<th>Status</th></tr>
+              <tr><th>Action</th><th>Advice</th><th>Truck No.</th><th>{L.party}</th><th>Material</th><th>Size</th>{cols.map((c) => <th key={c.label}>{c.label}</th>)}<th>Status</th></tr>
             </thead>
             <tbody>
               {shown.map((a) => (
@@ -96,7 +97,8 @@ export default function StagePage({ sub, module, title, subtitle, tabs }) {
                   <td><b>{a.no}</b><div className="muted">{fmtDT(a.date)}</div></td>
                   <td><span className="truck sm">{a.transport.vehicle}</span></td>
                   <td>{a.party}</td>
-                  <td className="clip">{materialText(a)}</td>
+                  <td className="clip">{materialNames(a)}</td>
+                  <td className="clip">{materialSizes(a)}</td>
                   {cols.map((c) => (
                     <td key={c.label}>{c.danger?.(a) ? <span className="badge red">{c.value(a)}</span> : c.value(a)}</td>
                   ))}

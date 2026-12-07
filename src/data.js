@@ -164,6 +164,19 @@ export const stageLabel = (stage, sub) =>
     : sub === 'purchase' && stage === 'CLEARED' ? 'Gate-Out'
     : STAGES[stage].label;
 
+// A size typed as "40*40 size" is shown as "40*40" – the column / field is already called Size.
+export const cleanSize = (s) => (typeof s === 'string' ? s.replace(/\s*\bsize\b\s*$/i, '').trim() : s);
+const cleanLines = (lines) => (Array.isArray(lines) ? lines.map((l) => (l && typeof l.size === 'string' && cleanSize(l.size) !== l.size ? { ...l, size: cleanSize(l.size) } : l)) : lines);
+/** Page data from the database with every product / order / advice size cleaned (see cleanSize). */
+export function cleanPageSizes(d) {
+  const out = { ...d };
+  if (d.items) out.items = cleanLines(d.items);
+  if (d.orders) out.orders = d.orders.map((o) => (o.items ? { ...o, items: cleanLines(o.items) } : o));
+  if (d.advices) out.advices = d.advices.map((a) => (a.items ? { ...a, items: cleanLines(a.items) } : a));
+  if (d.stockAdvices) out.stockAdvices = Array.isArray(d.stockAdvices) ? d.stockAdvices.map((a) => (a?.items ? { ...a, items: cleanLines(a.items) } : a)) : d.stockAdvices;
+  return out;
+}
+
 /**
  * Bring a purchase advice in line with the purchase flow: older records (and seed data
  * written before GRN existed) may sit in sales-only stages or carry billing / gate-pass

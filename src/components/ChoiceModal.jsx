@@ -3,7 +3,7 @@ import { Modal } from './ui.jsx';
 
 /**
  * Small "which one?" popup shown before an Add form opens, e.g. Sales or Purchase.
- *   <ChoiceModal title="Add Product" question="This product is for…" options={[['sales', 'Sales', 'what we sell'], ...]}
+ *   <ChoiceModal title="Add Product" question="This product is for…" options={[['sales', 'Sales'], ['purchase', 'Purchase']]}
  *                onPick={(key) => …} onClose={…} />
  * Nothing is pre-selected: the user must pick one, so a record cannot land in the wrong list by accident.
  */

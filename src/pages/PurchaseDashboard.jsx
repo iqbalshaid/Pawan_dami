@@ -12,7 +12,7 @@ const MONTH = (d) => new Date(d).toLocaleDateString('en-IN', { month: 'short', y
 const qtyOf = (o) => o.items.reduce((s, i) => s + (Number(i.qty) || 0), 0);
 // PO rate is one rate for the order; an indent line may carry its own rate
 const valueOf = (o) => o.items.reduce((s, i) => s + (Number(i.qty) || 0) * (Number(o.po?.rate) || Number(i.rate) || 0), 0);
-const supplierOf = (o) => o.po?.supplier || o.suggestedSupplier || '';
+const supplierOf = (o) => o.po?.supplier || o.approval?.vendor || '';
 
 /** Horizontal ranked bars: rows = [{ key, name, sub, value, text }] */
 function Ranked({ rows, tone }) {
@@ -80,7 +80,7 @@ export default function PurchaseDashboard() {
     mats.set(key, cur);
   }));
   const topMat = [...mats.values()].sort((a, b) => b.qty - a.qty).slice(0, 10)
-    .map((m) => ({ key: m.key, name: m.name, sub: `${m.size || '—'} · ${inr0(m.value)}`, value: m.qty, text: num(m.qty) }));
+    .map((m) => ({ key: m.key, name: m.name, sub: m.size || '—', value: m.qty, text: num(m.qty) }));
 
   // top 10 suppliers by PO value
   const sup = new Map();

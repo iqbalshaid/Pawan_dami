@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { useStore } from '../store.jsx';
 import { orderProgress, soApproved } from '../data.js';
-import { Empty, PageHead } from '../components/ui.jsx';
+import { AdviceSummary, Empty, Modal, PageHead } from '../components/ui.jsx';
 import Ico from '../components/Icon.jsx';
+import { SalesPaymentForm, SalesPaymentHistory } from './Stages.jsx';
 
 const num = (v) => Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 const inr0 = (v) => '₹ ' + Math.round(Number(v) || 0).toLocaleString('en-IN');
@@ -33,7 +34,8 @@ function Ranked({ rows, tone }) {
  * Dispatched = trucks that have gone out (Gate-Out done), counted as billed quantity.
  */
 export default function SalesDashboard() {
-  const { state } = useStore();
+  const { state, can } = useStore();
+  const [openId, setOpenId] = useState(null); // unpaid invoice opened from the dashboard
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [party, setParty] = useState('');
@@ -57,6 +59,19 @@ export default function SalesDashboard() {
   const trucksOut = approved.reduce((s, o) => s + prog.get(o.id).advices.filter((a) => a.gateOut).length, 0);
   const left = Math.max(0, ordered - dispatched);
 
+  // Payments against tax invoices (Invoice & Document Verification → Unpaid / Part Paid), filtered by invoice date and customer
+  const invoices = advices.filter((a) => a.type === 'sales' && Number(a.billing?.total) > 0).filter((a) => {
+    const d = dayOf(a.billing.time);
+    return (!from || d >= from) && (!to || d <= to) && (!party || a.party === party);
+  });
+  const recOf = (a) => (a.salesPay?.payments || []).reduce((s, p) => s + (Number(p.amount) || 0), 0);
+  const dueOf = (a) => Math.max(0, Number(a.billing.total) - recOf(a));
+  const invoiced = invoices.reduce((s, a) => s + Number(a.billing.total), 0);
+  const received = invoices.reduce((s, a) => s + recOf(a), 0);
+  const unpaid = invoices.reduce((s, a) => s + dueOf(a), 0);
+  const dueInv = invoices.filter((a) => dueOf(a) > 0.009);
+  const partInv = dueInv.filter((a) => recOf(a) > 0);
+
   const cards = [
     { label: 'Total Sales Orders', value: orders.length, note: `${inr0(totalValue)} order value`, tone: 'blue', icon: 'order' },
     { label: 'Pending Approval', value: pending.length, note: `${rejected.length} rejected`, tone: 'amber', icon: 'orderapproval' },
@@ -64,7 +79,22 @@ export default function SalesDashboard() {
     { label: 'Loading Advices', value: advCount, note: `${num(planned)} planned`, tone: 'blue', icon: 'inventory' },
     { label: 'Dispatched', value: `${num(dispatched)}`, note: `${trucksOut} truck(s) gone out`, tone: 'green', icon: 'gateout' },
     { label: 'Pending to Dispatch', value: `${num(left)}`, note: ordered ? `${Math.round((dispatched / ordered) * 100)}% of ordered dispatched` : '—', tone: 'red', icon: 'loading' },
+    { label: 'Invoiced Value', value: inr0(invoiced), note: `${invoices.length} invoice(s)`, tone: 'blue', icon: 'billing' },
+    { label: 'Payment Received', value: inr0(received), note: invoiced ? `${Math.round((received / invoiced) * 100)}% of invoiced value` : '—', tone: 'green', icon: 'accounts' },
+    { label: 'Unpaid Payment', value: inr0(unpaid), note: `${dueInv.length} invoice(s) due · ${partInv.length} part paid`, tone: 'red', icon: 'accounts' },
   ];
+
+  // customers with the most money still to receive
+  const dues = new Map();
+  dueInv.forEach((a) => {
+    const cur = dues.get(a.party) || { key: a.party, name: a.party, n: 0, value: 0 };
+    cur.n += 1; cur.value += dueOf(a);
+    dues.set(a.party, cur);
+  });
+  const topDue = [...dues.values()].sort((a, b) => b.value - a.value).slice(0, 10)
+    .map((c) => ({ key: c.key, name: c.name, sub: `${c.n} invoice(s) due`, value: c.value, text: inr0(c.value) }));
+  // oldest unpaid invoices first
+  const oldDue = [...dueInv].sort((a, b) => String(a.billing.time).localeCompare(String(b.billing.time))).slice(0, 10);
 
   // top 10 materials (product + size) by ordered quantity
   const mats = new Map();
@@ -138,6 +168,45 @@ export default function SalesDashboard() {
 
       <div className="inv-two sc-two">
         <div className="card">
+          <div className="inv-head"><h3>Unpaid payment by customer</h3><span className="muted">{inr0(unpaid)} to receive</span></div>
+          {topDue.length === 0 ? <Empty text="No unpaid invoices in this period." /> : <Ranked rows={topDue} tone="red" />}
+        </div>
+        <div className="card">
+          <div className="inv-head"><h3>Oldest unpaid invoices</h3><span className="muted">{dueInv.length} due</span></div>
+          {oldDue.length === 0 ? <Empty text="No unpaid invoices in this period." /> : (
+            <table className="tbl mini">
+              <thead><tr><th>Invoice</th><th>Customer</th><th>Date</th><th>Unpaid</th></tr></thead>
+              <tbody>
+                {oldDue.map((a) => (
+                  <tr key={a.id} className="row-link" tabIndex={0} title="Open – see payments / record a payment"
+                    onClick={() => setOpenId(a.id)} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), setOpenId(a.id))}>
+                    <td><b className="link-txt">{a.billing.invoiceNo || a.no}</b>{recOf(a) > 0 && <div className="muted">Part paid</div>}</td>
+                    <td>{a.party}</td>
+                    <td>{new Date(a.billing.time).toLocaleDateString('en-IN')}</td>
+                    <td className="tone-amber"><b>{inr0(dueOf(a))}</b></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+
+      <div className="inv-two sc-two">
+        <div className="card">
+          {(() => {
+            const a = openId && advices.find((x) => x.id === openId);
+            if (!a) return null;
+            const close = () => setOpenId(null);
+            return (
+              <Modal title={`Payment – Invoice ${a.billing?.invoiceNo || a.no}`} wide onClose={close}>
+                <AdviceSummary a={a} hideItems />
+                {can('sales', 'billing', 'action')
+                  ? <div className="action-box"><SalesPaymentForm a={a} sub="sales" done={close} /></div>
+                  : <SalesPaymentHistory a={a} />}
+              </Modal>
+            );
+          })()}
           <div className="inv-head"><h3>Top 10 sales material</h3><span className="muted">by ordered quantity (approved orders)</span></div>
           {topMat.length === 0 ? <Empty text="No material in this period." /> : <Ranked rows={topMat} tone="green" />}
         </div>

@@ -1,0 +1,22 @@
+import React from 'react';
+import { useStore } from '../store.jsx';
+
+/**
+ * Details card shown under any Vendor / Customer / Transporter dropdown (Master → Vendors data).
+ * `name` = the selected party's name, `type` = 'Purchase' | 'Sales' | 'Transport'. Renders nothing until a name is chosen.
+ */
+export default function PartyCard({ name, type, style }) {
+  const { state } = useStore();
+  const n = String(name || '').trim().toLowerCase();
+  if (!n) return null;
+  const v = (state.vendors || []).find((x) => (!type || x.type === type) && x.name.trim().toLowerCase() === n);
+  if (!v) return <div className="so-cust muted" style={{ display: 'block', ...style }}>Not in Master – no saved details.</div>;
+  return (
+    <div className="so-cust" style={{ gridColumn: '1 / -1', ...style }}>
+      {[['Contact Person', v.contactName], ['Mobile Number', v.mobile], ['GST Number', v.gst], ['Email', v.email]].map(([k, x]) => (
+        <div key={k}><small>{k}</small><b>{x || '—'}</b></div>
+      ))}
+      <div className="wide"><small>Address</small><b>{[v.address, v.district, v.state].filter(Boolean).join(', ') || '—'}</b></div>
+    </div>
+  );
+}

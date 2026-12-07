@@ -57,7 +57,6 @@ export function UomPage() {
             ['Name', (u) => u.name],
             ['Abbreviation', (u) => <b>{u.abbr}</b>],
             ['Description', (u) => dash(u.description)],
-            ['Used by', (u) => dash(impactOf('uoms', u, state)[0])],
             actionsColumn((u) => setEdit(u.id), (u) => remove(u, `unit ${u.abbr}`)),
           ]}
         />
@@ -264,10 +263,12 @@ export function VendorsPage() {
 export function VendorModal({ type, vendor, onClose, onSaved }) {
   const { state, addRows, updateRow } = useStore();
   const label = PARTY_LABEL[type] || 'Vendor';
+  const transport = type === 'Transport';
+  const who = transport ? 'Transporter' : 'Vendor'; // wording for this kind of party
   const [f, setF] = useState(vendor ? { ...blankVendor(vendor.type), ...vendor } : blankVendor(type));
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
   const err = vendorErrors(f);
-  if ((state.vendors || []).some((v) => v.id !== vendor?.id && v.type === type && lc(v.name) === lc(f.name))) err.name = `A ${label.toLowerCase()} vendor with this name already exists`;
+  if ((state.vendors || []).some((v) => v.id !== vendor?.id && v.type === type && lc(v.name) === lc(f.name))) err.name = `A ${transport ? 'transporter' : `${label.toLowerCase()} vendor`} with this name already exists`;
   const { input, select } = formFields(f, set, err);
   const setContact = (i, k, v) => set('contacts', f.contacts.map((c, x) => (x === i ? { ...c, [k]: v } : c)));
   const save = () => {
@@ -277,10 +278,10 @@ export function VendorModal({ type, vendor, onClose, onSaved }) {
     onClose();
   };
   return (
-    <Modal title={vendor ? `Edit Vendor (${label}) – ${vendor.name}` : `Add Vendor (${label})`} wide onClose={onClose}
-      footer={<ModalFooter onClose={onClose} onSave={save} disabled={Object.keys(err).length > 0} label="Save Vendor" />}>
+    <Modal title={vendor ? `Edit ${who}${transport ? '' : ` (${label})`} – ${vendor.name}` : `Add ${who}${transport ? '' : ` (${label})`}`} wide onClose={onClose}
+      footer={<ModalFooter onClose={onClose} onSave={save} disabled={Object.keys(err).length > 0} label={`Save ${who}`} />}>
       <div className="form-grid">
-        {input("Vendor Name *", "name")}
+        {input(`${who} Name *`, 'name')}
         {input('Address', 'address', {}, 2)}
         {input('Mobile (10 digits)', 'mobile', { inputMode: 'numeric', maxLength: 10 })}
         {input('Contact Name', 'contactName')}
@@ -318,10 +319,9 @@ export function VendorModal({ type, vendor, onClose, onSaved }) {
 /* ═══════════ Payment Terms: Value (text) – add and delete only (no edit) ═══════════ */
 export function PaymentTermsPage() {
   const { state, addRows, deleteRow } = useStore();
-  const [value, setValue] = useState('');
+  const [adding, setAdding] = useState(false);
   const [msg, setMsg] = useState(null);
   const list = state.paymentTerms || [];
-  const dup = list.some((p) => lc(p.value) === lc(value));
   const usedBy = (p) => (state.orders || []).filter((o) => lc(o.paymentTerms) === lc(p.value)).length;
   const onImport = (rows) => {
     const { added, errors } = importRows(rows, list, (r, pool) => {
@@ -344,15 +344,12 @@ export function PaymentTermsPage() {
               onImport={onImport}
             />
             <ExportButtons title="Payment Terms" filename="payment-terms" rows={list} columns={[['Value', (p) => p.value], ['Used on Sales Orders', usedBy]]} />
+            <button className="btn primary" onClick={() => setAdding(true)}><Ico name="add" />Add Payment Term</button>
           </>
         }
       />
       <ImportMsg msg={msg} clear={() => setMsg(null)} />
       <div className="card">
-        <div className="form-grid">
-          <Field label="New Payment Term" hint={dup ? 'Already exists' : ''}><input value={value} onChange={(e) => setValue(e.target.value)} placeholder="e.g. 60 days credit" /></Field>
-          <Field label="&nbsp;"><button className="btn primary" disabled={!value.trim() || dup} onClick={() => { addRows('paymentTerms', [{ value: value.trim() }]); setValue(''); }}><Ico name="add" />Add</button></Field>
-        </div>
         <DataTable
           rows={list} empty="No payment terms."
           columns={[
@@ -362,7 +359,24 @@ export function PaymentTermsPage() {
           ]}
         />
       </div>
+      {adding && <PaymentTermModal list={list} onClose={() => setAdding(false)} onSave={(v) => addRows('paymentTerms', [{ value: v }])} />}
     </>
+  );
+}
+
+function PaymentTermModal({ list, onClose, onSave }) {
+  const [value, setValue] = useState('');
+  const dup = list.some((p) => lc(p.value) === lc(value));
+  const save = () => { onSave(value.trim()); onClose(); };
+  return (
+    <Modal title="Add Payment Term" onClose={onClose}
+      footer={<ModalFooter onClose={onClose} onSave={save} disabled={!value.trim() || dup} />}>
+      <div className="form-grid">
+        <Field label="Payment Term *" hint={dup ? 'Already exists' : ''} span={2}>
+          <input value={value} autoFocus onChange={(e) => setValue(e.target.value)} placeholder="e.g. 60 days credit" />
+        </Field>
+      </div>
+    </Modal>
   );
 }
 
