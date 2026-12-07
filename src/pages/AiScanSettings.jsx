@@ -41,7 +41,7 @@ export default function AiScanSettings() {
         sub="With an API key added, the weight on the First / Final Weighment photo and the Bilty / LR number on the Gate-In photo are read automatically with AI. The key is stored on the server and is never shown again."
       />
       <div className="card">
-        <h4>Anthropic API key</h4>
+        <h4> API key</h4>
         {has === null && <small role="status">Checking…</small>}
         {has === true && <div className="alert ok">✔ An API key is added – photo scanning is ON.</div>}
         {has === false && <div className="alert warn">No API key added – weight / Bilty numbers are read with the basic reader (printed text only) or must be typed.</div>}
@@ -50,7 +50,7 @@ export default function AiScanSettings() {
         ) : (
           <>
             <div className="form-grid">
-              <Field label={has ? 'Replace API key' : 'API key *'} hint="Starts with sk-ant-… (from console.anthropic.com)" span={2}>
+              <Field label={has ? 'Replace API key' : 'API key *'} hint="Starts with sk-ant-…" span={2}>
                 <input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder="sk-ant-..." />
               </Field>
             </div>
@@ -64,7 +64,7 @@ export default function AiScanSettings() {
             )}
           </>
         )}
-        {msg.text && <div className={`alert ${msg.tone}`} style={{ marginTop: 10 }}>{msg.text}</div>}
+        
       </div>
     </>
   );
