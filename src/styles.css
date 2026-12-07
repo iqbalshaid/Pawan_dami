@@ -694,6 +694,16 @@ select:disabled { background-color: #f1f5f9; cursor: not-allowed; }
   .modal-ic { width: 42px; height: 42px; margin-right: 10px; }
 }
 
+/* Import → "Where is this file from?" (radio cards) */
+.src-pick { display: flex; flex-direction: column; gap: 10px; }
+.src-pick label { display: flex; align-items: flex-start; gap: 12px; border: 1.5px solid var(--line); border-radius: 14px; padding: 14px 16px; cursor: pointer; }
+.src-pick label:hover { background: #f8fafc; }
+.src-pick label.on { border-color: var(--brand); background: #eff6ff; }
+.src-pick input { width: 18px; height: 18px; margin-top: 2px; flex: none; }
+.src-pick b { display: block; }
+.src-pick small { display: block; color: var(--muted); margin-top: 2px; font-size: 13px; }
+.src-tag { display: inline-block; margin-top: 3px; padding: 1px 8px; border-radius: 99px; background: #ede9fe; color: #6d28d9; font-size: 11px; font-weight: 600; }
+
 /* clickable table rows (dashboard lists) */
 tr.row-link { cursor: pointer; }
 tr.row-link:hover td, tr.row-link:focus-visible td { background: #eff6ff; }

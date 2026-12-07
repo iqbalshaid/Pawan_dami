@@ -1,12 +1,20 @@
 // Small CSV helpers for master "CSV import" (Products, Vendors) and template download.
 
-/** Parse CSV text (first row = headers) into objects keyed by header. Handles quotes, "" and commas inside quotes. */
-export function parseCsv(text) {
+/**
+ * Parse CSV text into objects keyed by header. Handles quotes, "" and separators inside quotes.
+ * The separator is a comma, or a semicolon / tab when the first line uses those (Excel in some regions).
+ * `isHeader(cells)` (optional) – the header is the first of the top 15 lines it accepts, so title lines
+ * above the table (e.g. "Order Received – Report") are skipped; without it, or if none matches, line 1.
+ */
+export function parseCsv(text, isHeader) {
   const rows = [];
   let row = [];
   let cell = '';
   let q = false;
   const s = text.replace(/^﻿/, '');
+  const first = s.split(/\r?\n/, 1)[0] || '';
+  const count = (ch) => first.split(ch).length - 1;
+  const sep = count('\t') > count(',') && count('\t') >= count(';') ? '\t' : count(';') > count(',') ? ';' : ',';
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
     if (q) {
@@ -14,14 +22,21 @@ export function parseCsv(text) {
       else if (c === '"') q = false;
       else cell += c;
     } else if (c === '"') q = true;
-    else if (c === ',') { row.push(cell); cell = ''; }
+    else if (c === sep) { row.push(cell); cell = ''; }
     else if (c === '\n' || c === '\r') {
       if (c === '\r' && s[i + 1] === '\n') i++;
       row.push(cell); rows.push(row); row = []; cell = '';
     } else cell += c;
   }
   if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
-  const [head, ...body] = rows.filter((r) => r.some((x) => x.trim() !== ''));
+  return rowsToObjects(rows, isHeader);
+}
+
+/** Rows (arrays of cell texts, from CSV or .xlsx) → objects keyed by the header row (see parseCsv for `isHeader`). */
+export function rowsToObjects(rows, isHeader) {
+  const lines = rows.map((r) => r.map((x) => String(x ?? ''))).filter((r) => r.some((x) => x.trim() !== ''));
+  const at = isHeader ? Math.max(0, lines.slice(0, 15).findIndex((r) => isHeader(r.map((h) => h.trim())))) : 0;
+  const [head, ...body] = lines.slice(at);
   if (!head) return [];
   const keys = head.map((h) => h.trim());
   return body.map((r) => Object.fromEntries(keys.map((k, i) => [k, (r[i] ?? '').trim()])));

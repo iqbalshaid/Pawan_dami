@@ -391,12 +391,13 @@ export function orderProgress(o, advices) {
   const ordered = r(o.items.reduce((s, i) => s + Number(i.qty || 0), 0));
   const planned = r(linked.reduce((s, a) => s + plan(a), 0));
   const dispatched = r(linked.filter((a) => a.gateOut).reduce((s, a) => s + (a.billing?.qty ?? plan(a)), 0));
+  // An order closed by hand (Sales Order → View → Close Order) is Completed – e.g. an AutoRocket order with no qty.
   const status =
-    dispatched >= ordered && ordered > 0 ? 'Completed'
+    o.closed || (dispatched >= ordered && ordered > 0) ? 'Completed'
       : dispatched > 0 ? 'Partly Dispatched'
       : planned >= ordered && ordered > 0 ? 'Fully Planned'
       : planned > 0 ? 'Partly Planned' : 'Open';
-  return { ordered, planned, dispatched, status, advices: linked };
+  return { ordered, planned, dispatched, status, advices: linked, openQty: !o.items.length };
 }
 
 
@@ -555,7 +556,12 @@ export function pendingFrom(sub, orders, advices) {
       const used = done.reduce((t, a) => t + a.items.filter((x) => keyOf(x) === keyOf(i)).reduce((n, x) => n + Number(x.planQty || 0), 0), 0);
       return { ...i, left: r3(Math.max(0, Number(i.qty || 0) - used)) };
     });
-    return { ...src, party: sub === 'purchase' ? src.o.po.supplier : src.o.party, items, total: r3(items.reduce((t, i) => t + Number(i.qty || 0), 0)), left: r3(items.reduce((t, i) => t + i.left, 0)) };
-  }).filter((x) => x.left > 0);
+    // Sales Order without material (imported from AutoRocket): qty is not known – it waits for advices until closed by hand
+    const openQty = sub === 'sales' && !src.o.items.length;
+    return {
+      ...src, party: sub === 'purchase' ? src.o.po.supplier : src.o.party, items, openQty, advicesDone: done.length,
+      total: r3(items.reduce((t, i) => t + Number(i.qty || 0), 0)), left: r3(items.reduce((t, i) => t + i.left, 0)),
+    };
+  }).filter((x) => !x.o.closed && (x.left > 0 || x.openQty));
 }
 

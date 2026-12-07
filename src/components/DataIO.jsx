@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { downloadCsv, parseCsv, readFileText, toCsv } from './csv.js';
+import { downloadCsv, parseCsv, readFileText, rowsToObjects, toCsv } from './csv.js';
+import { readXlsxRows } from './xlsx.js';
 import Ico from './Icon.jsx';
 import { Modal } from './ui.jsx';
 
@@ -166,33 +167,52 @@ export function ExportButtons({ title, filename, columns, rows, subtitle }) {
  *  onFormat = () => void – a page that builds its own format file (e.g. Inventory with today's stock).
  *  onImport = (rows) => void – rows of the uploaded CSV, keyed by header; or
  *  onFile   = (file) => void – a page that reads the file itself.
+ *  sources  = optional [{ key, label, hint, required, onImport, detect?(headers), preview?(rows, fileName) }]
+ *             – `preview` replaces the column picker: the source maps the file's columns itself and shows what goes where. – "Where is this file from?" is asked before the
+ *             file is picked (e.g. our own format / AutoRocket Lead To Order export); the chosen source's
+ *             `required` columns and `onImport` are used instead of the ones above.
  */
-export function ImportButtons({ format, onFormat, onImport, onFile }) {
+export function ImportButtons({ format, onFormat, onImport, onFile, sources }) {
   const ref = useRef(null);
   const [up, setUp] = useState(null); // the picked file, waiting for "which columns to import?"
   const [fmt, setFmt] = useState(false); // "which columns in the format file?"
-  const required = format?.required || [];
+  const [asking, setAsking] = useState(false); // "where is this file from?" open
+  const [srcKey, setSrcKey] = useState(null); // nothing pre-selected – the user must say where the file is from
+  const src = sources?.find((s) => s.key === srcKey);
+  const required = (src ? src.required : format?.required) || [];
   const pick = async (file) => {
     try {
-      const rows = parseCsv(await readFileText(file));
+      // a source that knows its columns finds its header line itself (title lines above the table are skipped).
+      // Excel files (.xlsx) are read too – first sheet only.
+      const isXlsx = /\.xlsx$/i.test(file.name);
+      if (/\.xls$/i.test(file.name)) return alert('Old Excel (.xls) files cannot be read. Open it in Excel and save as .xlsx or CSV.');
+      const rows = isXlsx ? rowsToObjects(await readXlsxRows(file), src?.detect) : parseCsv(await readFileText(file), src?.detect);
       if (!rows.length) return alert('The file has no rows.');
       const missing = required.filter((h) => !(h in rows[0]));
-      if (missing.length) return alert(`Wrong format – column(s) missing: ${missing.join(', ')}. Use Import → Download Format.`);
-      setUp({ file, rows, headers: Object.keys(rows[0]) });
+      if (missing.length) {
+        // wrong source chosen? another source that recognises these columns (e.g. AutoRocket export) is offered instead
+        const other = sources?.find((s) => s !== src && s.detect?.(Object.keys(rows[0])));
+        if (other && window.confirm(`This file does not have the columns of "${src.label}" (${missing.join(', ')} missing).\n\nIt looks like a "${other.label}" file. Import it as that?`)) {
+          setSrcKey(other.key);
+          return setUp({ file, rows, headers: Object.keys(rows[0]), source: other });
+        }
+        return alert(`Wrong format – column(s) missing: ${missing.join(', ')}.${src && src !== sources[0] ? ` Is this really a ${src.label} file?` : ' Use Import → Download Format.'}`);
+      }
+      setUp({ file, rows, headers: Object.keys(rows[0]), source: src });
     } catch (e) {
       alert(`Could not read the file: ${e.message}`);
     }
   };
   // only the ticked columns go on to the page's own import code
   const doImport = async (keep) => {
-    const { file, rows } = up;
+    const { file, rows, source } = up;
     setUp(null);
     try {
       if (onFile) {
         const text = toCsv(keep, rows.map((r) => keep.map((k) => r[k])));
         return await onFile(new File(['\ufeff' + text], file.name, { type: 'text/csv' }));
       }
-      await onImport(rows.map((r) => Object.fromEntries(keep.map((k) => [k, r[k]]))));
+      await ((source || src)?.onImport || onImport)(rows.map((r) => Object.fromEntries(keep.map((k) => [k, r[k]]))));
     } catch (e) {
       alert(`Could not import: ${e.message}`);
     }
@@ -209,15 +229,35 @@ export function ImportButtons({ format, onFormat, onImport, onFile }) {
         icon="import"
         items={[
           { label: 'Download Format', icon: 'format', hint: 'CSV file with the right columns – fill it in Excel', onClick: () => (format ? setFmt(true) : onFormat()) },
-          { label: 'Upload CSV', icon: 'upload', hint: 'Pick the filled CSV file, then choose the columns to import', onClick: () => ref.current?.click() },
+          { label: 'Upload CSV / Excel', icon: 'upload', hint: 'Pick the filled CSV or Excel (.xlsx) file, then choose the columns to import', onClick: () => (sources ? setAsking(true) : ref.current?.click()) },
         ]}
       />
-      <input ref={ref} type="file" accept=".csv,text/csv" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; f && pick(f); }} />
+      <input ref={ref} type="file" accept=".csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; f && pick(f); }} />
+      {asking && (
+        <Modal title="Where is this file from?" onClose={() => setAsking(false)}
+          footer={<><button className="btn" onClick={() => setAsking(false)}>Cancel</button><button className="btn primary" disabled={!src} onClick={() => { setAsking(false); ref.current?.click(); }}>Continue – pick file</button></>}>
+          <div className="src-pick" role="radiogroup">
+            {sources.map((s) => (
+              <label key={s.key} className={srcKey === s.key ? 'on' : ''}>
+                <input type="radio" name="import-src" checked={srcKey === s.key} onChange={() => setSrcKey(s.key)} />
+                <span><b>{s.label}</b>{s.hint && <small>{s.hint}</small>}</span>
+              </label>
+            ))}
+          </div>
+        </Modal>
+      )}
       {fmt && (
         <ColumnPicker title="Download Format – choose columns" hint="The format file will have only the columns you tick. Required columns cannot be removed."
           columns={format.headers} locked={required} confirmLabel="Download" onConfirm={doFormat} onClose={() => setFmt(false)} />
       )}
-      {up && (
+      {/* a source that maps its own columns (e.g. AutoRocket) shows what goes where instead of a column picker */}
+      {up && up.source?.preview && (
+        <Modal title={`Import – ${up.source.label}`} wide onClose={() => setUp(null)}
+          footer={<><button className="btn" onClick={() => setUp(null)}>Cancel</button><button className="btn primary" onClick={() => doImport(up.headers)}>Import</button></>}>
+          {up.source.preview(up.rows, up.file.name)}
+        </Modal>
+      )}
+      {up && !up.source?.preview && (
         <ColumnPicker title="Import – choose columns" hint={`${up.rows.length} row(s) found in ${up.file.name}. Only the ticked columns are imported.`}
           columns={up.headers} locked={required} confirmLabel="Import" onConfirm={doImport} onClose={() => setUp(null)} />
       )}

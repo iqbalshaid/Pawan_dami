@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
 import Ico from '../components/Icon.jsx';
 import { useStore } from '../store.jsx';
-import { INDENT_STATUS, lineIsItem, orderProgress, poProgress, termsText, unitOf } from '../data.js';
+import { INDENT_STATUS, lineIsItem, orderProgress, poProgress, soApproved, termsText, unitOf } from '../data.js';
 import { Badge, Empty, Field, Modal, PageHead, fileToDataUrl } from '../components/ui.jsx';
 import Combo from '../components/Combo.jsx';
 import PartyCard from '../components/PartyCard.jsx';
 import { UomModal, VendorModal } from './MasterPages.jsx';
 import { ItemModal } from './ItemMaster.jsx';
+import { autoRocketColumns, parseAutoRocket } from '../lib/autorocket.js';
 import DataTable from '../components/DataTable.jsx';
 import ModalFooter from '../components/ModalFooter.jsx';
 import Tabs from '../components/Tabs.jsx';
@@ -246,7 +247,8 @@ function SalesOrderPage() {
     ['Total Dispatch', mt(live.reduce((t, x) => t + x.p.dispatched, 0)), 'green', 'gateout'],
     ['Total Cancel', rows.filter((o) => o.status === 'rejected').length, 'red', 'delete'],
     ['Total Delivered', prog.filter((x) => x.p.status === 'Completed' && x.o.status !== 'rejected').length, 'green', 'clearance'],
-    ['Pending Delivery', mt(live.reduce((t, x) => t + Math.max(0, x.p.ordered - x.p.dispatched), 0)), 'amber', 'loading'],
+    // orders without qty (AutoRocket) cannot have a pending qty – they are left out here
+    ['Pending Delivery', mt(live.filter((x) => !x.p.openQty && x.p.status !== 'Completed').reduce((t, x) => t + Math.max(0, x.p.ordered - x.p.dispatched), 0)), 'amber', 'loading'],
     ['Total Value', inr(live.reduce((t, x) => t + (x.o.poValue || x.o.items.reduce((s, i) => s + i.qty * i.rate, 0)), 0)), 'blue', 'sales'],
   ];
   const custOpts = [...new Set(allSales.map((o) => o.party).filter(Boolean))].sort();
@@ -260,7 +262,73 @@ function SalesOrderPage() {
           <>
             {can('sales', 'order', 'create') && (
               <>
-                <ImportButtons format={SO_FORMAT} onImport={(rows) => {
+                <ImportButtons format={SO_FORMAT} sources={[
+                  { key: 'own', label: 'Our Sales Order format', hint: 'The file made from Import → Download Format (with Item, Size, Qty, Rate).', required: SO_FORMAT.required },
+                  {
+                    key: 'autorocket', label: 'AutoRocket – Lead To Order (Order Received)',
+                    hint: 'Excel (.xlsx) or CSV export of AutoRocket → Lead To Order (Leads or Order Received). Only “Order Received” leads are imported. Lead No, company, contact, phone, sales person, products and notes are filled; anything not in the file shows “—”.',
+                    required: [],
+                    detect: (headers) => Object.keys(autoRocketColumns(headers)).length >= 2,
+                    // what will be imported, in the same columns as the Sales Order table
+                    preview: (rows, fileName) => {
+                      const { orders, errors, skipped, notReceived, cols } = parseAutoRocket(rows, state.orders, user.name);
+                      const dash = <span className="muted">—</span>;
+                      return (
+                        <>
+                          <p className="muted" style={{ marginTop: 0 }}>
+                            {fileName}: <b>{orders.length}</b> order(s) will be created (they go to Order Approval)
+                            {notReceived.length > 0 && <> · {notReceived.length} lead(s) left out (status not “Order Received”)</>}
+                            {skipped.length > 0 && <> · {skipped.length} already imported</>}
+                            {errors.length > 0 && <> · <span className="tone-amber">{errors.length} with no customer name</span></>}
+                          </p>
+                          {!cols.company && <div className="alert warn">No Company / Customer column in this file – nothing can be imported.</div>}
+                          {orders.length > 0 && (
+                            <div style={{ overflowX: 'auto' }}>
+                              <table className="tbl mini">
+                                <thead><tr><th>SO No.</th><th>Customer</th><th>Material</th><th>Size</th><th>Order Qty</th><th>Advice Qty</th><th>Dispatched</th><th>Delivery By</th><th>Status</th></tr></thead>
+                                <tbody>
+                                  {orders.map((o) => (
+                                    <tr key={o.enquiryNo || o.party}>
+                                      <td><span className="muted">New</span><div><span className="src-tag">AutoRocket{o.enquiryNo ? ` · ${o.enquiryNo}` : ''}</span></div></td>
+                                      <td>{o.party}</td>
+                                      <td>{o.items.length ? o.items.map((i) => i.desc).join(', ') : dash}</td>
+                                      <td>{o.items.some((i) => i.size) ? o.items.map((i) => i.size || '—').join(', ') : dash}</td>
+                                      <td>{o.items.length ? o.items.reduce((s, i) => s + i.qty, 0) : dash}</td>
+                                      <td>0</td><td>0</td>
+                                      <td>{o.deliveryDate ? fmtDate(o.deliveryDate) : dash}</td>
+                                      <td><span className="badge amber">Pending Approval</span></td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+                        </>
+                      );
+                    },
+                    onImport: (rows) => {
+                      const { orders, errors, skipped, notReceived, cols } = parseAutoRocket(rows, state.orders, user.name);
+                      if (!Object.keys(cols).length || !cols.company) {
+                        const heads = Object.keys(rows[0] || {}).filter(Boolean);
+                        setMsg({
+                          tone: 'warn',
+                          text: `${cols.company ? '' : 'No company / customer column found. '}AutoRocket columns expected: Enquiry No, PO Number, Sales Person Name, Company Details, Quotation No, Quotation Value, Closed On. `
+                            + `Columns in this file: ${heads.length ? heads.slice(0, 20).join(', ') : '(none)'}${heads.length > 20 ? '…' : ''}. Send this message to get these column names added.`,
+                        });
+                        return;
+                      }
+                      if (orders.length) createOrders('sales', orders);
+                      const parts = [
+                        `${orders.length} Sales Order(s) imported from AutoRocket – they are in Order Approval.`,
+                        notReceived.length && `${notReceived.length} lead(s) left out – status is not “Order Received”.`,
+                        skipped.length && `${skipped.length} skipped (already imported): ${skipped.slice(0, 5).join(', ')}${skipped.length > 5 ? '…' : ''}.`,
+                        errors.length && `${errors.length} not imported: ${errors.slice(0, 3).join('; ')}${errors.length > 3 ? '…' : ''}.`,
+                        `Columns read: ${Object.values(cols).join(', ')}.`,
+                      ].filter(Boolean);
+                      setMsg({ tone: errors.length ? 'warn' : 'ok', text: parts.join(' ') });
+                    },
+                  },
+                ]} onImport={(rows) => {
                   const { orders, errors } = groupImport(rows, 'Order Ref', (r) => {
                     const e = [];
                     const date = toIsoDate(r.Date);
@@ -297,6 +365,7 @@ function SalesOrderPage() {
                 ['Order Qty', (o) => orderProgress(o, state.advices).ordered], ['Advice Qty', (o) => orderProgress(o, state.advices).planned],
                 ['Dispatched', (o) => orderProgress(o, state.advices).dispatched], ['Delivery Date', (o) => fmtDate(o.deliveryDate)],
                 ['Customer PO / Ref', (o) => o.custRef], ['PO Value with GST', (o) => o.poValue || ''], ['Sales Person', (o) => o.salesPerson], ['Status', (o) => soStatus(o, orderProgress(o, state.advices))[0]],
+                ['Source', (o) => (o.source === 'autorocket' ? 'AutoRocket' : 'Manual / CSV')], ['Enquiry No', (o) => o.enquiryNo || ''], ['Quotation No', (o) => o.quotationNo || ''],
               ]}
             />
             {can('sales', 'order', 'create') && <button className="btn primary" onClick={() => setCreating(true)}><Ico name="add" />Add New Order</button>}
@@ -322,14 +391,14 @@ function SalesOrderPage() {
         <DataTable
           rows={rows.map((o) => ({ ...o, p: orderProgress(o, state.advices) }))} empty="No Sales Orders found."
           columns={[
-            ['SO No.', noCell],
+            ['SO No.', (o) => <>{noCell(o)}{o.source === 'autorocket' && <span className="src-tag" title="Imported from AutoRocket">AutoRocket{o.enquiryNo ? ` · ${o.enquiryNo}` : ''}</span>}</>],
             ['Customer', (o) => o.party],
             ['Material', namesText, 'clip'],
             ['Size', sizesText, 'clip'],
-            ['Order Qty', (o) => `${o.p.ordered}`],
+            ['Order Qty', (o) => (o.p.openQty ? '—' : `${o.p.ordered}`)],
             ['Advice Qty', (o) => `${o.p.planned}`],
             ['Dispatched', (o) => `${o.p.dispatched}`],
-            ['Delivery By', (o) => fmtDate(o.deliveryDate)],
+            ['Delivery By', (o) => fmtDate(o.deliveryDate) || '—'],
             ['Status', (o) => <SoBadge o={o} p={o.p} />],
             ['', (o) => (
               <>
@@ -349,8 +418,11 @@ function SalesOrderPage() {
 
 /** `approve` = show Approve / Reject (Order Approval page, pending order). */
 function SalesOrderView({ o, onClose, approve, hidePay }) {
-  const { state, updateOrder, user } = useStore();
+  const { state, updateOrder, user, can } = useStore();
   const [remark, setRemark] = useState('');
+  const [closing, setClosing] = useState(false); // "Close Order" reason box open
+  const [closeNote, setCloseNote] = useState('');
+  const canClose = !approve && soApproved(o) && can('sales', 'order', 'create');
   const [decision, setDecision] = useState(''); // '' | 'approve' | 'reject'
   const p = orderProgress(o, state.advices);
   const basic = o.items.reduce((s, i) => s + Number(i.qty || 0) * Number(i.rate || 0), 0);
@@ -365,6 +437,13 @@ function SalesOrderView({ o, onClose, approve, hidePay }) {
         <button className={`btn ${decision === 'reject' ? 'danger' : 'primary'}`} disabled={!decision || (decision === 'reject' && !remark.trim())} onClick={decide}>
           <Ico name={decision === 'reject' ? 'reject' : 'approve'} />Submit{decision ? ` (${decision === 'approve' ? 'Approve' : 'Reject'})` : ''}
         </button>
+      ) : canClose ? (
+        o.closed
+          ? <button className="btn" onClick={() => { updateOrder(o.id, { closed: null }); onClose(); }}>Reopen Order</button>
+          : closing
+            ? <><button className="btn" onClick={() => setClosing(false)}>Cancel</button>
+                <button className="btn primary" onClick={() => { updateOrder(o.id, { closed: { by: user.name, time: nowISO(), note: closeNote.trim() } }); onClose(); }}><Ico name="approve" />Confirm – Close Order</button></>
+            : <button className="btn" onClick={() => setClosing(true)}><Ico name="approve" />Close Order</button>
       ) : null}>
       <div className="grid2">
         <Row k="Order Date" v={fmtDate(o.date)} />
@@ -382,16 +461,48 @@ function SalesOrderView({ o, onClose, approve, hidePay }) {
         {!hidePay && <Row k="Payment Terms" v={o.paymentTerms} />}
         <Row k="Created By" v={o.by} />
       </div>
+      {o.source === 'autorocket' && (
+        <>
+          <h4>From AutoRocket – Lead To Order</h4>
+          <div className="grid2">
+            <Row k="Lead / Enquiry No" v={o.enquiryNo} />
+            <Row k="Quotation No" v={o.quotationNo} />
+            <Row k="Quotation Value" v={o.quotationValue ? inr(o.quotationValue) : ''} />
+            <Row k="Order received on" v={fmtDate(o.date)} />
+            <Row k="Contact Person" v={o.contact?.name} />
+            <Row k="Phone" v={o.contact?.phone} />
+            <Row k="Lead Type" v={o.leadType} />
+            <Row k="Lead Source" v={o.leadSource} />
+          </div>
+        </>
+      )}
+      {o.closed && (
+        <div className="alert ok">Order closed by <b>{o.closed.by}</b> · {fmtDT(o.closed.time)}{o.closed.note ? ` – “${o.closed.note}”` : ''}</div>
+      )}
+      {closing && !o.closed && (
+        <div className="action-box">
+          <b>Close this order?</b>
+          <p className="muted" style={{ margin: '4px 0 8px' }}>It will show as Completed and stop waiting in Loading Advice Pending. Trucks already on the way are not affected. It can be reopened later.</p>
+          <Field label="Reason / note (optional)"><input value={closeNote} onChange={(e) => setCloseNote(e.target.value)} placeholder="e.g. Customer order fully dispatched" autoFocus /></Field>
+        </div>
+      )}
       <h4>Items</h4>
-      <table className="tbl mini">
-        <thead><tr><th>Item</th><th>Size</th><th>Unit</th><th>Qty</th><th>Rate (₹)</th><th>Amount</th></tr></thead>
-        <tbody>
-          {o.items.map((i, x) => (
-            <tr key={x}><td>{i.desc}</td><td>{i.size}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{i.qty}</td><td>{Number(i.rate || 0).toLocaleString('en-IN')}</td><td>{inr(i.qty * i.rate)}</td></tr>
-          ))}
-          <tr><td colSpan={3}><b>Total (before GST / freight)</b></td><td><b>{qtyOf(o)}</b></td><td /><td><b>{inr(basic)}</b></td></tr>
-        </tbody>
-      </table>
+      {o.items.length === 0 ? (
+        <div className="alert info">
+          No material on this order{o.source === 'autorocket' ? ' – AutoRocket does not send it' : ''}. Items and qty are entered on each Loading Advice
+          {p.planned > 0 && <> · so far <b>{p.planned}</b> planned, <b>{p.dispatched}</b> dispatched</>}. Close the order when the customer's order is complete.
+        </div>
+      ) : (
+        <table className="tbl mini">
+          <thead><tr><th>Item</th><th>Size</th><th>Unit</th><th>Qty</th><th>Rate (₹)</th><th>Amount</th></tr></thead>
+          <tbody>
+            {o.items.map((i, x) => (
+              <tr key={x}><td>{i.desc}</td><td>{i.size}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{i.qty}</td><td>{Number(i.rate || 0).toLocaleString('en-IN')}</td><td>{inr(i.qty * i.rate)}</td></tr>
+            ))}
+            <tr><td colSpan={3}><b>Total (before GST / freight)</b></td><td><b>{qtyOf(o)}</b></td><td /><td><b>{inr(basic)}</b></td></tr>
+          </tbody>
+        </table>
+      )}
       {o.remarks && <div className="notes"><p><b>Remarks:</b> {o.remarks}</p></div>}
       {o.approval && (
         <div className={`alert ${o.status === 'rejected' ? 'warn' : 'ok'}`}>

@@ -78,11 +78,14 @@ export function InventoryPage({ sub }) {
                     <button className="btn sm" onClick={() => setPeek(x)}><Ico name="view" />View</button>
                     <button className="btn primary sm" disabled={!can(sub, 'inventory', 'create')} title={can(sub, 'inventory', 'create') ? '' : 'You do not have permission for this step'} onClick={() => setActing(x)}><Ico name="action" />Action</button>
                   </td>
-                  <td><b>{x.ref}</b>{sub === 'purchase' && <div className="muted">Indent {x.o.no}</div>}</td>
+                  <td>
+                    <b>{x.ref}</b>{sub === 'purchase' && <div className="muted">Indent {x.o.no}</div>}
+                    {x.o.source === 'autorocket' && <div><span className="src-tag">AutoRocket{x.o.enquiryNo ? ` · ${x.o.enquiryNo}` : ''}</span></div>}
+                  </td>
                   <td>{x.party}</td>
-                  <td className="clip">{x.items.map((i) => i.desc).join(', ')}</td>
-                  <td>{x.total}</td>
-                  <td><b>{x.left}</b></td>
+                  <td className="clip">{x.openQty ? <span className="muted">— (add at advice)</span> : x.items.map((i) => i.desc).join(', ')}</td>
+                  <td>{x.openQty ? '—' : x.total}</td>
+                  <td>{x.openQty ? <span className="muted">Open{x.advicesDone ? ` · ${x.advicesDone} advice(s) made` : ''}</span> : <b>{x.left}</b>}</td>
                 </tr>
               ))}
             </tbody>
@@ -125,11 +128,21 @@ export function InventoryPage({ sub }) {
           <div className="kv"><span>{L.party}</span><b>{peek.party}</b></div>
           <div className="kv"><span>{sub === 'purchase' ? 'Purchase Order' : 'Sales Order'}</span><b>{peek.ref}</b></div>
           {sub === 'purchase' && <div className="kv"><span>Indent</span><b>{peek.o.no}</b></div>}
+          {peek.o.source === 'autorocket' && (
+            <>
+              <div className="kv"><span>Enquiry No (AutoRocket)</span><b>{peek.o.enquiryNo || '—'}</b></div>
+              <div className="kv"><span>Quotation</span><b>{[peek.o.quotationNo, peek.o.quotationValue ? `₹ ${Number(peek.o.quotationValue).toLocaleString('en-IN')}` : ''].filter(Boolean).join(' · ') || '—'}</b></div>
+            </>
+          )}
           <h4>Items</h4>
-          <table className="tbl mini">
-            <thead><tr><th>Product</th><th>Size</th><th>Ordered</th><th>Left to plan</th></tr></thead>
-            <tbody>{peek.items.map((i, n) => <tr key={n}><td>{i.desc}</td><td>{i.size}</td><td>{i.qty}</td><td>{i.left}</td></tr>)}</tbody>
-          </table>
+          {peek.openQty ? (
+            <div className="alert info">This order came from AutoRocket without material. Press <b>Action</b> and enter the items and qty for this truck. The order stays here for more trucks until it is closed (Sales Order → View → Close Order).</div>
+          ) : (
+            <table className="tbl mini">
+              <thead><tr><th>Product</th><th>Size</th><th>Ordered</th><th>Left to plan</th></tr></thead>
+              <tbody>{peek.items.map((i, n) => <tr key={n}><td>{i.desc}</td><td>{i.size}</td><td>{i.qty}</td><td>{i.left}</td></tr>)}</tbody>
+            </table>
+          )}
           {can(sub, 'inventory', 'create') && <div style={{ marginTop: 12 }}><button className="btn primary" onClick={() => { setActing(peek); setPeek(null); }}><Ico name="action" />Action</button></div>}
         </Modal>
       )}
@@ -144,8 +157,11 @@ export function InventoryPage({ sub }) {
 
 // Fields an advice takes over from the chosen Sales Order / PO.
 const fromOrder = (sub, o, f) => {
-  const items = o.items.map((i) => ({ desc: i.desc, size: i.size, grade: i.grade, reqQty: i.qty, planQty: i.qty, ...(sub === 'purchase' && o.po?.rate ? { rate: o.po.rate } : {}) }));
-  const reqQty = o.items.reduce((s, i) => s + Number(i.qty || 0), 0);
+  // a Sales Order without material (AutoRocket import) starts with one empty row – items are entered here
+  const items = o.items.length
+    ? o.items.map((i) => ({ desc: i.desc, size: i.size, grade: i.grade, reqQty: i.qty, planQty: i.qty, ...(sub === 'purchase' && o.po?.rate ? { rate: o.po.rate } : {}) }))
+    : [{ ...emptyItem }];
+  const reqQty = o.items.reduce((s, i) => s + Number(i.qty || 0), 0) || '';
   if (sub === 'purchase') {
     return { ...f, orderRef: o.po.no, party: o.po.supplier, acName: o.po.acName || '', rate: o.po.rate || '', reqQty, items, freightTerms: o.po.freightTerms || f.freightTerms };
   }
