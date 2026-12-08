@@ -503,7 +503,7 @@ export function PoFormatPage() {
     try {
       setDraft({ html: await aiPoTemplate(await readDataUrl(file), sub), file: file.name });
     } catch (e) {
-      setErr(e.noKey ? 'No API key saved. Add the Anthropic API key in Master → AI Photo Scan first.' : e.message);
+      setErr(e.noKey ? 'No API key saved. Add the AI API key in Master → AI Photo Scan first.' : e.message);
     } finally { setBusy(false); }
   };
   const save = () => { saveSettings({ poFormat: { ...all, [sub]: { html: draft.html, file: draft.file, time: new Date().toISOString(), by: user.name } } }); setDraft(null); };

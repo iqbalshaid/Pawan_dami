@@ -1,16 +1,32 @@
-// Supabase Edge Function: scan-photo
-// Reads numbers from photos with Claude vision: the weight on a weighbridge display / slip, and the
-// Bilty / LR number on a Bilty photo. The Anthropic API key is added by an Admin in Master → AI Photo Scan
-// and is kept only in the `app_secrets` table (no browser can read it – only this function, with the service role).
+// Supabase Edge Function: scan-photo (deployed under the name "smart-action" – src/lib/aiScan.js calls that name)
+// AI reading of photos / PDFs: the weight on a weighbridge display / slip, the Bilty / LR number, the lines of a supplier
+// bill, and Master → PO Format (an uploaded PO turned into an HTML template).
+// The API key is added by an Admin in Master → AI Photo Scan and is kept only in the `app_secrets` table (no browser can
+// read it – only this function, with the service role). Works with a key of any of these AI companies – the company is
+// known from how the key starts:
+//   Anthropic (Claude)  sk-ant-…     OpenAI (ChatGPT)  sk-…     Google Gemini  AIza…
 //
 // Setup:   1) run supabase/ai_scan.sql once in the SQL editor
-//          2) Edge Functions → Deploy a new function → paste this file. It is deployed under the name "smart-action"
-//             (src/lib/aiScan.js calls that name) – or: npx supabase functions deploy scan-photo --project-ref <ref>
-//             and then change the name in src/lib/aiScan.js to "scan-photo".
+//          2) Edge Functions → Deploy a new function → paste this file (name it "smart-action"),
+//             or: npx supabase functions deploy scan-photo --project-ref <ref> and change the name in src/lib/aiScan.js.
 // SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase automatically.
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 
-const MODEL = 'claude-sonnet-5-5';
+type Provider = 'anthropic' | 'openai' | 'gemini';
+const PROVIDERS: Record<Provider, { name: string; model: string }> = {
+  anthropic: { name: 'Anthropic (Claude)', model: 'claude-sonnet-5-5' },
+  openai: { name: 'OpenAI (ChatGPT)', model: 'gpt-4.1' },
+  gemini: { name: 'Google Gemini', model: 'gemini-2.5-flash' },
+};
+/** Which AI company a key belongs to, from how it starts (null = not a key we know). */
+const providerOf = (key: string): Provider | null =>
+  /^sk-ant-[\w-]{20,}$/.test(key) ? 'anthropic'
+    : /^sk-[\w-]{20,}$/.test(key) ? 'openai'
+    : /^AIza[\w-]{30,}$/.test(key) ? 'gemini' : null;
+
+const KEY_ROW = 'anthropic_api_key'; // row name kept from the first version – it holds a key of any supported company
+const MODEL_ROW = 'ai_model'; // optional: a model name chosen in Master → AI Photo Scan (blank = the default above)
+
 const cors = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -20,6 +36,75 @@ const reply = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
 const fail = (error: string, status = 400) => reply({ error }, status);
 const isAdmin = (r?: string) => r === 'superadmin' || r === 'admin';
+
+class AiError extends Error {}
+
+/**
+ * Ask the AI about one file (image or PDF) with a text prompt. Returns the reply text and whether it was cut off.
+ * `mime` = image/jpeg | image/png | image/webp | image/gif | application/pdf, `b64` = the file as base64.
+ */
+async function askAi(key: string, model: string, mime: string, b64: string, prompt: string, maxTokens: number) {
+  const p = providerOf(key)!;
+  const rejected = () => { throw new AiError(`The saved API key was rejected by ${PROVIDERS[p].name} – add a valid key in Master → AI Photo Scan`); };
+  const failed = async (res: Response) => {
+    let why = '';
+    try { const j = await res.json(); why = j?.error?.message || j?.message || ''; } catch { /* no body */ }
+    throw new AiError(`AI request failed (${PROVIDERS[p].name}, ${res.status})${why ? `: ${String(why).slice(0, 200)}` : ''}`);
+  };
+
+  if (p === 'anthropic') {
+    const file = mime === 'application/pdf'
+      ? { type: 'document', source: { type: 'base64', media_type: mime, data: b64 } }
+      : { type: 'image', source: { type: 'base64', media_type: mime, data: b64 } };
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      body: JSON.stringify({ model, max_tokens: maxTokens, messages: [{ role: 'user', content: [file, { type: 'text', text: prompt }] }] }),
+    });
+    if (res.status === 401 || res.status === 403) rejected();
+    if (!res.ok) await failed(res);
+    const out = await res.json();
+    const text = (out?.content || []).filter((c: { type: string }) => c.type === 'text').map((c: { text: string }) => c.text).join('');
+    return { text, cut: out?.stop_reason === 'max_tokens' };
+  }
+
+  if (p === 'openai') {
+    const url = `data:${mime};base64,${b64}`;
+    const file = mime === 'application/pdf'
+      ? { type: 'file', file: { filename: 'document.pdf', file_data: url } }
+      : { type: 'image_url', image_url: { url } };
+    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model, max_completion_tokens: maxTokens, messages: [{ role: 'user', content: [file, { type: 'text', text: prompt }] }] }),
+    });
+    if (res.status === 401 || res.status === 403) rejected();
+    if (!res.ok) await failed(res);
+    const out = await res.json();
+    const choice = out?.choices?.[0];
+    return { text: String(choice?.message?.content || ''), cut: choice?.finish_reason === 'length' };
+  }
+
+  // Google Gemini – thinking models spend part of the output budget on thinking, so give them room
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+    method: 'POST',
+    headers: { 'x-goog-api-key': key, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts: [{ inline_data: { mime_type: mime, data: b64 } }, { text: prompt }] }],
+      generationConfig: { maxOutputTokens: maxTokens + 4000 },
+    }),
+  });
+  if (res.status === 401 || res.status === 403) rejected();
+  if (res.status === 400) {
+    const j = await res.clone().json().catch(() => null);
+    if (/API_KEY_INVALID|API key not valid/i.test(JSON.stringify(j || ''))) rejected();
+  }
+  if (!res.ok) await failed(res);
+  const out = await res.json();
+  const cand = out?.candidates?.[0];
+  const text = (cand?.content?.parts || []).map((x: { text?: string }) => x.text || '').join('');
+  return { text, cut: cand?.finishReason === 'MAX_TOKENS' };
+}
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
@@ -32,36 +117,47 @@ Deno.serve(async (req) => {
     if (!me?.active) return fail('Not allowed', 403);
 
     const body = await req.json();
-    const getKey = async () => (await admin.from('app_secrets').select('value').eq('name', 'anthropic_api_key').maybeSingle()).data?.value as string | undefined;
+    const secret = async (name: string) => (await admin.from('app_secrets').select('value').eq('name', name).maybeSingle()).data?.value as string | undefined;
+    const getKey = () => secret(KEY_ROW);
+    const modelFor = async (key: string) => (await secret(MODEL_ROW)) || PROVIDERS[providerOf(key)!].model;
 
-    // ── Master → AI Photo Scan: is a key saved? (the key itself is never sent back) ──
-    if (body.action === 'status') return reply({ hasKey: !!(await getKey()) });
+    // ── Master → AI Photo Scan: is a key saved, of which company? (the key itself is never sent back) ──
+    if (body.action === 'status') {
+      const key = await getKey();
+      const p = key ? providerOf(key) : null;
+      return reply({ hasKey: !!key, provider: p ? PROVIDERS[p].name : null, model: key && p ? await modelFor(key) : null });
+    }
 
     if (body.action === 'set_key' || body.action === 'clear_key') {
       if (!isAdmin(me.role)) return fail('Only a Super Admin / Admin can change the API key', 403);
       if (body.action === 'clear_key') {
-        await admin.from('app_secrets').delete().eq('name', 'anthropic_api_key');
+        await admin.from('app_secrets').delete().in('name', [KEY_ROW, MODEL_ROW]);
         return reply({ ok: true, hasKey: false });
       }
       const value = String(body.key || '').trim();
-      if (!/^sk-ant-[\w-]{20,}$/.test(value)) return fail('This does not look like an Anthropic API key (starts with sk-ant-)');
-      const { error } = await admin.from('app_secrets').upsert({ name: 'anthropic_api_key', value, updated_at: new Date().toISOString() });
+      const p = providerOf(value);
+      if (!p) return fail('This key is not recognised. Use a key of Anthropic (starts with sk-ant-), OpenAI (starts with sk-) or Google Gemini (starts with AIza).');
+      const model = String(body.model || '').trim();
+      if (model && !/^[\w.:\/-]{2,80}$/.test(model)) return fail('The model name has characters that are not allowed');
+      const now = new Date().toISOString();
+      const { error } = await admin.from('app_secrets').upsert({ name: KEY_ROW, value, updated_at: now });
       if (error) return fail(error.message, 500);
-      return reply({ ok: true, hasKey: true });
+      if (model) await admin.from('app_secrets').upsert({ name: MODEL_ROW, value: model, updated_at: now });
+      else await admin.from('app_secrets').delete().eq('name', MODEL_ROW);
+      return reply({ ok: true, hasKey: true, provider: PROVIDERS[p].name, model: model || PROVIDERS[p].model });
     }
+
+    const key = await getKey();
+    if (!key || !providerOf(key)) return fail('NO_KEY', 409);
+    const model = await modelFor(key);
 
     // ── Master → PO Format: turn an uploaded PO (PDF / photo) into an HTML template with {{placeholders}} ──
     // Called once per upload; every PO afterwards is filled from the saved template in the browser (no AI call).
     if (body.action === 'po_template') {
       if (!isAdmin(me.role)) return fail('Only a Super Admin / Admin can change the PO format', 403);
-      const pk = await getKey();
-      if (!pk) return fail('NO_KEY', 409);
       const f = /^data:(application\/pdf|image\/(?:jpeg|png|webp|gif));base64,(.+)$/s.exec(String(body.file || ''));
       if (!f) return fail('Send the PO format as a PDF or an image (jpeg / png / webp)');
       if (f[2].length > 7_000_000) return fail('File is too big – keep it under 5 MB');
-      const block = f[1] === 'application/pdf'
-        ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: f[2] } }
-        : { type: 'image', source: { type: 'base64', media_type: f[1], data: f[2] } };
       const kind = 'Purchase Order (sent to a supplier)'; // only Purchase has a PO
       const prompt = [
         `This is a sample ${kind} of a company. Recreate its LAYOUT and STYLE as one HTML template that our software fills for every new order.`,
@@ -70,7 +166,7 @@ Deno.serve(async (req) => {
         '- Output ONLY the HTML: one <style> element followed by the body markup. No <script>, no event handlers, no external fonts, images or links.',
         '- Page: A4 portrait. Put everything in one wrapper div of exactly 794px width (box-sizing:border-box; padding about 32px), white background, font-family Arial, Helvetica, sans-serif.',
         '- Copy the look closely: section order, boxes, borders, table columns, headings, colours, font sizes, alignment.',
-        '- Replace EVERY piece of order-specific or company-specific data with these placeholders (double curly braces). Never keep the sample\'s real names, numbers, addresses, items or amounts.',
+        "- Replace EVERY piece of order-specific or company-specific data with these placeholders (double curly braces). Never keep the sample's real names, numbers, addresses, items or amounts.",
         '  Company: {{company_name}} {{company_address}} {{company_gstin}} {{company_pan}} {{company_email}} {{company_whatsapp}}',
         '  Logo: <img src="{{logo}}" style="max-height:70px;max-width:200px"> where the sample has a logo.',
         '  Document: {{title}} (e.g. PURCHASE ORDER) {{po_no}} {{po_date}} {{order_no}} {{order_date}} {{delivery_date}} {{freight_terms}} {{payment_terms}} {{department}} {{customer_ref}}',
@@ -84,25 +180,15 @@ Deno.serve(async (req) => {
         '- Keep the fixed wording of the sample that is not data (labels like "GSTIN:", "Terms & Conditions", footer notes).',
         '- A field of the sample that is not in the list above: keep its label and leave the value empty.',
       ].join('\n');
-      const res = await fetch('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: { 'x-api-key': pk, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-        body: JSON.stringify({ model: MODEL, max_tokens: 16000, messages: [{ role: 'user', content: [block, { type: 'text', text: prompt }] }] }),
-      });
-      if (res.status === 401) return fail('The saved API key was rejected by Anthropic – add a valid key in Master → AI Photo Scan', 502);
-      if (!res.ok) return fail(`AI request failed (${res.status})`, 502);
-      const out = await res.json();
-      const raw = (out?.content || []).filter((c: { type: string }) => c.type === 'text').map((c: { text: string }) => c.text).join('');
+      const { text: raw, cut } = await askAi(key, model, f[1], f[2], prompt, 16000);
       const fenced = /```(?:html)?\s*([\s\S]*?)```/.exec(raw);
       const html = (fenced ? fenced[1] : raw).trim();
+      if (cut) return fail('The format is too long for one template – try a simpler PO (one page)');
       if (!/{{\s*po_no\s*}}/.test(html) || !/{{#items}}/.test(html)) return fail('The AI could not make a template from this file – try a clearer PDF / photo of the PO');
-      if (out?.stop_reason === 'max_tokens') return fail('The format is too long for one template – try a simpler PO (one page)');
       return reply({ html });
     }
 
     // ── read a photo ──
-    const key = await getKey();
-    if (!key) return fail('NO_KEY', 409);
     const m = /^data:(image\/(?:jpeg|png|webp|gif));base64,(.+)$/s.exec(String(body.image || ''));
     if (!m) return fail('Send the photo as a base64 data URL (jpeg / png / webp)');
 
@@ -123,25 +209,10 @@ Deno.serve(async (req) => {
         + 'Reply with ONLY a JSON object: {"items":[{"desc":"<item name>","size":"<size or empty>","thickness":"<mm or empty>","qty":<number>}]}. Use an empty list if you cannot read any line clearly.';
     } else return fail('Unknown action');
 
-    const res = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({
-        model: MODEL,
-        max_tokens: body.action === 'bill' ? 1500 : 100,
-        messages: [{ role: 'user', content: [
-          { type: 'image', source: { type: 'base64', media_type: m[1], data: m[2] } },
-          { type: 'text', text: prompt },
-        ] }],
-      }),
-    });
-    if (res.status === 401) return fail('The saved API key was rejected by Anthropic – add a valid key in Master → AI Photo Scan', 502);
-    if (!res.ok) return fail(`Vision request failed (${res.status})`, 502);
-    const out = await res.json();
-    const text = String(out?.content?.[0]?.text || '');
+    const { text } = await askAi(key, model, m[1], m[2], prompt, body.action === 'bill' ? 1500 : 100);
     if (body.action === 'bill') {
       try {
-        const j = JSON.parse(/{[sS]*}/.exec(text)?.[0] || '{}');
+        const j = JSON.parse(/\{[\s\S]*\}/.exec(text)?.[0] || '{}');
         const items = (Array.isArray(j.items) ? j.items : []).slice(0, 30).map((i: Record<string, unknown>) => ({
           desc: String(i.desc || '').trim().slice(0, 80), size: String(i.size || '').trim().slice(0, 40),
           thickness: String(i.thickness || '').trim().slice(0, 20), qty: Number(i.qty) > 0 ? Number(i.qty) : 0,
@@ -157,6 +228,7 @@ Deno.serve(async (req) => {
     const s = /"value"\s*:\s*"([^"]{1,40})"/.exec(text)?.[1];
     return reply({ value: s ? s.trim().toUpperCase() : null });
   } catch (e) {
+    if (e instanceof AiError) return fail(e.message, 502);
     return fail(String((e as Error)?.message || e), 500);
   }
 });

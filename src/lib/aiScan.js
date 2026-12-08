@@ -18,9 +18,10 @@ const call = async (body) => {
   return data;
 };
 
-/** Is an API key saved? */
-export const aiScanStatus = async () => !!(await call({ action: 'status' })).hasKey;
-export const aiScanSaveKey = (key) => call({ action: 'set_key', key });
+/** Is an API key saved, and of which AI company? → { hasKey, provider, model } (the key itself is never returned). */
+export const aiScanStatus = () => call({ action: 'status' });
+/** Save a key of Anthropic (sk-ant-…), OpenAI (sk-…) or Google Gemini (AIza…); `model` blank = that company's default. */
+export const aiScanSaveKey = (key, model) => call({ action: 'set_key', key, model });
 export const aiScanClearKey = () => call({ action: 'clear_key' });
 
 /** Weight (kg) on a weighbridge display / slip photo; `want` = 'gross' | 'tare' (for slips). Returns number | null. */
