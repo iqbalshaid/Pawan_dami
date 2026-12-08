@@ -960,7 +960,7 @@ function CreatePoQueue({ sub }) {
       <>
         <ViewBtn onClick={() => setView(o.id)} />{' '}
         {canAct && !o.po && <button className="btn sm primary" onClick={() => setForm(o.id)}><Ico name="action" />Generate PO</button>}
-        {canAct && o.po && !poSent(o) && <button className="btn sm" onClick={() => setForm(o.id)}><Ico name="edit" />Edit PO</button>}
+        {canAct && o.po && <button className="btn sm" onClick={() => setForm(o.id)}><Ico name="edit" />Edit PO</button>}
         {o.po && <button className="btn sm" onClick={() => setPreview(o.id)}><Ico name="pdf" />PO PDF</button>}{' '}
         {canAct && o.po && !poSent(o) && send(o)}
       </>
@@ -1051,13 +1051,18 @@ function PoForm({ o, sub, onClose, onSave, onPreview }) {
   const co = companyOf(state.settings);
   const dupNo = (state.orders || []).some((x) => x.id !== o.id && x.po?.no && x.po.no.trim().toLowerCase() === f.no.trim().toLowerCase());
   const badEmail = f.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim());
-  const valid = f.no.trim() && !dupNo && f.supplier.trim() && f.date && !badEmail;
+  const valid = f.no.trim() && !dupNo && f.supplier.trim() && f.date && !badEmail && f.items.every((i) => Number(i.qty) > 0);
   const amount = f.items.reduce((s, i) => s + (Number(i.qty) || 0) * (Number(i.rate) || 0), 0);
   const tax = f.items.reduce((s, i) => s + ((Number(i.qty) || 0) * (Number(i.rate) || 0) * (Number(i.gstPct) || 0)) / 100, 0);
+  // what changes on the PO changes on the order too (party, delivery date, addresses, GSTIN, qty / rate)
+  const orderFields = () => (buy
+    ? { vendor: f.supplier.trim(), deliveryDate: f.deliveryDate, ...(o.requiredBy !== undefined ? { requiredBy: f.deliveryDate } : {}) }
+    : { party: f.supplier.trim(), deliveryDate: f.deliveryDate, shipTo: f.shipTo.trim(), billingInfo: { ...(o.billingInfo || {}), address: f.billTo.trim(), gst: f.gstin.trim().toUpperCase() } });
   const patch = () => {
     const p = o.po || {};
     return {
-      items: f.items.map((i) => ({ ...i, rate: Number(i.rate) || 0, gstPct: i.gstPct === '' ? '' : Number(i.gstPct) || 0 })),
+      ...orderFields(),
+      items: f.items.map((i) => ({ ...i, qty: Number(i.qty) || 0, rate: Number(i.rate) || 0, gstPct: i.gstPct === '' ? '' : Number(i.gstPct) || 0 })),
       po: {
         ...p, no: f.no.trim(), date: f.date, supplier: f.supplier.trim(), address: f.address.trim(), gstin: f.gstin.trim().toUpperCase(), email: f.email.trim(),
         deliveryDate: f.deliveryDate, billTo: f.billTo.trim(), shipTo: f.shipTo.trim(),
@@ -1073,8 +1078,11 @@ function PoForm({ o, sub, onClose, onSave, onPreview }) {
         <span style={{ flex: 1 }} />
         <button className="btn" disabled={!valid} onClick={() => onPreview({ ...o, ...patch() })}><Ico name="print" />Preview</button>
         <button className="btn" disabled={!valid} onClick={() => { onSave(patch(), false); onClose(); }}>Save</button>
-        <button className="btn primary" disabled={!valid} onClick={() => { onSave(patch(), true); onClose(); }}><Ico name="action" />Save And Send</button>
+        <button className="btn primary" disabled={!valid} onClick={() => { onSave(patch(), true); onClose(); }}><Ico name="action" />{o.po?.sentAt ? 'Save And Send Again' : 'Save And Send'}</button>
       </>}>
+      {o.po?.sentAt && (
+        <div className="alert info">This PO was already sent on {fmtDT(o.po.sentAt)}. Saving changes the PO <b>and the order</b>; press “Save And Send Again” to send the new PDF to the {who.toLowerCase()}.</div>
+      )}
       <Sec icon="pdf" title={`PO & ${who.toLowerCase()}`} sub={`PO number, ${who.toLowerCase()} and delivery date`}>
         <div className="po-grid4">
           <Field label="PO Number *" hint={dupNo ? 'This PO number is already used' : ''}><input value={f.no} onChange={(e) => set('no', e.target.value)} /></Field>
@@ -1098,13 +1106,14 @@ function PoForm({ o, sub, onClose, onSave, onPreview }) {
           <div className="po-box"><b>Shipping Address</b><textarea rows={3} value={f.shipTo} onChange={(e) => set('shipTo', e.target.value)} /></div>
         </div>
       </Sec>
-      <Sec icon="products" title="Items" sub="Qty from the order · rate and GST % from Master → Products (can be changed here)">
+      <Sec icon="products" title="Items" sub="Qty from the order, rate and GST % from Master → Products – a change here changes the order too">
         <table className="tbl mini">
           <thead><tr><th>#</th><th>Product</th><th>Size</th><th>Qty</th><th>Unit</th><th>Rate (₹)</th><th>GST %</th><th>Amount</th></tr></thead>
           <tbody>
             {f.items.map((i, x) => (
               <tr key={x}>
-                <td>{x + 1}</td><td><b>{i.desc}</b></td><td>{[i.size, i.grade].filter(Boolean).join(' / ') || '—'}</td><td>{i.qty}</td>
+                <td>{x + 1}</td><td><b>{i.desc}</b></td><td>{[i.size, i.grade].filter(Boolean).join(' / ') || '—'}</td>
+                <td><input type="number" min="0" style={{ width: 90 }} value={i.qty} onChange={(e) => setItem(x, 'qty', e.target.value)} /></td>
                 <td>{i.uom || unitOf(state.items, i) || '—'}</td>
                 <td><input type="number" min="0" style={{ width: 110 }} value={i.rate} onChange={(e) => setItem(x, 'rate', e.target.value)} /></td>
                 <td><input type="number" min="0" style={{ width: 70 }} value={i.gstPct} onChange={(e) => setItem(x, 'gstPct', e.target.value)} /></td>
