@@ -156,7 +156,7 @@ export function AdviceSummary({ a, compact, hideItems, minimal }) {
         <Badge a={a} />
       </div>
 
-      {minimal ? <div className="grid2"><Row k="Order Ref" v={a.orderRef} /></div> : <div className="grid2">
+      {minimal ? <div className="grid2"><Row k={L.party} v={a.party} /><Row k="Order Ref" v={a.orderRef} /></div> : <div className="grid2">
         <Row k={L.party} v={a.party} />
         <Row k="Order Ref" v={a.orderRef} />
         <Row k="Transporter" v={a.transport.name} />
