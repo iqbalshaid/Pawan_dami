@@ -41,6 +41,12 @@ export const interState = (co, v, theirGstin) => {
 };
 /** Email + WhatsApp printed on the PO: those of the user who made it (from their profile, saved on the PO). */
 export const contactOfPo = (o) => ({ email: o.po?.byEmail || '', whatsapp: o.po?.byMobile || '' });
+/** Company email / mobile printed on POs: the Super Admin's profile (settings.companyContact), else the PO maker's. */
+export const companyContactOf = (o, settings) => {
+  const owner = settings?.companyContact || {};
+  const ct = contactOfPo(o);
+  return { email: owner.email || ct.email || '', whatsapp: owner.mobile || ct.whatsapp || '' };
+};
 /** Extra terms added on this PO ("Add Term"); the company's standard terms are part of the uploaded PO format. */
 export const termsOfPo = (o) => (Array.isArray(o.po?.terms) ? o.po.terms : []);
 /**
@@ -112,7 +118,7 @@ export async function buildPoPdf(o, state) {
   const [{ jsPDF }, { autoTable }, logoData] = await Promise.all([import('jspdf'), import('jspdf-autotable'), logoOf(settings)]);
   const sub = 'purchase';
   const co = companyOf(settings, o.po);
-  const ct = contactOfPo(o);
+  const ct = companyContactOf(o, settings);
   ct.email = ct.email || co.email;
   const partyName = o.po?.supplier || o.vendor || '';
   const v = (state.vendors || []).find((x) => x.type === 'Purchase' && nm(x.name) === nm(partyName)) || {};
@@ -330,7 +336,8 @@ export async function poData(o, state) {
   const settings = state.settings || {};
   const sub = 'purchase';
   const co = companyOf(settings, o.po);
-  const ct = contactOfPo(o);
+  const ct = contactOfPo(o); // the user who made the PO (contact person)
+  const own = companyContactOf(o, settings); // company email / mobile (Super Admin)
   const po = o.po || {};
   const has = (k) => po[k] !== undefined && po[k] !== null;
   const partyName = po.supplier || o.vendor || '';
@@ -349,7 +356,9 @@ export async function poData(o, state) {
   const amt = (n, show) => (show ? money(n) : '');
   return {
     company_name: co.name, company_address: co.address, company_gstin: co.gstin, company_pan: co.pan,
-    company_email: ct.email || co.email || '', company_whatsapp: ct.whatsapp || '', logo: (await logoOf(settings)) || '',
+    company_email: own.email || co.email || '', company_whatsapp: own.whatsapp, company_phone: own.whatsapp, company_mobile: own.whatsapp,
+    logo: (await logoOf(settings)) || '',
+    sign_team: 'Purchase', // the team that issues the PO (signature blocks)
     our_contact: has('contact') ? po.contact : [po.by || o.by, ct.whatsapp].filter(Boolean).join(' - '),
     title: 'PURCHASE ORDER',
     po_no: po.no || '', po_date: dmy(po.date || po.time || o.date), order_no: o.no || '', order_date: dmy(o.date),
@@ -439,8 +448,13 @@ async function htmlToPdf(docHtml) {
 
 /** HTML of a PO in an uploaded format (for previews). */
 export async function poHtml(o, state, html) {
-  return safeDoc(fillTemplate(html, await poData(o, state)) + designCss(state.settings?.poDesign));
+  let filled = fillTemplate(html, await poData(o, state));
+  // Master → PO Format → "Change text on the format": fixed words the AI copied wrongly, replaced in the filled PO
+  for (const { from, to } of textFixesOf(state.settings)) filled = filled.split(esc(from)).join(esc(to));
+  return safeDoc(filled + designCss(state.settings?.poDesign));
 }
+/** [{ from, to }] text replacements of the uploaded format (blank "from" rows dropped). */
+export const textFixesOf = (settings) => (settings?.poFormat?.purchase?.fixes || []).filter((x) => String(x.from || '').trim());
 
 /**
  * Master → PO Format → "Logo and header": the logo's size, position and a small shift, applied over the uploaded

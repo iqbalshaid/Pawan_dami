@@ -507,7 +507,7 @@ export function PoFormatPage() {
     const t = setTimeout(() => (async () => {
       const sample = SAMPLE_PO(sub, state.settings);
       if (html) {
-        const st = { ...state, settings: { ...state.settings, poDesign: design, poFormat: { ...all, [sub]: { ...(cur || {}), html, terms: cleanTerms(terms) } } } };
+        const st = { ...state, settings: { ...state.settings, poDesign: design, poFormat: { ...all, [sub]: { ...(cur || {}), html, terms: cleanTerms(terms), fixes: cleanFixes(fixes) } } } };
         const h = await poHtml(sample, st, html);
         if (live) setView({ html: h, pdf: '' });
         return;
@@ -519,7 +519,7 @@ export function PoFormatPage() {
     })().catch((e) => live && setErr(e.message)), 300);
     return () => { live = false; clearTimeout(t); if (url) URL.revokeObjectURL(url); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [html, sub, state.settings, terms, design]);
+  }, [html, sub, state.settings, terms, design, fixes]);
 
   const uploadLogo = async (file) => {
     if (!file) return;
@@ -549,9 +549,17 @@ export function PoFormatPage() {
   // the uploaded file is kept for "Your uploaded PO" only when small (settings are loaded on every page)
   const save = () => {
     const keep = draft.src && draft.src.length <= 1_000_000 ? draft.src : '';
-    saveSettings({ poFormat: { ...all, [sub]: { html: draft.html, terms: cleanTerms(terms), file: draft.file, source: keep, time: new Date().toISOString(), by: user.name } } });
+    saveSettings({ poFormat: { ...all, [sub]: { html: draft.html, terms: cleanTerms(terms), fixes: cleanFixes(fixes), file: draft.file, source: keep, time: new Date().toISOString(), by: user.name } } });
     setDraft(null);
   };
+  // "Change text on the format": [{ from, to }], saved with the format
+  const savedFixes = Array.isArray(cur?.fixes) ? cur.fixes : [];
+  const [fixes, setFixes] = useState(savedFixes);
+  useEffect(() => { if (!draft) setFixes(savedFixes); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [cur?.time, draft]);
+  const cleanFixes = (l) => l.map((x) => ({ from: x.from.trim(), to: x.to.trim() })).filter((x) => x.from);
+  const fixesChanged = JSON.stringify(cleanFixes(fixes)) !== JSON.stringify(cleanFixes(savedFixes));
+  const setFix = (i, k, v) => setFixes((l) => l.map((x, n) => (n === i ? { ...x, [k]: v } : x)));
+  const saveFixes = () => saveSettings({ poFormat: { ...all, [sub]: { ...cur, fixes: cleanFixes(fixes), time: new Date().toISOString(), by: user.name } } });
   const saveTerms = () => saveSettings({ poFormat: { ...all, [sub]: { ...cur, terms: cleanTerms(terms), time: new Date().toISOString(), by: user.name } } });
   const remove = () => confirm(`Remove your ${sub} PO format? POs will use the built-in format again.`) && saveSettings({ poFormat: { ...all, [sub]: null } });
   const label = 'Purchase';
@@ -602,6 +610,31 @@ export function PoFormatPage() {
             {termsInTemplate
               ? <TermsEditor value={terms} onChange={setTerms} />
               : <div className="alert warn">This format was made by an older version and has its terms written into it, so they cannot be edited. Upload the PO file again (“{draft ? 'Try another file' : `Upload ${label} PO format`}”) to get editable terms.</div>}
+          </div>
+        )}
+        {html && (
+          <div className="po-sec" style={{ margin: '12px 0' }}>
+            <div className="toolbar" style={{ alignItems: 'center', gap: 10 }}>
+              <div style={{ flex: 1 }}>
+                <b>Change text on the format</b>
+                <div className="muted">Wrong words on the PO? Type the text exactly as the preview shows it and what it should be, e.g. “Stores.Pawan Putra Tubes and Power” → “Purchase – Pawan Putra Tubes”.</div>
+              </div>
+              {!draft && (
+                <>
+                  {fixesChanged && <button className="btn" onClick={() => setFixes(savedFixes)}>Undo changes</button>}
+                  <button className="btn primary" disabled={!fixesChanged} onClick={saveFixes}><Ico name="approve" />Save Changes</button>
+                </>
+              )}
+            </div>
+            {fixes.map((x, i) => (
+              <div className="po-term" key={i}>
+                <input value={x.from} autoFocus={!x.from} onChange={(e) => setFix(i, 'from', e.target.value)} placeholder="Text on the PO now" />
+                <span style={{ width: 'auto' }}>→</span>
+                <input value={x.to} onChange={(e) => setFix(i, 'to', e.target.value)} placeholder="Change to (blank = remove)" />
+                <button className="icon-btn" title="Remove" onClick={() => setFixes((l) => l.filter((_, n) => n !== i))}>✕</button>
+              </div>
+            ))}
+            <button className="btn sm" onClick={() => setFixes((l) => [...l, { from: '', to: '' }])}><Ico name="add" />Add Change</button>
           </div>
         )}
         <div className="po-fmt-grid">

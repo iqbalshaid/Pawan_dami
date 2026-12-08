@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import Ico from '../components/Icon.jsx';
 import { useStore } from '../store.jsx';
-import { INDENT_STATUS, isRejected, lineIsItem, orderProgress, poProgress, soApproved, termsText, unitOf } from '../data.js';
+import { INDENT_STATUS, deptNameOf, isRejected, lineIsItem, orderProgress, poProgress, soApproved, termsText, unitOf } from '../data.js';
 import { Badge, Empty, Field, Modal, PageHead, Timeline, fileToDataUrl } from '../components/ui.jsx';
 import Combo from '../components/Combo.jsx';
 import PartyCard from '../components/PartyCard.jsx';
@@ -1032,7 +1032,7 @@ function PoForm({ o, onClose, onSave, onPreview }) {
       phone: pick('phone', v?.mobile),
       indentNo: pick('indentNo', o.no),
       indentDate: pick('indentDate', String(o.date || '').slice(0, 10)),
-      department: pick('department', o.dept),
+      department: pick('department', deptNameOf(state.departments, o.dept)),
       rfqNo: pick('rfqNo'),
       quotationNo: pick('quotationNo'),
       quotationDate: pick('quotationDate'),
@@ -1052,6 +1052,7 @@ function PoForm({ o, onClose, onSave, onPreview }) {
   };
   const [f, setF] = useState(init);
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
+  const depts = (state.departments || []).map((d) => d.name).filter(Boolean).sort((a, b) => a.localeCompare(b));
   const setItem = (x, k, v) => setF((s) => ({ ...s, items: s.items.map((i, n) => (n === x ? { ...i, [k]: v } : i)) }));
   const setTerm = (x, v) => setF((s) => ({ ...s, terms: s.terms.map((t, n) => (n === x ? v : t)) }));
   // a new supplier / customer brings their address, GSTIN and email
@@ -1136,7 +1137,13 @@ function PoForm({ o, onClose, onSave, onPreview }) {
         <div className="po-grid4">
           <Field label="IND No. (Indent)"><input value={f.indentNo} onChange={(e) => set('indentNo', e.target.value)} /></Field>
           <Field label="IND Date"><input type="date" value={f.indentDate} onChange={(e) => set('indentDate', e.target.value)} /></Field>
-          <Field label="Department"><input value={f.department} onChange={(e) => set('department', e.target.value)} placeholder="e.g. Administrative" /></Field>
+          <Field label="Department" hint={depts.length ? '' : 'Add departments in Master → Departments'}>
+            <Select value={f.department} onChange={(e) => set('department', e.target.value)}>
+              <option value="">Select department</option>
+              {f.department && !depts.includes(f.department) && <option value={f.department}>{f.department}</option>}
+              {depts.map((d) => <option key={d} value={d}>{d}</option>)}
+            </Select>
+          </Field>
           <Field label="RFQ No."><input value={f.rfqNo} onChange={(e) => set('rfqNo', e.target.value)} /></Field>
           <Field label="Quotation No."><input value={f.quotationNo} onChange={(e) => set('quotationNo', e.target.value)} /></Field>
           <Field label="Quotation Date"><input type="date" value={f.quotationDate} onChange={(e) => set('quotationDate', e.target.value)} /></Field>

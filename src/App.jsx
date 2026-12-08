@@ -113,7 +113,16 @@ function Group({ title, icon, id, count, children, paths, nested }) {
 
 export default function App() {
   const { pathname } = useLocation();
-  const { state, user, can, canMenu, status, syncError, clearSyncError, page, loadPage } = useStore();
+  const { state, user, can, canMenu, status, syncError, clearSyncError, page, loadPage, saveSettings } = useStore();
+  // The company contact printed on every PO (email / mobile) is the Super Admin's profile. Other users cannot read that
+  // profile, so the Super Admin's app keeps a copy in the settings (settings.companyContact) up to date.
+  React.useEffect(() => {
+    if (!page?.ready || user?.role !== 'superadmin' || Object.keys(state.settings || {}).length < 2) return;
+    const want = { email: user.email || '', mobile: user.mobile || '' };
+    const have = state.settings.companyContact || {};
+    if (have.email !== want.email || have.mobile !== want.mobile) saveSettings({ companyContact: want });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page?.ready, user?.role, user?.email, user?.mobile, state.settings?.companyContact]);
   // which page_data the open route needs
   const want = pageFor(pathname);
   const wantKey = `${want.page}|${want.sub || ''}`;
