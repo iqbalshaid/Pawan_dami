@@ -15,7 +15,7 @@ import { ExportButtons, ImportButtons, ImportMsg } from '../components/DataIO.js
 import { importMessage, importRows } from '../components/importRows.js';
 import useSafeDelete from '../components/useSafeDelete.js';
 import Select from '../components/Select.jsx';
-import { SAMPLE_PO, poHtml, poPdfBlob } from '../lib/poPdf.js';
+import { DESIGN_DEFAULT, SAMPLE_PO, poHtml, poPdfBlob } from '../lib/poPdf.js';
 import { aiPoTemplate } from '../lib/aiScan.js';
 import TermsEditor, { cleanTerms } from '../components/TermsEditor.jsx';
 
@@ -464,12 +464,11 @@ export function TermModal({ term, label, onClose, onSave, title }) {
   );
 }
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const readDataUrl = (file) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(new Error('Could not read the file')); r.readAsDataURL(file); });
 
 /* ═══════════ PO Format: upload your own Purchase PO (PDF or photo). The AI turns it once into a template
    (settings.poFormat = { purchase: { html, file, time, by } }); every PO is then filled into it.
-   Company details printed on every PO: name, address, GST, PAN, email (settings.company). ═══════════ */
+   Our GSTIN / PAN and every other PO detail are filled in the Generate PO form. ═══════════ */
 export function PoFormatPage() {
   const { state, saveSettings, user } = useStore();
   const sub = 'purchase';
@@ -487,25 +486,49 @@ export function PoFormatPage() {
   const termsChanged = JSON.stringify(cleanTerms(terms)) !== JSON.stringify(cleanTerms(savedTerms));
   // an older format has its terms written into the template – it cannot show edited terms
   const termsInTemplate = html.includes('{{#term_groups}}');
+  // "Logo and header" panel (settings.poDesign) – changes show in the preview at once, kept with "Save"
+  const savedDesign = { ...DESIGN_DEFAULT, ...(state.settings?.poDesign || {}) };
+  const [design, setDesign] = useState(savedDesign);
+  const setD = (k, v) => setDesign((d) => ({ ...d, [k]: v }));
+  const designChanged = JSON.stringify(design) !== JSON.stringify(savedDesign);
+  const [tab, setTab] = useState('ours'); // preview tab: 'ours' (sample data) | 'theirs' (the uploaded file)
+  const source = draft?.src || cur?.source || ''; // the uploaded PO file as a data URL
+  const [sourceUrl, setSourceUrl] = useState('');
+  useEffect(() => {
+    if (!source.startsWith('data:application/pdf')) { setSourceUrl(source); return undefined; }
+    // a PDF data URL does not open inside a frame in every browser – show it from a blob URL
+    let url = '';
+    fetch(source).then((r) => r.blob()).then((b) => { url = URL.createObjectURL(b); setSourceUrl(url); }).catch(() => setSourceUrl(''));
+    return () => { if (url) URL.revokeObjectURL(url); };
+  }, [source]);
 
   useEffect(() => {
     let live = true, url;
     const t = setTimeout(() => (async () => {
       const sample = SAMPLE_PO(sub, state.settings);
       if (html) {
-        const st = { ...state, settings: { ...state.settings, poFormat: { ...all, [sub]: { ...(cur || {}), html, terms: cleanTerms(terms) } } } };
+        const st = { ...state, settings: { ...state.settings, poDesign: design, poFormat: { ...all, [sub]: { ...(cur || {}), html, terms: cleanTerms(terms) } } } };
         const h = await poHtml(sample, st, html);
         if (live) setView({ html: h, pdf: '' });
         return;
       }
       // no own format → show the built-in one
-      const { blob } = await poPdfBlob(sample, { ...state, settings: { ...state.settings, poFormat: {} } });
+      const { blob } = await poPdfBlob(sample, { ...state, settings: { ...state.settings, poDesign: design, poFormat: {} } });
       url = URL.createObjectURL(blob);
       if (live) setView({ html: '', pdf: url });
     })().catch((e) => live && setErr(e.message)), 300);
     return () => { live = false; clearTimeout(t); if (url) URL.revokeObjectURL(url); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [html, sub, state.settings, terms]);
+  }, [html, sub, state.settings, terms, design]);
+
+  const uploadLogo = async (file) => {
+    if (!file) return;
+    setErr('');
+    if (!/^image\/(jpeg|png)$/.test(file.type)) return setErr('Upload the logo as a JPG or PNG.');
+    if (file.size > 300 * 1024) return setErr('Logo is too big – keep it under 300 KB.');
+    setD('logo', await readDataUrl(file));
+  };
+  const saveDesign = () => saveSettings({ poDesign: design });
 
   const upload = async (file) => {
     if (!file) return;
@@ -514,14 +537,21 @@ export function PoFormatPage() {
     if (!/^(application\/pdf|image\/(jpeg|png|webp))$/.test(file.type)) return setErr('Upload a PDF, JPG or PNG of your PO.');
     setBusy(true);
     try {
-      const r = await aiPoTemplate(await readDataUrl(file), sub);
-      setDraft({ ...r, file: file.name });
+      const src = await readDataUrl(file);
+      const r = await aiPoTemplate(src, sub);
+      setDraft({ ...r, file: file.name, src });
       setTerms(r.terms);
+      setTab('ours');
     } catch (e) {
       setErr(e.noKey ? 'No API key saved. Add the AI API key in Master → AI Photo Scan first.' : e.message);
     } finally { setBusy(false); }
   };
-  const save = () => { saveSettings({ poFormat: { ...all, [sub]: { html: draft.html, terms: cleanTerms(terms), file: draft.file, time: new Date().toISOString(), by: user.name } } }); setDraft(null); };
+  // the uploaded file is kept for "Your uploaded PO" only when small (settings are loaded on every page)
+  const save = () => {
+    const keep = draft.src && draft.src.length <= 1_000_000 ? draft.src : '';
+    saveSettings({ poFormat: { ...all, [sub]: { html: draft.html, terms: cleanTerms(terms), file: draft.file, source: keep, time: new Date().toISOString(), by: user.name } } });
+    setDraft(null);
+  };
   const saveTerms = () => saveSettings({ poFormat: { ...all, [sub]: { ...cur, terms: cleanTerms(terms), time: new Date().toISOString(), by: user.name } } });
   const remove = () => confirm(`Remove your ${sub} PO format? POs will use the built-in format again.`) && saveSettings({ poFormat: { ...all, [sub]: null } });
   const label = 'Purchase';
@@ -531,7 +561,6 @@ export function PoFormatPage() {
         title="Master · PO Format"
         sub="Upload your own Purchase PO (PDF or photo). AI copies its layout once; every PO is then made in that format with the order's data. Without an upload the built-in format is used."
       />
-      <CompanyCard />
       <div className="card">
         <div className="toolbar" style={{ alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <div style={{ flex: 1, minWidth: 220 }}>
@@ -575,43 +604,61 @@ export function PoFormatPage() {
               : <div className="alert warn">This format was made by an older version and has its terms written into it, so they cannot be edited. Upload the PO file again (“{draft ? 'Try another file' : `Upload ${label} PO format`}”) to get editable terms.</div>}
           </div>
         )}
-        <p className="muted" style={{ margin: '8px 0' }}>Preview with sample data:</p>
-        {view.html
-          ? <iframe className="po-frame" sandbox="" srcDoc={view.html} title="PO format preview" />
-          : view.pdf ? <iframe className="po-frame" src={view.pdf} title="Built-in PO format" /> : <div className="page-loading"><span /></div>}
+        <div className="po-fmt-grid">
+          <div>
+            <div className="po-fmt-tabs">
+              <button className={tab === 'ours' ? 'on' : ''} onClick={() => setTab('ours')}>Our format (sample data)</button>
+              {source && <button className={tab === 'theirs' ? 'on' : ''} onClick={() => setTab('theirs')}>Your uploaded PO</button>}
+            </div>
+            {tab === 'theirs' && source
+              ? (source.startsWith('data:image/')
+                ? <div className="po-frame po-source"><img src={source} alt="Your uploaded PO" /></div>
+                : sourceUrl ? <iframe className="po-frame" src={sourceUrl} title="Your uploaded PO" /> : <div className="page-loading"><span /></div>)
+              : view.html
+                ? <iframe className="po-frame" sandbox="" srcDoc={view.html} title="PO format preview" />
+                : view.pdf ? <iframe className="po-frame" src={view.pdf} title="Built-in PO format" /> : <div className="page-loading"><span /></div>}
+          </div>
+          <div className="po-design">
+            <div className="po-terms-head">
+              <b>Logo and header</b>
+              <button className="btn primary sm" disabled={!designChanged} onClick={saveDesign}><Ico name="approve" />Save</button>
+            </div>
+            <p className="muted">Your logo is printed at the top of every PO. Size, position and the move sliders change where it sits on your uploaded format.</p>
+            <div className="po-logo-row">
+              <img src={design.logo || '/logo.jpg'} alt="Logo" />
+              <div>
+                <label className="btn sm"><Ico name="upload" />{design.logo ? 'Change logo' : 'Upload logo'}
+                  <input type="file" hidden accept="image/png,image/jpeg" onChange={(e) => { uploadLogo(e.target.files[0]); e.target.value = ''; }} />
+                </label>
+                {design.logo && <button className="btn sm" onClick={() => setD('logo', '')}>Use default</button>}
+              </div>
+            </div>
+            <div className="po-slider">
+              <div><span>Size (height)</span><span className="muted">{design.logoH ? `${design.logoH} px` : 'As designed'}</span></div>
+              <input type="range" min="0" max="160" step="2" value={design.logoH} disabled={!html} onChange={(e) => setD('logoH', Number(e.target.value))} />
+            </div>
+            <div className="po-slider"><span>Logo position</span></div>
+            <div className="po-pos">
+              {[['', 'As designed'], ['left', 'Left'], ['center', 'Center'], ['right', 'Right']].map(([v, l]) => (
+                <button key={l} className={`btn sm${design.logoPos === v ? ' primary' : ''}`} disabled={!html} onClick={() => setD('logoPos', v)}>{l}</button>
+              ))}
+            </div>
+            <div className="po-slider">
+              <div><span>Move left / right</span><span className="muted">{design.dx} mm</span></div>
+              <input type="range" min="-60" max="60" value={design.dx} disabled={!html} onChange={(e) => setD('dx', Number(e.target.value))} />
+            </div>
+            <div className="po-slider">
+              <div><span>Move up / down</span><span className="muted">{design.dy} mm</span></div>
+              <input type="range" min="-30" max="30" value={design.dy} disabled={!html} onChange={(e) => setD('dy', Number(e.target.value))} />
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {designChanged && <button className="btn sm" onClick={() => setDesign(savedDesign)}>Undo changes</button>}
+              <button className="btn sm" onClick={() => setDesign({ ...DESIGN_DEFAULT, logo: design.logo })}>Reset position</button>
+            </div>
+            {!html && <small className="muted">Size, position and move work on an uploaded format; the built-in format only uses the logo.</small>}
+          </div>
+        </div>
       </div>
     </>
-  );
-}
-
-/** Company details printed on every PO (both formats): name, address, GST number, PAN number, email. */
-function CompanyCard() {
-  const { state, saveSettings } = useStore();
-  const saved = state.settings?.company || {};
-  const [co, setCo] = useState({ name: '', address: '', gstin: '', pan: '', email: '', ...saved });
-  const [done, setDone] = useState(false);
-  const setC = (k, v) => { setDone(false); setCo((s) => ({ ...s, [k]: v })); };
-  const e = {
-    gstin: co.gstin && co.gstin.trim().length !== 15 ? 'GST number must be 15 characters' : '',
-    pan: co.pan && co.pan.trim().length !== 10 ? 'PAN must be 10 characters' : '',
-    email: co.email && !EMAIL_RE.test(co.email.trim()) ? 'Enter a valid email' : '',
-  };
-  const save = () => {
-    saveSettings({ company: { ...saved, name: co.name.trim(), address: co.address.trim(), gstin: co.gstin.trim().toUpperCase(), pan: co.pan.trim().toUpperCase(), email: co.email.trim() } });
-    setDone(true);
-  };
-  return (
-    <div className="card">
-      <div className="po-terms-head"><h4 style={{ margin: 0 }}>Company details (printed on every PO)</h4>
-        <button className="btn primary" disabled={Object.values(e).some(Boolean)} onClick={save}><Ico name="approve" />Save</button></div>
-      {done && <div className="alert ok" style={{ marginTop: 8 }}>Saved.</div>}
-      <div className="form-grid">
-        <Field label="Company name"><input value={co.name} onChange={(x) => setC('name', x.target.value)} placeholder="Pawan Putra Tubes" /></Field>
-        <Field label="Email" hint={e.email}><input type="email" value={co.email} onChange={(x) => setC('email', x.target.value)} placeholder="info@company.com" /></Field>
-        <Field label="Address" span={2}><input value={co.address} onChange={(x) => setC('address', x.target.value)} placeholder="Urla Guma Road, Borjhara, Urla, Raipur, Chhattisgarh" /></Field>
-        <Field label="GST number" hint={e.gstin}><input maxLength={15} value={co.gstin} onChange={(x) => setC('gstin', x.target.value)} placeholder="22ABCDE1234F1Z5" /></Field>
-        <Field label="PAN number" hint={e.pan}><input maxLength={10} value={co.pan} onChange={(x) => setC('pan', x.target.value)} placeholder="ABCDE1234F" /></Field>
-      </div>
-    </div>
   );
 }

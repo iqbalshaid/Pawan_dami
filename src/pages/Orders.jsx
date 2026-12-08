@@ -1013,6 +1013,9 @@ function PoForm({ o, onClose, onSave, onPreview }) {
   const vendors = (state.vendors || []).filter((v) => v.type === vtype);
   const findV = (n) => vendors.find((v) => v.name.trim().toLowerCase() === String(n || '').trim().toLowerCase());
   const addrOf = (v) => (v ? [v.address, v.district, v.state].filter(Boolean).join(', ') : '');
+  // the last PO made – our GSTIN / PAN are taken from it for a new PO
+  const lastPo = (state.orders || []).filter((x) => x.id !== o.id && x.po?.ourGstin !== undefined)
+    .sort((a, b) => String(b.po.time || '').localeCompare(String(a.po.time || '')))[0]?.po;
   const init = () => {
     const p = o.po || {};
     const party = p.supplier || vendorOf(o) || '';
@@ -1035,6 +1038,8 @@ function PoForm({ o, onClose, onSave, onPreview }) {
       quotationDate: pick('quotationDate'),
       contact: pick('contact', [user?.name, user?.mobile].filter(Boolean).join(' - ')),
       deliveryDate: pick('deliveryDate', o.deliveryDate || o.requiredBy),
+      ourGstin: pick('ourGstin', lastPo?.ourGstin ?? co.gstin),
+      ourPan: pick('ourPan', lastPo?.ourPan ?? co.pan),
       billTo: pick('billTo', co.address),
       shipTo: pick('shipTo', co.address),
       terms: Array.isArray(p.terms) ? p.terms : [], // extra terms of this PO only
@@ -1054,14 +1059,15 @@ function PoForm({ o, onClose, onSave, onPreview }) {
     const v = findV(name);
     setF((s) => ({ ...s, supplier: name, ...(v ? { address: addrOf(v), gstin: v.gst || '', email: v.email || '', phone: v.mobile || '' } : {}) }));
   };
-  const co = companyOf(state.settings);
   // the uploaded PO format prints its Terms & Conditions from data (they can be changed per PO); the built-in one has none
   const fmt = formatOf(state.settings, 'purchase');
   const hasStdTerms = !!fmt?.html?.includes('{{#term_groups}}');
   const fmtTerms = cleanTerms(fmt?.terms);
   const dupNo = (state.orders || []).some((x) => x.id !== o.id && x.po?.no && x.po.no.trim().toLowerCase() === f.no.trim().toLowerCase());
   const badEmail = f.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim());
-  const valid = f.no.trim() && !dupNo && f.supplier.trim() && f.date && !badEmail && f.items.every((i) => Number(i.qty) > 0);
+  const badGst = f.ourGstin.trim() && f.ourGstin.trim().length !== 15;
+  const badPan = f.ourPan.trim() && f.ourPan.trim().length !== 10;
+  const valid = f.no.trim() && !dupNo && f.supplier.trim() && f.date && !badEmail && !badGst && !badPan && f.items.every((i) => Number(i.qty) > 0);
   const lineAmt = (i) => (Number(i.qty) || 0) * (Number(i.rate) || 0) * (1 - Math.min(100, Number(i.disc) || 0) / 100);
   const amount = f.items.reduce((s, i) => s + lineAmt(i), 0);
   const tax = f.items.reduce((s, i) => s + (lineAmt(i) * (Number(i.gstPct) || 0)) / 100, 0);
@@ -1075,6 +1081,7 @@ function PoForm({ o, onClose, onSave, onPreview }) {
       po: {
         ...p, no: f.no.trim(), date: f.date, supplier: f.supplier.trim(), address: f.address.trim(), gstin: f.gstin.trim().toUpperCase(), email: f.email.trim(),
         deliveryDate: f.deliveryDate, billTo: f.billTo.trim(), shipTo: f.shipTo.trim(),
+        ourGstin: f.ourGstin.trim().toUpperCase(), ourPan: f.ourPan.trim().toUpperCase(),
         phone: f.phone.trim(), indentNo: f.indentNo.trim(), indentDate: f.indentDate, department: f.department.trim(),
         rfqNo: f.rfqNo.trim(), quotationNo: f.quotationNo.trim(), quotationDate: f.quotationDate, contact: f.contact.trim(),
         terms: f.terms.map((t) => t.trim()).filter(Boolean), rate: Number(f.items[0]?.rate) || 0,
@@ -1123,9 +1130,8 @@ function PoForm({ o, onClose, onSave, onPreview }) {
         <div className="po-grid3">
           <div className="po-box">
             <b>Our Commercial Details</b>
-            <div className="muted">GSTIN: <b>{co.gstin || '-'}</b></div>
-            <div className="muted">PAN No.: <b>{co.pan || '-'}</b></div>
-            <small className="muted">Change in Master → PO Format</small>
+            <Field label="Our GSTIN" hint={badGst ? 'GSTIN must be 15 characters' : ''}><input maxLength={15} value={f.ourGstin} onChange={(e) => set('ourGstin', e.target.value)} placeholder="Enter our GSTIN" /></Field>
+            <Field label="Our PAN No." hint={badPan ? 'PAN must be 10 characters' : ''}><input maxLength={10} value={f.ourPan} onChange={(e) => set('ourPan', e.target.value)} placeholder="Enter our PAN" /></Field>
           </div>
           <div className="po-box"><b>Billing Address</b><textarea rows={3} value={f.billTo} onChange={(e) => set('billTo', e.target.value)} /></div>
           <div className="po-box"><b>Shipping Address</b><textarea rows={3} value={f.shipTo} onChange={(e) => set('shipTo', e.target.value)} /></div>

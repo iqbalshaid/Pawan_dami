@@ -19,8 +19,16 @@ export const DEFAULT_COMPANY = {
   address: 'Urla Guma Road, Borjhara, Urla, Raipur, Chhattisgarh',
   state: 'Chhattisgarh', gstin: '', pan: '', email: '',
 };
-/** Company details from Master → PO Format (name, address, GST, PAN, email); blanks fall back to the defaults. */
-export const companyOf = (settings) => ({ ...DEFAULT_COMPANY, ...Object.fromEntries(Object.entries(settings?.company || {}).filter(([, v]) => v)) });
+/**
+ * Our company details (name, address, GST, PAN, email): the defaults, then any older saved settings.company, then the
+ * GSTIN / PAN typed on this PO (PO form → Our Commercial Details).
+ */
+export const companyOf = (settings, po) => {
+  const co = { ...DEFAULT_COMPANY, ...Object.fromEntries(Object.entries(settings?.company || {}).filter(([, v]) => v)) };
+  if (po?.ourGstin !== undefined) co.gstin = po.ourGstin;
+  if (po?.ourPan !== undefined) co.pan = po.ourPan;
+  return co;
+};
 /**
  * Other-state party → IGST, same state → CGST + SGST. Compared by GST state code (first 2 digits of the GSTIN);
  * a party without GSTIN is compared by its state name. Unknown → same state.
@@ -78,6 +86,9 @@ function linesOf(o, state) {
   });
 }
 
+/** The logo printed on POs: the one uploaded in Master → PO Format, else the app's own logo. */
+const logoOf = async (settings) => settings?.poDesign?.logo || (await logo());
+
 let logoCache;
 async function logo() {
   if (logoCache !== undefined) return logoCache;
@@ -97,10 +108,10 @@ const LINE = [200, 205, 215];
  * Returns the jsPDF document.
  */
 export async function buildPoPdf(o, state) {
-  const [{ jsPDF }, { autoTable }, logoData] = await Promise.all([import('jspdf'), import('jspdf-autotable'), logo()]);
   const settings = state.settings || {};
+  const [{ jsPDF }, { autoTable }, logoData] = await Promise.all([import('jspdf'), import('jspdf-autotable'), logoOf(settings)]);
   const sub = 'purchase';
-  const co = companyOf(settings);
+  const co = companyOf(settings, o.po);
   const ct = contactOfPo(o);
   ct.email = ct.email || co.email;
   const partyName = o.po?.supplier || o.vendor || '';
@@ -122,7 +133,17 @@ export async function buildPoPdf(o, state) {
   // ── header: logo + company ──
   let y = M;
   box(M, y, 150, 56);
-  if (logoData) doc.addImage(logoData, 'JPEG', M + 6, y + 6, 138, 138 * 247 / 800);
+  if (logoData) {
+    // fit the logo (built-in one or uploaded in Master → PO Format) in the 138 × 44 pt box, keeping its shape
+    let lw = 138, lh = 138 * 247 / 800, kind = 'JPEG';
+    try {
+      const p = doc.getImageProperties(logoData);
+      kind = p.fileType || kind;
+      const k = Math.min(138 / p.width, 44 / p.height);
+      lw = p.width * k; lh = p.height * k;
+    } catch { /* keep the built-in size */ }
+    doc.addImage(logoData, kind, M + 6 + (138 - lw) / 2, y + 6 + (44 - lh) / 2, lw, lh);
+  }
   font(17, 'bold');
   doc.text(t(co.name).toUpperCase(), W - M, y + 16, { align: 'right' });
   font(8.5, 'normal', [75, 85, 99]);
@@ -308,7 +329,7 @@ export const formatOf = (settings, sub) => (settings?.poFormat?.[sub]?.html ? se
 export async function poData(o, state) {
   const settings = state.settings || {};
   const sub = 'purchase';
-  const co = companyOf(settings);
+  const co = companyOf(settings, o.po);
   const ct = contactOfPo(o);
   const po = o.po || {};
   const has = (k) => po[k] !== undefined && po[k] !== null;
@@ -328,7 +349,7 @@ export async function poData(o, state) {
   const amt = (n, show) => (show ? money(n) : '');
   return {
     company_name: co.name, company_address: co.address, company_gstin: co.gstin, company_pan: co.pan,
-    company_email: ct.email || co.email || '', company_whatsapp: ct.whatsapp || '', logo: (await logo()) || '',
+    company_email: ct.email || co.email || '', company_whatsapp: ct.whatsapp || '', logo: (await logoOf(settings)) || '',
     our_contact: has('contact') ? po.contact : [po.by || o.by, ct.whatsapp].filter(Boolean).join(' - '),
     title: 'PURCHASE ORDER',
     po_no: po.no || '', po_date: dmy(po.date || po.time || o.date), order_no: o.no || '', order_date: dmy(o.date),
@@ -418,7 +439,22 @@ async function htmlToPdf(docHtml) {
 
 /** HTML of a PO in an uploaded format (for previews). */
 export async function poHtml(o, state, html) {
-  return safeDoc(fillTemplate(html, await poData(o, state)));
+  return safeDoc(fillTemplate(html, await poData(o, state)) + designCss(state.settings?.poDesign));
+}
+
+/**
+ * Master → PO Format → "Logo and header": the logo's size, position and a small shift, applied over the uploaded
+ * format. design = { logo, logoH (px, 0 = as designed), logoPos ('' | 'left' | 'center' | 'right'), dx, dy (mm) }.
+ */
+export const DESIGN_DEFAULT = { logo: '', logoH: 0, logoPos: '', dx: 0, dy: 0 };
+export function designCss(design) {
+  const d = { ...DESIGN_DEFAULT, ...(design || {}) };
+  const rules = [];
+  if (d.logoH > 0) rules.push(`height:${Math.round(d.logoH)}px !important;max-height:none !important;width:auto !important;max-width:none !important`);
+  if (d.logoPos) rules.push(`display:block !important;margin-left:${d.logoPos === 'left' ? '0' : 'auto'} !important;margin-right:${d.logoPos === 'right' ? '0' : 'auto'} !important`);
+  if (d.dx || d.dy) rules.push(`position:relative !important;left:${Number(d.dx) || 0}mm !important;top:${Number(d.dy) || 0}mm !important`);
+  // the logo is the only picture of a filled template (a data: URL)
+  return rules.length ? `<style>img[src^="data:"]{${rules.join(';')}}</style>` : '';
 }
 
 /** PDF as a Blob + file name (for preview, download, sharing). Uses the uploaded PO format when there is one. */

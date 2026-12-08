@@ -48,8 +48,7 @@ export default function AiScanSettings() {
   return (
     <>
       <PageHead
-        title="Master · AI Photo Scan"
-        sub="With an API key added, the weight on the weighment photos, the Bilty / LR number and supplier bills are read automatically with AI, and an uploaded PO format is turned into a template. Use a key of Anthropic (Claude), OpenAI (ChatGPT) or Google Gemini. The key is stored on the server and is never shown again."
+        title="AI Integration"
       />
       <div className="card">
         <h4>API key</h4>
@@ -71,9 +70,6 @@ export default function AiScanSettings() {
                 span={2}
               >
                 <input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder="sk-ant-…  /  sk-…  /  AIza…" />
-              </Field>
-              <Field label="Model (optional)" hint="Leave blank for the default model of that company" span={2}>
-                <input value={model} onChange={(e) => setModel(e.target.value)} placeholder="e.g. gpt-4.1, gemini-2.5-flash" />
               </Field>
             </div>
             <button

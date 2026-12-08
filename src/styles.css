@@ -914,6 +914,22 @@ input:focus, select:focus, textarea:focus { outline: 3px solid rgba(29, 78, 216,
 /* PO Preview (Create PO → PO PDF): terms on top, the PDF below */
 .modal.po-preview, .modal.wide.po-preview { width: min(1000px, 96vw); max-width: 1000px; }
 .po-frame { width: 100%; height: 68vh; border: 1px solid #d9dee7; border-radius: 8px; background: #f3f4f6; }
+.po-fmt-grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; margin-top: 12px; align-items: start; }
+@media (max-width: 1000px) { .po-fmt-grid { grid-template-columns: 1fr; } }
+.po-fmt-tabs { display: flex; gap: 6px; margin-bottom: 8px; }
+.po-fmt-tabs button { border: 0; background: none; padding: 6px 12px; border-radius: 999px; font: inherit; color: #6b7280; cursor: pointer; }
+.po-fmt-tabs button.on { background: #e0e9ff; color: #1d4ed8; font-weight: 600; }
+.po-source { overflow: auto; text-align: center; }
+.po-source img { max-width: 100%; }
+.po-design { border: 1px solid #e5e7eb; border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 12px; background: #fff; }
+.po-design p { margin: 0; font-size: 13px; }
+.po-logo-row { display: flex; align-items: center; gap: 10px; }
+.po-logo-row img { width: 110px; height: 50px; object-fit: contain; border: 1px solid #e5e7eb; border-radius: 6px; background: #fafbfc; }
+.po-logo-row > div { display: flex; flex-direction: column; gap: 6px; }
+.po-slider > div { display: flex; justify-content: space-between; margin-bottom: 4px; font-weight: 600; font-size: 13px; }
+.po-slider > span { font-weight: 600; font-size: 13px; }
+.po-slider input[type=range] { width: 100%; }
+.po-pos { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .po-terms { border: 1px solid #e5e7eb; border-radius: 8px; padding: 10px 14px; margin-bottom: 12px; background: #fafbfc; }
 .po-terms-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .po-terms ol { margin: 8px 0 0; padding-left: 20px; }
