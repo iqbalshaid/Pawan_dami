@@ -1007,7 +1007,7 @@ const Sec = ({ icon, title, sub: s, right, children }) => (
  * onSave(patch, andSend) – patch = { items, po } plus the order fields it changes.
  */
 function PoForm({ o, onClose, onSave, onPreview }) {
-  const { state } = useStore();
+  const { state, user } = useStore();
   const who = 'Supplier';
   const vtype = 'Purchase';
   const vendors = (state.vendors || []).filter((v) => v.type === vtype);
@@ -1026,6 +1026,14 @@ function PoForm({ o, onClose, onSave, onPreview }) {
       address: pick('address', addrOf(v)),
       gstin: pick('gstin', v?.gst),
       email: pick('email', v?.email),
+      phone: pick('phone', v?.mobile),
+      indentNo: pick('indentNo', o.no),
+      indentDate: pick('indentDate', String(o.date || '').slice(0, 10)),
+      department: pick('department', o.dept),
+      rfqNo: pick('rfqNo'),
+      quotationNo: pick('quotationNo'),
+      quotationDate: pick('quotationDate'),
+      contact: pick('contact', [user?.name, user?.mobile].filter(Boolean).join(' - ')),
       deliveryDate: pick('deliveryDate', o.deliveryDate || o.requiredBy),
       billTo: pick('billTo', co.address),
       shipTo: pick('shipTo', co.address),
@@ -1033,7 +1041,7 @@ function PoForm({ o, onClose, onSave, onPreview }) {
       stdTerms: stdTermsOfPo(o, state.settings).map((g) => ({ heading: g.heading || '', lines: [...(g.lines || [])] })), // the format's terms, editable for this PO
       items: o.items.map((i) => {
         const m = productOf(state.items, i);
-        return { ...i, rate: i.rate || (o.items.length === 1 && p.rate) || m?.rate || '', gstPct: i.gstPct ?? m?.gstPct ?? '' };
+        return { ...i, rate: i.rate || (o.items.length === 1 && p.rate) || m?.rate || '', gstPct: i.gstPct ?? m?.gstPct ?? '', hsn: i.hsn || m?.hsn || '', disc: i.disc ?? '' };
       }),
     };
   };
@@ -1044,7 +1052,7 @@ function PoForm({ o, onClose, onSave, onPreview }) {
   // a new supplier / customer brings their address, GSTIN and email
   const pickParty = (name) => {
     const v = findV(name);
-    setF((s) => ({ ...s, supplier: name, ...(v ? { address: addrOf(v), gstin: v.gst || '', email: v.email || '' } : {}) }));
+    setF((s) => ({ ...s, supplier: name, ...(v ? { address: addrOf(v), gstin: v.gst || '', email: v.email || '', phone: v.mobile || '' } : {}) }));
   };
   const co = companyOf(state.settings);
   // the uploaded PO format prints its Terms & Conditions from data (they can be changed per PO); the built-in one has none
@@ -1054,18 +1062,21 @@ function PoForm({ o, onClose, onSave, onPreview }) {
   const dupNo = (state.orders || []).some((x) => x.id !== o.id && x.po?.no && x.po.no.trim().toLowerCase() === f.no.trim().toLowerCase());
   const badEmail = f.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim());
   const valid = f.no.trim() && !dupNo && f.supplier.trim() && f.date && !badEmail && f.items.every((i) => Number(i.qty) > 0);
-  const amount = f.items.reduce((s, i) => s + (Number(i.qty) || 0) * (Number(i.rate) || 0), 0);
-  const tax = f.items.reduce((s, i) => s + ((Number(i.qty) || 0) * (Number(i.rate) || 0) * (Number(i.gstPct) || 0)) / 100, 0);
+  const lineAmt = (i) => (Number(i.qty) || 0) * (Number(i.rate) || 0) * (1 - Math.min(100, Number(i.disc) || 0) / 100);
+  const amount = f.items.reduce((s, i) => s + lineAmt(i), 0);
+  const tax = f.items.reduce((s, i) => s + (lineAmt(i) * (Number(i.gstPct) || 0)) / 100, 0);
   // what changes on the PO changes on the order too (vendor, delivery date, qty / rate)
   const orderFields = () => ({ vendor: f.supplier.trim(), deliveryDate: f.deliveryDate, ...(o.requiredBy !== undefined ? { requiredBy: f.deliveryDate } : {}) });
   const patch = () => {
     const p = o.po || {};
     return {
       ...orderFields(),
-      items: f.items.map((i) => ({ ...i, qty: Number(i.qty) || 0, rate: Number(i.rate) || 0, gstPct: i.gstPct === '' ? '' : Number(i.gstPct) || 0 })),
+      items: f.items.map((i) => ({ ...i, qty: Number(i.qty) || 0, rate: Number(i.rate) || 0, gstPct: i.gstPct === '' ? '' : Number(i.gstPct) || 0, hsn: String(i.hsn || '').trim(), disc: Number(i.disc) || 0 })),
       po: {
         ...p, no: f.no.trim(), date: f.date, supplier: f.supplier.trim(), address: f.address.trim(), gstin: f.gstin.trim().toUpperCase(), email: f.email.trim(),
         deliveryDate: f.deliveryDate, billTo: f.billTo.trim(), shipTo: f.shipTo.trim(),
+        phone: f.phone.trim(), indentNo: f.indentNo.trim(), indentDate: f.indentDate, department: f.department.trim(),
+        rfqNo: f.rfqNo.trim(), quotationNo: f.quotationNo.trim(), quotationDate: f.quotationDate, contact: f.contact.trim(),
         terms: f.terms.map((t) => t.trim()).filter(Boolean), rate: Number(f.items[0]?.rate) || 0,
         // keep this PO's own copy of the standard terms only when they differ from the format (else the format's are used)
         stdTerms: hasStdTerms && (Array.isArray(p.stdTerms) || JSON.stringify(cleanTerms(f.stdTerms)) !== JSON.stringify(fmtTerms)) ? cleanTerms(f.stdTerms) : undefined,
@@ -1093,7 +1104,19 @@ function PoForm({ o, onClose, onSave, onPreview }) {
           <Field label={`${who} Address`}><input value={f.address} onChange={(e) => set('address', e.target.value)} placeholder={`Enter ${who.toLowerCase()} address`} /></Field>
           <Field label="GSTIN"><input value={f.gstin} maxLength={15} onChange={(e) => set('gstin', e.target.value)} placeholder="Enter GSTIN" /></Field>
           <Field label={`${who} Email`} hint={badEmail ? 'Enter a valid email' : ''}><input type="email" value={f.email} onChange={(e) => set('email', e.target.value)} placeholder={`Enter ${who.toLowerCase()} email`} /></Field>
+          <Field label={`${who} Mobile`}><input value={f.phone} onChange={(e) => set('phone', e.target.value)} placeholder="Enter mobile number" /></Field>
           <Field label="Delivery Date"><input type="date" value={f.deliveryDate} onChange={(e) => set('deliveryDate', e.target.value)} /></Field>
+        </div>
+      </Sec>
+      <Sec icon="order" title="Other PO details" sub="Printed where your PO format has them – fill or change as needed">
+        <div className="po-grid4">
+          <Field label="IND No. (Indent)"><input value={f.indentNo} onChange={(e) => set('indentNo', e.target.value)} /></Field>
+          <Field label="IND Date"><input type="date" value={f.indentDate} onChange={(e) => set('indentDate', e.target.value)} /></Field>
+          <Field label="Department"><input value={f.department} onChange={(e) => set('department', e.target.value)} placeholder="e.g. Administrative" /></Field>
+          <Field label="RFQ No."><input value={f.rfqNo} onChange={(e) => set('rfqNo', e.target.value)} /></Field>
+          <Field label="Quotation No."><input value={f.quotationNo} onChange={(e) => set('quotationNo', e.target.value)} /></Field>
+          <Field label="Quotation Date"><input type="date" value={f.quotationDate} onChange={(e) => set('quotationDate', e.target.value)} /></Field>
+          <Field label="Contact (our side)"><input value={f.contact} onChange={(e) => set('contact', e.target.value)} placeholder="Name - mobile" /></Field>
         </div>
       </Sec>
       <Sec icon="vendors" title="Commercial details & addresses" sub="Our GSTIN / PAN, billing and shipping address">
@@ -1110,19 +1133,21 @@ function PoForm({ o, onClose, onSave, onPreview }) {
       </Sec>
       <Sec icon="products" title="Items" sub="Qty from the order, rate and GST % from Master → Products – a change here changes the order too">
         <table className="tbl mini">
-          <thead><tr><th>#</th><th>Product</th><th>Size</th><th>Qty</th><th>Unit</th><th>Rate (₹)</th><th>GST %</th><th>Amount</th></tr></thead>
+          <thead><tr><th>#</th><th>Product</th><th>Size</th><th>HSN</th><th>Qty</th><th>Unit</th><th>Rate (₹)</th><th>Disc %</th><th>GST %</th><th>Amount</th></tr></thead>
           <tbody>
             {f.items.map((i, x) => (
               <tr key={x}>
                 <td>{x + 1}</td><td><b>{i.desc}</b></td><td>{[i.size, i.grade].filter(Boolean).join(' / ') || '—'}</td>
+                <td><input style={{ width: 80 }} value={i.hsn} onChange={(e) => setItem(x, 'hsn', e.target.value)} /></td>
                 <td><input type="number" min="0" style={{ width: 90 }} value={i.qty} onChange={(e) => setItem(x, 'qty', e.target.value)} /></td>
                 <td>{i.uom || unitOf(state.items, i) || '—'}</td>
                 <td><input type="number" min="0" style={{ width: 110 }} value={i.rate} onChange={(e) => setItem(x, 'rate', e.target.value)} /></td>
+                <td><input type="number" min="0" max="100" style={{ width: 60 }} value={i.disc} onChange={(e) => setItem(x, 'disc', e.target.value)} /></td>
                 <td><input type="number" min="0" style={{ width: 70 }} value={i.gstPct} onChange={(e) => setItem(x, 'gstPct', e.target.value)} /></td>
-                <td>{inr((Number(i.qty) || 0) * (Number(i.rate) || 0))}</td>
+                <td>{inr(lineAmt(i))}</td>
               </tr>
             ))}
-            {amount > 0 && <tr><td colSpan={7}><b>Total (with GST {inr(tax)})</b></td><td><b>{inr(amount + tax)}</b></td></tr>}
+            {amount > 0 && <tr><td colSpan={9}><b>Total (with GST {inr(tax)})</b></td><td><b>{inr(amount + tax)}</b></td></tr>}
           </tbody>
         </table>
       </Sec>

@@ -72,7 +72,9 @@ function linesOf(o, state) {
     const rate = Number(i.rate) || (o.items.length === 1 ? Number(o.po?.rate) : 0) || Number(m?.rate) || 0;
     const qty = Number(i.qty) || 0;
     const gst = i.gstPct !== undefined && i.gstPct !== '' ? Number(i.gstPct) : Number(m?.gstPct ?? 0);
-    return { ...i, qty, rate, unit: i.uom || unitOf(state.items, i) || m?.uom || '', hsn: i.hsn || m?.hsn || '', gstPct: rate ? gst || 0 : 0, amount: qty * rate };
+    const disc = Math.min(100, Math.max(0, Number(i.disc) || 0)); // discount % on the rate (PO form)
+    const netRate = Math.round(rate * (1 - disc / 100) * 100) / 100;
+    return { ...i, qty, rate, disc, netRate, unit: i.uom || unitOf(state.items, i) || m?.uom || '', hsn: i.hsn || m?.hsn || '', gstPct: rate ? gst || 0 : 0, amount: qty * netRate };
   });
 }
 
@@ -327,17 +329,19 @@ export async function poData(o, state) {
   return {
     company_name: co.name, company_address: co.address, company_gstin: co.gstin, company_pan: co.pan,
     company_email: ct.email || co.email || '', company_whatsapp: ct.whatsapp || '', logo: (await logo()) || '',
+    our_contact: has('contact') ? po.contact : [po.by || o.by, ct.whatsapp].filter(Boolean).join(' - '),
     title: 'PURCHASE ORDER',
     po_no: po.no || '', po_date: dmy(po.date || po.time || o.date), order_no: o.no || '', order_date: dmy(o.date),
-    indent_no: o.no || '', indent_date: dmy(o.date), rfq_no: '', quotation_no: '', quotation_date: '',
+    indent_no: (has('indentNo') ? po.indentNo : o.no) || '', indent_date: dmy(has('indentDate') ? po.indentDate : o.date),
+    rfq_no: po.rfqNo || '', quotation_no: po.quotationNo || '', quotation_date: po.quotationDate ? dmy(po.quotationDate) : '',
     delivery_date: delivery ? dmy(delivery) : '', freight_terms: ft ? termsText(sub, ft) : '',
-    payment_terms: (has('paymentTerms') ? po.paymentTerms : o.paymentTerms) || '', department: o.dept || '', customer_ref: '',
-    party_name: partyName, party_address: partyAddr, party_gstin: partyGst, party_phone: v.mobile || '', party_email: (has('email') ? po.email : v.email) || '',
+    payment_terms: (has('paymentTerms') ? po.paymentTerms : o.paymentTerms) || '', department: (has('department') ? po.department : o.dept) || '', customer_ref: '',
+    party_name: partyName, party_address: partyAddr, party_gstin: partyGst, party_phone: (has('phone') ? po.phone : v.mobile) || '', party_email: (has('email') ? po.email : v.email) || '',
     party_contact: v.contactName || '', bill_to: billTo, ship_to: shipTo,
     items: lines.map((l, i) => ({
       sn: i + 1, product: l.desc, size: [l.size, l.grade].filter(Boolean).join(' / '), hsn: l.hsn, qty: l.qty, unit: l.unit,
       rate: l.rate ? money(l.rate) : '', gst_pct: l.rate ? `${l.gstPct}%` : '', amount: l.rate ? money(l.amount) : '',
-      disc: l.rate ? '0.00%' : '', net_rate: l.rate ? money(l.rate) : '',
+      disc: l.rate ? `${l.disc.toFixed(2)}%` : '', net_rate: l.rate ? money(l.netRate) : '',
       cgst_pct: l.rate && !inter ? `${l.gstPct / 2}%` : '', sgst_pct: l.rate && !inter ? `${l.gstPct / 2}%` : '', igst_pct: l.rate && inter ? `${l.gstPct}%` : '',
     })),
     total_qty: Math.round(lines.reduce((s, l) => s + l.qty, 0) * 1000) / 1000,
@@ -379,7 +383,7 @@ export const SAMPLE_PO = (sub, settings) => ({
   type: 'purchase', no: 'ORD-0001', date: new Date().toISOString(), dept: 'Purchase', by: 'Prepared By',
   paymentTerms: '30 days credit', freightTerms: 'for', verified: { by: 'Approved By' },
   items: [{ desc: 'MS Tube', size: '25x25', grade: '1.6 mm', qty: 10, uom: 'MT', rate: 58000, gstPct: 18 }, { desc: 'HR Coil', size: '2 mm', qty: 5, uom: 'MT', rate: 52000, gstPct: 18 }],
-  po: { no: 'PO/26-27/0001', byEmail: 'user@company.com', byMobile: '9876543210', supplier: 'Sample Supplier Pvt Ltd', address: 'Industrial Area, Raipur, Chhattisgarh', gstin: '22AAAAA0000A1Z5', email: 'party@example.com', terms: ['Sample extra term added on this PO'] },
+  po: { no: 'PO/26-27/0001', byEmail: 'user@company.com', byMobile: '9876543210', supplier: 'Sample Supplier Pvt Ltd', address: 'Industrial Area, Raipur, Chhattisgarh', gstin: '22AAAAA0000A1Z5', email: 'party@example.com', phone: '9000000000', department: 'Purchase', rfqNo: 'RFQ/0001', quotationNo: 'Q-1001', quotationDate: new Date().toISOString().slice(0, 10), contact: 'Stores - 9876543210', terms: ['Sample extra term added on this PO'] },
 });
 
 /** Draw an HTML document onto A4 pages (794 px wide) and return a jsPDF document. */
