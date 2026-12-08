@@ -1,7 +1,7 @@
 ﻿import React, { useState } from 'react';
 import { NavLink, Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { useStore } from './store.jsx';
-import { MENU_PAGES, MODULES, SUBSYSTEMS, exitTat, moduleOfSlug, nameOf, pendingCount, slugOf } from './data.js';
+import { MENU_PAGES, MODULES, SUBSYSTEMS, exitTat, moduleOfSlug, nameOf, orderCounts, pendingCount, slugOf } from './data.js';
 import { ROLE_LABEL, isAdminUser } from './components/auth.js';
 import Login, { ForcePassword, LoadingScreen, SetupNeeded } from './pages/Login.jsx';
 import { supabaseReady } from './lib/supabase.js';
@@ -10,13 +10,13 @@ import Dashboard from './pages/Dashboard.jsx';
 import { InventoryPage } from './pages/Inventory.jsx';
 import {
   BillingPage, FinalWeighmentPage, GateOutPage, GatePassPage,
-  GrnPage, LoadingPage, AccountsPage, VerificationPage, WeighmentPage,
+  GrnPage, LoadingPage, AccountsPage, VerificationPage, ArrivalPage, WeighmentPage,
 } from './pages/Stages.jsx';
 import TatSettings from './pages/TatSettings.jsx';
 import AiScanSettings from './pages/AiScanSettings.jsx';
 import Ico from './components/Icon.jsx';
 import ItemMaster from './pages/ItemMaster.jsx';
-import { DepartmentsPage, PaymentTermsPage, ShiftsPage, UomPage, VendorsPage } from './pages/MasterPages.jsx';
+import { ContactsPage, DepartmentsPage, PaymentTermsPage, PoFormatPage, ShiftsPage, TermsPage, UomPage, VendorsPage } from './pages/MasterPages.jsx';
 import StockPage from './pages/Stock.jsx';
 import InventoryDashboard from './pages/InventoryDashboard.jsx';
 import SalesDashboard from './pages/SalesDashboard.jsx';
@@ -27,19 +27,19 @@ import { IndentApprovalPage, IndentPage, OrderApprovalPage, OrderPage, PoPage } 
 const INVENTORY_PAGES = MENU_PAGES.filter((m) => ['inventory', 'invRaw', 'invFinished'].includes(m.key));
 
 const PAGES = {
-  order: OrderPage, orderapproval: OrderApprovalPage, indent: IndentPage, indentapproval: IndentApprovalPage, po: PoPage, inventory: InventoryPage, gatein: VerificationPage, weighin: WeighmentPage, loading: LoadingPage,
+  order: OrderPage, orderapproval: OrderApprovalPage, indent: IndentPage, indentapproval: IndentApprovalPage, po: PoPage, inventory: InventoryPage, arrival: ArrivalPage, gatein: VerificationPage, weighin: WeighmentPage, loading: LoadingPage,
   weighout: FinalWeighmentPage, billing: BillingPage, gatepass: GatePassPage,
   grn: GrnPage, accounts: AccountsPage, gateout: GateOutPage,
 };
 
 const ORDER = {
-  sales: ['order', 'orderapproval', 'inventory', 'gatein', 'weighin', 'loading', 'weighout', 'billing', 'gatepass', 'gateout'],
-  purchase: ['indent', 'indentapproval', 'po', 'inventory', 'gatein', 'weighin', 'loading', 'weighout', 'grn', 'accounts', 'gateout'],
+  sales: ['order', 'po', 'orderapproval', 'arrival', 'inventory', 'gatein', 'weighin', 'loading', 'weighout', 'billing', 'gatepass', 'gateout'],
+  purchase: ['order', 'po', 'orderapproval', 'arrival', 'inventory', 'gatein', 'weighin', 'loading', 'weighout', 'grn', 'accounts', 'gateout'],
 };
 // Pages folded under one collapsible heading inside a subsystem (down arrow opens them).
 const SUB_GROUPS = {
-  sales: [{ title: 'Order', keys: ['order', 'orderapproval'] }],
-  purchase: [{ title: 'Indent & PO', keys: ['indent', 'indentapproval', 'po'] }],
+  sales: [{ title: 'Order', keys: ['order', 'po', 'orderapproval'] }],
+  purchase: [{ title: 'Order', keys: ['order', 'po', 'orderapproval'] }],
 };
 
 /** A sidebar page outside Sales / Purchase – only when Profile → Permissions → Sidebar Menu Access allows it. */
@@ -62,7 +62,8 @@ function pageFor(pathname) {
   if (pathname === '/inventory' || pathname.startsWith('/inventory/')) return { page: 'inventory' };
   if (pathname === '/master/tat') return { page: 'tat' };
   // Company Shifts live in the app settings (sent with every page) – the light Profile request is enough
-  if (pathname === '/master/shifts' || pathname === '/master/ai-scan') return { page: 'profile' };
+  // Terms & Conditions and Email & WhatsApp are kept in the app settings too
+  if (['/master/shifts', '/master/ai-scan', '/master/terms', '/master/email-whatsapp', '/master/po-format'].includes(pathname)) return { page: 'profile' };
   const menu = MENU_PAGES.find((m) => m.group === 'Master' && m.path === pathname);
   if (menu) return { page: `master:${menu.key}` };
   if (pathname.startsWith('/profile/permissions')) return { page: 'permissions' };
@@ -76,7 +77,11 @@ function pageFor(pathname) {
   // Accounts & Finance reads the same trucks as the GRN page (a truck with a GRN), so it loads that data
   // Accounts & Finance reads the same trucks as GRN. The Advice page needs the orders / POs waiting for an advice (the database's
   // 'inventory' page is the Stock page and has none), so it loads the PO page (Purchase) / Order page (Sales) – both also carry the advices.
-  const page = module === 'accounts' ? 'grn' : module === 'inventory' ? (m[1] === 'purchase' ? 'po' : 'order') : module;
+  // Purchase: Purchase Order / Create PO / Order Verification all read the PO page's orders; Sales Create PO reads the Order page's.
+  const page = module === 'accounts' ? 'grn' : module === 'inventory' ? (m[1] === 'purchase' ? 'po' : 'order')
+    : m[1] === 'purchase' && ['order', 'po', 'orderapproval'].includes(module) ? 'po'
+    : m[1] === 'sales' && module === 'po' ? 'order'
+    : module === 'arrival' ? (m[1] === 'purchase' ? 'po' : 'order') : module; // Vehicle Arrival needs the vendors (transporters), orders and advices these pages carry
   return module ? { page, sub: m[1] } : { page: null };
 }
 
@@ -149,7 +154,9 @@ export default function App() {
             if (!mods.length && !dash) return null;
             // Approval / PO badges = indents waiting at that step; truck pages count trucks.
             // pending-work numbers from the database (sidebar_counts) – no truck data needed for the badges
-            const count = (m) => Number(state.counts?.[s.key]?.[m.key]) || 0;
+            // Create PO / Order Verification badges follow the orders on screen at once; elsewhere they come from the last read
+            const live = state.orders.some((o) => o.type === s.key) ? orderCounts(state.orders, s.key) : null;
+            const count = (m) => Number((live && m.key in live ? live[m.key] : state.counts?.[s.key]?.[m.key])) || 0;
             const counts = Object.fromEntries(mods.map((m) => [m.key, count(m)]));
             const total = Object.values(counts).reduce((x, y) => x + y, 0);
             const link = (m) => (
@@ -205,6 +212,9 @@ export default function App() {
           <Route path="/master/products" element={<MenuGuard k="products"><Profile><ItemMaster /></Profile></MenuGuard>} />
           <Route path="/master/vendors" element={<MenuGuard k="vendors"><Profile><VendorsPage /></Profile></MenuGuard>} />
           <Route path="/master/payment-terms" element={<MenuGuard k="paymentTerms"><Profile><PaymentTermsPage /></Profile></MenuGuard>} />
+          <Route path="/master/po-format" element={<MenuGuard k="poFormat"><Profile><PoFormatPage /></Profile></MenuGuard>} />
+          <Route path="/master/terms" element={<MenuGuard k="poTerms"><Profile><TermsPage /></Profile></MenuGuard>} />
+          <Route path="/master/email-whatsapp" element={<MenuGuard k="poContacts"><Profile><ContactsPage /></Profile></MenuGuard>} />
           <Route path="/master/uom" element={<MenuGuard k="uom"><Profile><UomPage /></Profile></MenuGuard>} />
           <Route path="/master/shifts" element={<MenuGuard k="shifts"><Profile><ShiftsPage /></Profile></MenuGuard>} />
           <Route path="/master/departments" element={<MenuGuard k="departments"><Profile><DepartmentsPage /></Profile></MenuGuard>} />

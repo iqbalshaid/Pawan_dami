@@ -3,12 +3,14 @@ import React, { useState } from 'react';
 import Ico from '../components/Icon.jsx';
 import { useStore } from '../store.jsx';
 import { actOf, labelsFor, lineIsItem, pendingFrom, sourcesFor, termsText } from '../data.js';
-import { AdviceSummary, Badge, Empty, Field, Modal, PageHead, Timeline, biltyOf, biltyPending, fmtDT, materialNames, materialSizes, plannedTotal, statusText } from '../components/ui.jsx';
+import { AdviceSummary, Badge, Empty, Field, Modal, PageHead, biltyOf, biltyPending, fmtDT, materialNames, materialSizes, plannedTotal, statusText } from '../components/ui.jsx';
 import { ExportButtons } from '../components/DataIO.jsx';
 import ModalFooter from '../components/ModalFooter.jsx';
 import Tabs from '../components/Tabs.jsx';
 import Combo from '../components/Combo.jsx';
 import { usePaged } from '../components/Pager.jsx';
+import { fmtDate } from '../components/format.js';
+import Select from '../components/Select.jsx';
 
 const emptyItem = { desc: '', size: '', grade: '', reqQty: '', planQty: '' };
 // Purpose is fixed by the subsystem: a Sales truck only comes for Loading, a Purchase truck only for Unloading.
@@ -19,7 +21,7 @@ const blank = (sub) => ({
   purpose: purposeOf(sub),
   party: '', acName: '', orderRef: '', rate: '', reqQty: '',
   billingInfo: { party: '', address: '', gst: '', instr: '' },
-  transport: { name: '', vehicle: '' },
+  transport: { name: '', vehicle: '', driver: '', mobile: '' },
   items: [{ ...emptyItem }],
   remarks: { special: '', customer: '', packing: '', handling: '' },
   freight: '',
@@ -33,24 +35,24 @@ export function InventoryPage({ sub }) {
   const [view, setView] = useState(null);
   const [q, setQ] = useState('');
   const [tab, setTab] = useState('pending');
+  const [finishing, setFinishing] = useState(null); // arrived vehicle the advice is being made for
   const [acting, setActing] = useState(null); // pending order (source) the Action form is open for
-  const [manual, setManual] = useState(false);
   const [peek, setPeek] = useState(null); // pending order shown in View
-  const pending = pendingFrom(sub, state.orders || [], state.advices).filter((x) => !q || [x.ref, x.party, x.o.no].join(' ').toLowerCase().includes(q.toLowerCase()));
-  const rows = state.advices.filter((a) => a.type === sub).filter((a) =>
+  const arrived = state.advices.filter((a) => a.type === sub && a.arrival && !a.adviceDone)
+    .filter((a) => !q || [a.transport.vehicle, a.transport.name, a.transport.driver].join(' ').toLowerCase().includes(q.toLowerCase()));
+  const rows = state.advices.filter((a) => a.type === sub && !(a.arrival && !a.adviceDone)).filter((a) =>
     !q || [a.no, a.party, a.transport.vehicle, a.transport.name].join(' ').toLowerCase().includes(q.toLowerCase())
   );
   const sel = view && state.advices.find((a) => a.id === view);
-  const { shown, pager } = usePaged(tab === 'pending' ? pending : rows);
+  const { shown, pager } = usePaged(tab === 'pending' ? arrived : rows);
 
   return (
     <>
       <PageHead
         title={`${sub === 'sales' ? 'Sales' : 'Purchase'} · ${L.advice}`}
-        sub={sub === 'purchase' ? `Purchase Orders wait here – press Action to make the ${L.advice}. The supplier's Bilty (LR) is recorded at Gate-In.` : `Approved Sales Orders wait here – press Action to make the ${L.advice}.`}
+        sub={`Vehicles that have arrived wait here – press Action to make the ${L.advice}.`}
         right={
           <>
-            {can(sub, 'inventory', 'create') && <button className="btn primary" onClick={() => setManual(true)}><Ico name="add" />Create Manual Advice</button>}
             <ExportButtons
               title={`${sub === 'sales' ? 'Sales' : 'Purchase'} ${L.advice}`} filename={`${sub}-advices`} rows={rows}
               columns={[
@@ -63,29 +65,23 @@ export function InventoryPage({ sub }) {
         }
       />
       <Tabs value={tab} onChange={setTab} tabs={[
-        { key: 'pending', label: `${L.advice} Pending`, count: pendingFrom(sub, state.orders || [], state.advices).length },
-        { key: 'advices', label: `${L.advice}s Created`, count: state.advices.filter((a) => a.type === sub).length },
+        { key: 'pending', label: `${L.advice} Pending`, count: state.advices.filter((a) => a.type === sub && a.arrival && !a.adviceDone).length },
+        { key: 'advices', label: `${L.advice}s Created`, count: rows.length },
       ]} />
       <div className="card">
         <div className="toolbar"><input placeholder="Search advice / party / truck / transporter…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
-        {tab === 'pending' ? (pending.length === 0 ? <Empty text={sub === 'purchase' ? 'No Purchase Order is waiting for an advice.' : 'No approved Sales Order is waiting for an advice.'} /> : (
+        {tab === 'pending' ? (arrived.length === 0 ? <Empty text="No arrived vehicle is waiting for an advice. Record the arrival in Vehicle Arrival first." /> : (
           <table className="tbl">
-            <thead><tr><th>Action</th><th>{sub === 'purchase' ? 'PO' : 'Sales Order'}</th><th>{L.party}</th><th>Material</th><th>Order Qty</th><th>Left to Plan</th></tr></thead>
+            <thead><tr><th>Action</th><th>Arrived</th><th>Truck</th><th>Transporter</th><th>Driver</th><th>Mobile</th>{sub === 'purchase' && <th>Bilty / LR</th>}{sub === 'purchase' && <th>Material (from bill)</th>}</tr></thead>
             <tbody>
-              {shown.map((x) => (
-                <tr key={x.ref}>
-                  <td className="acts">
-                    <button className="btn sm" onClick={() => setPeek(x)}><Ico name="view" />View</button>
-                    <button className="btn primary sm" disabled={!can(sub, 'inventory', 'create')} title={can(sub, 'inventory', 'create') ? '' : 'You do not have permission for this step'} onClick={() => setActing(x)}><Ico name="action" />Action</button>
-                  </td>
-                  <td>
-                    <b>{x.ref}</b>{sub === 'purchase' && <div className="muted">Indent {x.o.no}</div>}
-                    {x.o.source === 'autorocket' && <div><span className="src-tag">AutoRocket{x.o.enquiryNo ? ` · ${x.o.enquiryNo}` : ''}</span></div>}
-                  </td>
-                  <td>{x.party}</td>
-                  <td className="clip">{x.openQty ? <span className="muted">— (add at advice)</span> : x.items.map((i) => i.desc).join(', ')}</td>
-                  <td>{x.openQty ? '—' : x.total}</td>
-                  <td>{x.openQty ? <span className="muted">Open{x.advicesDone ? ` · ${x.advicesDone} advice(s) made` : ''}</span> : <b>{x.left}</b>}</td>
+              {shown.map((a) => (
+                <tr key={a.id}>
+                  <td className="acts"><button className="btn primary sm" disabled={!can(sub, 'inventory', 'create')} title={can(sub, 'inventory', 'create') ? '' : 'You do not have permission for this step'} onClick={() => setFinishing(a.id)}><Ico name="action" />Action</button></td>
+                  <td>{fmtDT(a.arrival.time)}<div className="muted">{a.arrival.by}</div></td>
+                  <td><span className="truck sm">{a.transport.vehicle}</span></td>
+                  <td>{a.transport.name}</td><td>{a.transport.driver}</td><td>{a.transport.mobile || '—'}</td>
+                  {sub === 'purchase' && <td>{a.arrival.biltyNo || '—'}</td>}
+                  {sub === 'purchase' && <td className="clip">{materialNames(a) || '—'}</td>}
                 </tr>
               ))}
             </tbody>
@@ -119,8 +115,6 @@ export function InventoryPage({ sub }) {
       {sel && (
         <Modal title={`${sel.no} – Details`} wide onClose={() => setView(null)}>
           <AdviceSummary a={sel} />
-          <h4>Progress</h4>
-          <Timeline a={sel} />
         </Modal>
       )}
       {peek && (
@@ -131,7 +125,7 @@ export function InventoryPage({ sub }) {
           {peek.o.source === 'autorocket' && (
             <>
               <div className="kv"><span>Enquiry No (AutoRocket)</span><b>{peek.o.enquiryNo || '—'}</b></div>
-              <div className="kv"><span>Quotation</span><b>{[peek.o.quotationNo, peek.o.quotationValue ? `₹ ${Number(peek.o.quotationValue).toLocaleString('en-IN')}` : ''].filter(Boolean).join(' · ') || '—'}</b></div>
+              <div className="kv"><span>Quotation</span><b>{peek.o.quotationNo || '—'}</b></div>
             </>
           )}
           <h4>Items</h4>
@@ -146,8 +140,10 @@ export function InventoryPage({ sub }) {
           {can(sub, 'inventory', 'create') && <div style={{ marginTop: 12 }}><button className="btn primary" onClick={() => { setActing(peek); setPeek(null); }}><Ico name="action" />Action</button></div>}
         </Modal>
       )}
+      {finishing && state.advices.find((x) => x.id === finishing) && (
+        <CreateModal sub={sub} finish advice={state.advices.find((x) => x.id === finishing)} onClose={() => setFinishing(null)} />
+      )}
       {acting && <CreateModal sub={sub} source={acting} onClose={() => setActing(null)} />}
-      {manual && <CreateModal sub={sub} manual onClose={() => setManual(false)} />}
       {editing && state.advices.find((a) => a.id === editing && canEditAdvice(a)) && (
         <CreateModal sub={sub} advice={state.advices.find((a) => a.id === editing)} onClose={() => setEditing(null)} />
       )}
@@ -163,7 +159,7 @@ const fromOrder = (sub, o, f) => {
     : [{ ...emptyItem }];
   const reqQty = o.items.reduce((s, i) => s + Number(i.qty || 0), 0) || '';
   if (sub === 'purchase') {
-    return { ...f, orderRef: o.po.no, party: o.po.supplier, acName: o.po.acName || '', rate: o.po.rate || '', reqQty, items, freightTerms: o.po.freightTerms || f.freightTerms };
+    return { ...f, orderRef: o.po?.no || o.no, party: o.vendor || o.po?.supplier || '', acName: o.po?.acName || '', rate: o.po?.rate || '', reqQty, items, freightTerms: o.po?.freightTerms || o.freightTerms || f.freightTerms };
   }
   return {
     ...f, orderRef: o.no, party: o.party, acName: o.acName || '', rate: o.items[0]?.rate || '', reqQty, items,
@@ -188,11 +184,19 @@ const fromAdvice = (sub, a) => {
 };
 
 /** `advice` given = edit that advice (number, stage and history stay as they are). */
-function CreateModal({ sub, onClose, advice, source, manual = false }) {
+export function CreateModal({ sub, onClose, advice, source, manual = false, finish = false }) {
   const { createAdvice, updateAdvice, state, user } = useStore();
   const L = labelsFor(sub);
   const [f, setF] = useState(() => {
-    if (advice) return fromAdvice(sub, advice);
+    if (advice) {
+      const base = fromAdvice(sub, advice);
+      // an arrived Sales truck: the items to load come from its Sales Order
+      if (finish && !advice.items.some((i) => i.desc)) {
+        const src = pendingFrom(sub, state.orders || [], state.advices).find((x) => x.ref === advice.orderRef);
+        if (src) return { ...fromOrder(sub, { ...src.o, items: src.items.filter((i) => i.left > 0).map((i) => ({ ...i, qty: i.left })) }, base), transport: base.transport };
+      }
+      return base;
+    }
     if (!source) return blank(sub);
     // new advice from a pending order: only what is still left to plan
     const o = { ...source.o, items: source.items.filter((i) => i.left > 0).map((i) => ({ ...i, qty: i.left })) };
@@ -211,19 +215,24 @@ function CreateModal({ sub, onClose, advice, source, manual = false }) {
   };
   const setItem = (i, k, v) => setF((s) => ({ ...s, items: s.items.map((it, x) => (x === i ? { ...it, [k]: v } : it)) }));
   const buy = sub === 'purchase';
+  // advice for an arrived vehicle: pick the order here – it fills the party (and, for Sales, the items to load)
+  const orderSources = finish ? pendingFrom(sub, state.orders || [], state.advices) : [];
+  const pickedOrder = orderSources.find((x) => x.ref === f.orderRef);
+  const pickOrderRef = (ref) => setF((s) => {
+    const src = orderSources.find((x) => x.ref === ref);
+    if (!src) return { ...s, orderRef: '' };
+    const filled = fromOrder(sub, { ...src.o, items: src.items.filter((i) => i.left > 0).map((i) => ({ ...i, qty: i.left })) }, s);
+    const keepItems = s.items.some((i) => i.desc);
+    return { ...filled, transport: s.transport, items: keepItems ? s.items : filled.items };
+  });
   const vendorList = (state.vendors || []).filter((v) => v.type === (buy ? 'Purchase' : 'Sales'));
-  const transList = (state.vendors || []).filter((v) => v.type === 'Transport');
   // Purchase: picking a vendor fills its saved details; only contact person and mobile stay editable
   const pickVendor = (name) => setF((s) => {
     const v = vendorList.find((x) => x.name === name);
     if (!buy) return { ...s, party: name };
     return { ...s, party: name, vendorInfo: v ? { contact: v.contactName || '', mobile: v.mobile || '', email: v.email || '', address: v.address || '', gst: v.gst || '' } : s.vendorInfo };
   });
-  const pickTransporter = (name) => setF((s) => {
-    const v = transList.find((x) => x.name === name);
-    return { ...s, transport: { ...s.transport, name, ...(v ? { contact: v.contactName || '', mobile: v.mobile || '', address: v.address || '' } : {}) } };
-  });
-  const valid = f.party && (!source || f.orderRef) && f.transport.vehicle && f.transport.name && f.items.every((i) => i.desc && i.planQty);
+  const valid = f.party && (!source || f.orderRef) && f.items.every((i) => i.desc && i.planQty);
 
   const save = () => {
     const data = {
@@ -232,6 +241,10 @@ function CreateModal({ sub, onClose, advice, source, manual = false }) {
       freight: weBear ? Number(f.freight) || 0 : 0,
       items: f.items.map((i) => ({ ...i, reqQty: Number(i.reqQty) || 0, planQty: Number(i.planQty) || 0, ...(i.rate !== undefined ? { rate: Number(i.rate) || 0 } : {}) })),
     };
+    if (advice && finish) {
+      updateAdvice(advice.id, { ...data, adviceDone: true, adviceBy: user.name, adviceTime: new Date().toISOString() });
+      return onClose();
+    }
     if (advice) {
       updateAdvice(advice.id, { ...data, edits: [...(advice.edits || []), { by: user.name, time: new Date().toISOString() }] });
       return onClose();
@@ -244,52 +257,72 @@ function CreateModal({ sub, onClose, advice, source, manual = false }) {
   );
 
   return (
-    <Modal title={advice ? `Edit ${L.advice} – ${advice.no}` : `Create ${manual ? 'Manual ' : ''}${L.advice}${source ? ` – ${source.ref}` : ''}`} wide onClose={onClose}
-      footer={<ModalFooter onClose={onClose} onSave={save} disabled={!valid} label={advice ? 'Save Changes' : 'Create Advice'} />}>
+    <Modal title={finish ? `Create ${L.advice} – ${advice.transport.vehicle}` : advice ? `Edit ${L.advice} – ${advice.no}` : `Create ${manual ? 'Manual ' : ''}${L.advice}${source ? ` – ${source.ref}` : ''}`} wide onClose={onClose}
+      footer={<ModalFooter onClose={onClose} onSave={save} disabled={!valid} label={advice && !finish ? 'Save Changes' : 'Create Advice'} />}>
+      {f.transport.name && (
+        <>
+          <h4>Transporter Details</h4>
+          <PartyCard name={f.transport.name} type="Transport" style={{ marginBottom: 12 }} />
+        </>
+      )}
+      {finish && (
+        <div className="form-grid">
+          <Field label={buy ? 'Purchase Order' : 'Sales Order'} hint="Pick the order this vehicle is for">
+            <Select value={f.orderRef} onChange={(e) => pickOrderRef(e.target.value)}>
+              <option value="">— Select order —</option>
+              {orderSources.map((x) => <option key={x.ref} value={x.ref}>{x.label}</option>)}
+            </Select>
+          </Field>
+        </div>
+      )}
+      {finish && pickedOrder && (
+        <>
+          <h4>Order Details</h4>
+          <div className="grid2">
+            <div className="kv"><span>{buy ? 'PO No.' : 'Sales Order'}</span><b>{pickedOrder.ref}</b></div>
+            <div className="kv"><span>Order Date</span><b>{fmtDate(pickedOrder.o.date)}</b></div>
+            {pickedOrder.o.deliveryDate && <div className="kv"><span>Delivery By</span><b>{fmtDate(pickedOrder.o.deliveryDate)}</b></div>}
+            {pickedOrder.o.custRef && <div className="kv"><span>Customer PO / Ref</span><b>{pickedOrder.o.custRef}</b></div>}
+          </div>
+          <table className="tbl mini">
+            <thead><tr><th>Item</th><th>Size</th><th>Ordered</th><th>Left to plan</th></tr></thead>
+            <tbody>{pickedOrder.items.map((i, x) => <tr key={x}><td>{i.desc}</td><td>{i.size}</td><td>{i.qty}</td><td><b>{i.left}</b></td></tr>)}</tbody>
+          </table>
+        </>
+      )}
       <h4>1. {L.party} Details</h4>
       <div className="form-grid">
         {I(`${L.party} / Party Name *`, f.party, pickVendor, { options: vendorList.map((v) => v.name) })}
         <PartyCard name={f.party} type={buy ? 'Purchase' : 'Sales'} />
-        {I('A/c Name', f.acName, (v) => set('acName', v))}
-        {I(`Order / Sales Order Ref${source ? ' *' : ' (optional)'}`, f.orderRef, (v) => set('orderRef', v), { readOnly: !!(source || advice?.orderRef) })}
-        {I('Rate (₹)', f.rate, (v) => set('rate', v), { type: 'number' })}
-        {I('Required Quantity', f.reqQty, (v) => set('reqQty', v), { type: 'number' })}
       </div>
 
-      <h4>2. Transport Details</h4>
+      <h4>2. Freight</h4>
       <div className="form-grid">
-        {I('Transporter Name *', f.transport.name, pickTransporter, { options: transList.map((v) => v.name) })}
-        <PartyCard name={f.transport.name} type="Transport" />
-        {I('Vehicle Number *', f.transport.vehicle, (v) => nest('transport', 'vehicle', v.toUpperCase()), { placeholder: 'CG04 AB 1234' })}
-        <Field label="Freight Terms (EX / FOR) *" hint={weBear ? 'Freight is on our side – enter the amount below' : 'Freight is paid by the other party – amount is not added to the invoice / Bilty'}>
-          <select value={f.freightTerms} onChange={(e) => set('freightTerms', e.target.value)} disabled={TERMS[sub].length === 1}>
+        <Field label="Freight Terms (EX / FOR) *" hint={weBear ? 'Freight is on our side' : 'Freight is paid by the other party'}>
+          <Select value={f.freightTerms} onChange={(e) => set('freightTerms', e.target.value)} disabled={TERMS[sub].length === 1}>
             {TERMS[sub].map((t) => <option key={t} value={t}>{termsText(sub, t)}</option>)}
-          </select>
+          </Select>
         </Field>
-        {weBear
-          ? I('Freight (₹)', f.freight, (v) => set('freight', v), { type: 'number' })
-          : <Field label="Freight (₹)"><input value="Paid by the other party – not required" disabled /></Field>}
       </div>
 
       <h4>3. Item-wise {act} Details</h4>
       <table className="tbl mini">
-        <thead><tr><th>Product *</th><th>Size</th><th>Required</th><th>Planned *</th>{buy && <><th>Rate (₹)</th><th>Amount (₹)</th></>}<th /></tr></thead>
+        <thead><tr><th>Product *</th><th>Size</th><th>Required</th><th>Planned *</th>{buy && <th>Thickness</th>}<th /></tr></thead>
         <tbody>
           {f.items.map((it, i) => (
             <tr key={i}>
               <td>
-                <select value={master.find((m) => lineIsItem(it, m))?.id || ''} onChange={(e) => pickItem(i, e.target.value)}>
+                <Select value={master.find((m) => lineIsItem(it, m))?.id || ''} onChange={(e) => pickItem(i, e.target.value)}>
                   <option value="">{master.length ? '— Pick product —' : '— No products —'}</option>
                   {master.map((m) => <option key={m.id} value={m.id}>{m.code} – {m.name} {m.size}</option>)}
-                </select>
+                </Select>
               </td>
               {['size', 'reqQty', 'planQty'].map((k) => (
                 <td key={k}><input type={k.endsWith('Qty') ? 'number' : 'text'} value={it[k]} onChange={(e) => setItem(i, k, e.target.value)} /></td>
               ))}
               {buy && (
                 <>
-                  <td><input type="number" value={it.rate ?? ''} onChange={(e) => setItem(i, 'rate', e.target.value)} /></td>
-                  <td>{(Number(it.planQty || 0) * Number(it.rate || 0)).toLocaleString('en-IN')}</td>
+                  <td><input value={it.thickness ?? ''} onChange={(e) => setItem(i, 'thickness', e.target.value)} style={{ width: 70 }} /></td>
                 </>
               )}
               <td>{f.items.length > 1 && <button className="icon-btn" onClick={() => set('items', f.items.filter((_, x) => x !== i))}>✕</button>}</td>

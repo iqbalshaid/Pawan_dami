@@ -4,6 +4,7 @@ import { orderProgress, soApproved } from '../data.js';
 import { AdviceSummary, Empty, Modal, PageHead } from '../components/ui.jsx';
 import Ico from '../components/Icon.jsx';
 import { SalesPaymentForm, SalesPaymentHistory } from './Stages.jsx';
+import Select from '../components/Select.jsx';
 
 const num = (v) => Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 const inr0 = (v) => '₹ ' + Math.round(Number(v) || 0).toLocaleString('en-IN');
@@ -147,10 +148,10 @@ export default function SalesDashboard() {
         <label className="field"><span>From date</span><input type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} /></label>
         <label className="field"><span>To date</span><input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} /></label>
         <label className="field"><span>Customer</span>
-          <select value={party} onChange={(e) => setParty(e.target.value)}>
+          <Select value={party} onChange={(e) => setParty(e.target.value)}>
             <option value="">All customers</option>
             {customers.map((p) => <option key={p} value={p}>{p}</option>)}
-          </select>
+          </Select>
         </label>
         <div className="sc-presets">
           {[['today', 'Today'], ['month', 'This month'], ['year', 'This year'], ['all', 'Reset']].map(([k, l]) => <button type="button" key={k} className="btn sm" onClick={() => preset(k)}>{l}</button>)}

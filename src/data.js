@@ -14,13 +14,12 @@ export const SUBSYSTEMS = [
 // `only` limits a module to one subsystem.
 export const MODULES = [
   // Paperwork that comes BEFORE a truck: Sales Order (customer) / Purchase Indent (department → approval → PO).
-  { key: 'order', label: 'Sales Order', actions: ['view', 'create'], only: 'sales' },
-  { key: 'orderapproval', label: 'Order Approval', actions: ['view', 'action'], only: 'sales' },
-  { key: 'indent', label: 'Purchase Indent', actions: ['view', 'create'], only: 'purchase' },
-  { key: 'indentapproval', label: 'Indent Approval', actions: ['view', 'action'], only: 'purchase' },
-  { key: 'po', label: 'Purchase Order', actions: ['view', 'action'], only: 'purchase' },
+  { key: 'order', label: 'Sales Order / Purchase Order', actions: ['view', 'create'] },
+  { key: 'po', label: 'Purchase Order / Create PO', actions: ['view', 'action'] },
+  { key: 'orderapproval', label: 'Order Verification', actions: ['view', 'action'] },
   { key: 'inventory', label: 'Advice', actions: ['view', 'create', 'action'] },
-  { key: 'gatein', label: 'Verification', actions: ['view', 'action'] },
+  { key: 'arrival', label: 'Vehicle Arrival', actions: ['view', 'action'] },
+  { key: 'gatein', label: 'Gate In', actions: ['view', 'action'] },
   { key: 'weighin', label: 'First Weighment', actions: ['view', 'action'] },
   { key: 'loading', label: 'Loading / Unloading', actions: ['view', 'action'] },
   { key: 'weighout', label: 'Final Weighment', actions: ['view', 'action'] },
@@ -48,6 +47,9 @@ export const MENU_PAGES = [
   { key: 'products', label: 'Products', group: 'Master', path: '/master/products', icon: 'products' },
   { key: 'vendors', label: 'Vendors', group: 'Master', path: '/master/vendors', icon: 'vendors' },
   { key: 'paymentTerms', label: 'Payment Terms', group: 'Master', path: '/master/payment-terms', icon: 'payterms' },
+  { key: 'poTerms', label: 'Terms & Conditions', group: 'Master', path: '/master/terms', icon: 'terms' },
+  { key: 'poFormat', label: 'PO Format', group: 'Master', path: '/master/po-format', icon: 'pdf' },
+  { key: 'poContacts', label: 'Email & WhatsApp', group: 'Master', path: '/master/email-whatsapp', icon: 'contacts' },
   { key: 'uom', label: 'UOM', group: 'Master', path: '/master/uom', icon: 'uom' },
   { key: 'departments', label: 'Departments', group: 'Master', path: '/master/departments', icon: 'departments' },
   { key: 'shifts', label: 'Company Shifts', group: 'Master', path: '/master/shifts', icon: 'shifts' },
@@ -106,13 +108,14 @@ export const userCan = (users, u, key, action = 'view') =>
 export const nameOf = (sub, key) => {
   const L = labelsFor(sub);
   return {
-    order: 'Sales Order',
-    orderapproval: 'Order Approval',
+    order: sub === 'purchase' ? 'Purchase Order' : 'Sales Order',
+    orderapproval: 'Order Verification',
     indent: 'Purchase Indent',
     indentapproval: 'Indent Approval',
-    po: 'Purchase Order',
+    po: 'Create PO',
     inventory: L.advice,
-    gatein: 'Gate In (Verification)',
+    arrival: 'Vehicle Arrival',
+    gatein: 'Gate In',
     weighin: 'First Weighment',
     loading: L.act,
     weighout: 'Final Weighment',
@@ -128,7 +131,7 @@ export const nameOf = (sub, key) => {
 };
 const slugify = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
 // Keep established URLs when a visible label changes, so existing bookmarks still work.
-export const slugOf = (sub, key) => ({ weighin: 'weighment', billing: 'billing', gateout: 'gate-out' }[key] || slugify(nameOf(sub, key)));
+export const slugOf = (sub, key) => ({ weighin: 'weighment', billing: 'billing', gateout: 'gate-out', gatein: 'gate-in-verification', orderapproval: 'order-approval', po: 'create-po' }[key] || slugify(nameOf(sub, key)));
 export const moduleOfSlug = (sub, slug) => modulesFor(sub).map((m) => m.key).find((k) => slugOf(sub, k) === slug);
 
 // SOP: Advice → Verification → First Weighment → Loading → Final Weighment
@@ -136,7 +139,7 @@ export const moduleOfSlug = (sub, slug) => modulesFor(sub).map((m) => m.key).fin
 // Each stage names the step that is PENDING on that truck right now.
 // Each stage names the chain link that is PENDING on that truck. Tone = responsible department.
 export const STAGES = {
-  CREATED: { label: 'Gate In (Verification)', tone: 'gray' },
+  CREATED: { label: 'Gate In', tone: 'gray' },
   GATED_IN: { label: 'First Weighment', tone: 'blue' },
   TARE_DONE: { label: 'Loading / Unloading', tone: 'amber' },
   LOADED: { label: 'Final Weighment', tone: 'blue' },
@@ -375,7 +378,8 @@ export const deptNameOf = (departments, id) => (departments || []).find((d) => d
 
 // ═══ Sales Orders & Purchase Indents (one list, `type` = subsystem) ═══
 // Sales Order status: 'pending' (Order Approval) | 'approved' | 'rejected'. Older orders with no status count as approved.
-export const soApproved = (o) => !o.status || o.status === 'approved';
+export const isRejected = (o) => !!o.rejection || o.status === 'rejected'; // Super Admin rejected it in Order Verification – hidden everywhere else until approved again
+export const soApproved = (o) => !isRejected(o); // no approval step any more: only an old rejected order is excluded
 export const INDENT_STATUS = {
   pending: { label: 'Pending Approval', tone: 'amber' },
   approved: { label: 'Approved', tone: 'blue' },
@@ -544,7 +548,7 @@ export function impactOf(kind, row, state) {
 // Orders that can become an advice. Sales: any approved Sales Order. Purchase: only indents that already have a PO (the PO no. is the advice's order ref).
 export const sourcesFor = (sub, orders) =>
   sub === 'purchase'
-    ? orders.filter((o) => o.type === 'purchase' && o.status === 'po').map((o) => ({ ref: o.po.no, label: `${o.po.no} – ${o.po.supplier} (Indent ${o.no})`, o }))
+    ? orders.filter((o) => o.type === 'purchase' && (o.vendor || o.po) && !isRejected(o)).map((o) => ({ ref: o.po?.no || o.no, label: `${o.po?.no || o.no} – ${o.vendor || o.po?.supplier || ''}`, o }))
     :orders.filter((o) => o.type === 'sales' && soApproved(o)).map((o) => ({ ref: o.no, label: `${o.no} – ${o.party}`, o }));
 
 // Orders still waiting for an advice: per product, what is ordered minus what earlier advices of the same order already planned.
@@ -559,9 +563,17 @@ export function pendingFrom(sub, orders, advices) {
     // Sales Order without material (imported from AutoRocket): qty is not known – it waits for advices until closed by hand
     const openQty = sub === 'sales' && !src.o.items.length;
     return {
-      ...src, party: sub === 'purchase' ? src.o.po.supplier : src.o.party, items, openQty, advicesDone: done.length,
+      ...src, party: sub === 'purchase' ? (src.o.vendor || src.o.po?.supplier || '') : src.o.party, items, openQty, advicesDone: done.length,
       total: r3(items.reduce((t, i) => t + Number(i.qty || 0), 0)), left: r3(items.reduce((t, i) => t + i.left, 0)),
     };
   }).filter((x) => !x.o.closed && (x.left > 0 || x.openQty));
 }
 
+
+// Sidebar badges of the Order pages, worked out from the orders themselves (so they change at once when an order moves on).
+// po = orders whose PO is not generated or not sent yet · orderapproval (Order Verification) = orders not verified yet.
+export const poSentOf = (o) => !!o.po && (!!o.po.sentAt || (o.type === 'purchase' && o.status === 'po')); // old indent POs were already sent
+export const orderCounts = (orders = [], sub) => {
+  const mine = orders.filter((o) => o.type === sub && (sub === 'purchase' ? (o.vendor || o.po) && !isRejected(o) : soApproved(o)));
+  return { po: mine.filter((o) => !poSentOf(o)).length, orderapproval: mine.filter((o) => !o.verified).length };
+};

@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { DEFAULT_TAT, MODULES, SUBSYSTEMS, cleanPageSizes, deptNameOf, menuAllowed, normalizeAdvice, pendingFrom } from './data.js';
+import { DEFAULT_TAT, MODULES, SUBSYSTEMS, cleanPageSizes, deptNameOf, menuAllowed, normalizeAdvice, orderCounts, pendingFrom } from './data.js';
 import { isAdminUser } from './components/auth.js';
 import { supabase } from './lib/supabase.js';
 
@@ -19,8 +19,8 @@ const PAGE_KEYS = [...COLLECTIONS, 'stockAdvices', 'userDir'];
 // Badge numbers the database does not give, worked out from a page's own data (no extra request when that page is open).
 const extraFrom = (page, data, prev = {}) => {
   const out = { purchase: { ...(prev?.purchase || {}) }, sales: { ...(prev?.sales || {}) } };
-  if (page === 'po') out.purchase.inventory = pendingFrom('purchase', data.orders || [], data.advices || []).length;
-  if (page === 'order') out.sales.inventory = pendingFrom('sales', data.orders || [], data.advices || []).length;
+  if (page === 'po') { out.purchase.inventory = (data.advices || []).filter((a) => a.type === 'purchase' && a.arrival && !a.adviceDone).length; Object.assign(out.purchase, orderCounts(data.orders, 'purchase')); }
+  if (page === 'order') { out.sales.inventory = (data.advices || []).filter((a) => a.type === 'sales' && a.arrival && !a.adviceDone).length; Object.assign(out.sales, orderCounts(data.orders, 'sales')); }
   if (page === 'grn') out.purchase.accounts = (data.advices || []).filter((a) => a.type === 'purchase' && a.grn && !a.accounts && ['CLEARED', 'OUT'].includes(a.stage)).length;
   return out;
 };
@@ -186,7 +186,11 @@ export function StoreProvider({ children }) {
       // Gate Pass is a new step: whoever could do Invoice or Gate-Out before keeps access.
       const keys = sub === 'sales' && module === 'billing' ? ['billing', 'docverify']
         : sub === 'sales' && module === 'gatepass' ? ['gatepass', 'billing', 'docverify']
-        : sub === 'sales' && module === 'gateout' ? ['gateout', 'clearance'] : [module];
+        : sub === 'sales' && module === 'gateout' ? ['gateout', 'clearance']
+        : module === 'arrival' ? ['arrival', 'gatein']
+        : sub === 'purchase' && module === 'orderapproval' ? ['orderapproval', 'indentapproval']
+        : sub === 'purchase' && module === 'order' ? ['order', 'indent']
+        : sub === 'sales' && module === 'po' ? ['po', 'order'] : [module]; // Vehicle Arrival: whoever could do Gate-In keeps access
       return keys.some((key) => state.myAccess?.[`${sub}.${key}`]?.includes(action));
     },
     [user, state.myAccess]

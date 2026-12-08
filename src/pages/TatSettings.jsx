@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import Ico from '../components/Icon.jsx';
 import { useStore } from '../store.jsx';
+import Select from '../components/Select.jsx';
 import {
   SUBSYSTEMS, TAT_FROM, TAT_UNITS, WEEKDAYS, addOfficeMinutes, calendarOf, calendarText, exitTat, minText,
   nameOf, stepTat, tatOf, tatRulesOf, tatSteps,
@@ -91,16 +92,16 @@ function TatRuleModal({ rule, onClose }) {
       <p className="muted">Select system and page, pick a TAT type and start, then set the allowed time.</p>
       <div className="form-grid">
         <Field label="System Name">
-          <select value={f.sub} onChange={(e) => setF((s) => ({ ...s, sub: e.target.value, module: '' }))}>
+          <Select value={f.sub} onChange={(e) => setF((s) => ({ ...s, sub: e.target.value, module: '' }))}>
             <option value="">Select system</option>
             {SUBSYSTEMS.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
-          </select>
+          </Select>
         </Field>
         <Field label="Page / Section" hint={f.sub && f.module && taken(f.sub, f.module) ? 'This page already has a TAT rule – edit that one instead' : ''}>
-          <select value={f.module} disabled={!f.sub} onChange={(e) => set('module', e.target.value)}>
+          <Select value={f.module} disabled={!f.sub} onChange={(e) => set('module', e.target.value)}>
             <option value="">{f.sub ? 'Select page' : 'Select system first'}</option>
             {f.sub && tatSteps(f.sub).map((m) => <option key={m.key} value={m.key}>{nameOf(f.sub, m.key)}{taken(f.sub, m.key) ? ' (has a rule)' : ''}</option>)}
-          </select>
+          </Select>
         </Field>
       </div>
 
@@ -116,9 +117,9 @@ function TatRuleModal({ rule, onClose }) {
 
       <div className="form-grid">
         <Field label="Start from" span={2}>
-          <select value={f.from} onChange={(e) => set('from', e.target.value)}>
+          <Select value={f.from} onChange={(e) => set('from', e.target.value)}>
             {Object.entries(TAT_FROM).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-          </select>
+          </Select>
         </Field>
         <Field label={`TAT value (${f.unit})`} span={2}>
           <input type="number" min="1" value={f.value} onChange={(e) => set('value', e.target.value)} />

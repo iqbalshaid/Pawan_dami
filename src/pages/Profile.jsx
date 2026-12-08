@@ -8,6 +8,7 @@ import ModalFooter from '../components/ModalFooter.jsx';
 import { MIN_PW, ROLE_LABEL, canManage, isAdminUser, isSuperAdmin, rolesFor } from '../components/auth.js';
 import { PermissionUsers, UserPermissions } from './Permissions.jsx';
 import CreateUser from './CreateUser.jsx';
+import Select from '../components/Select.jsx';
 
 
 // Small line icons used on this page.
@@ -224,10 +225,10 @@ function Users() {
         </div>
         <div className="acc-tools">
           <div className="search-box"><I n="search" s={16} /><input placeholder="Search users…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
-          <select value={role} onChange={(e) => setRole(e.target.value)}>
+          <Select value={role} onChange={(e) => setRole(e.target.value)}>
             <option value="">All Roles</option>
             {Object.entries(ROLE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-          </select>
+          </Select>
           <button className={`btn ${showOff ? 'on' : ''}`} onClick={() => setShowOff(!showOff)}><I n="shieldOff" s={16} />{showOff ? 'Hide' : 'Show'} Inactive ({inactive})</button>
           <button className="btn" title="Refresh" onClick={() => { setQ(''); setRole(''); setSpin((n) => n + 1); }}><span key={spin} className="spin-once"><I n="refresh" s={16} /></span></button>
         </div>
@@ -324,16 +325,16 @@ function UserModal({ target, onClose }) {
       <h4>2. Role & Department</h4>
       <div className="form-grid">
         <Field label="Role *" hint={lastSuper ? 'The only Super Admin – role cannot be changed' : f.role === 'user' ? 'Gets only the pages ticked in Permissions' : 'Gets access to every page'}>
-          <select value={f.role} onChange={set('role')} disabled={lastSuper || roles.length === 1}>
+          <Select value={f.role} onChange={set('role')} disabled={lastSuper || roles.length === 1}>
             {(roles.includes(f.role) ? roles : [f.role, ...roles]).map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
-          </select>
+          </Select>
         </Field>
         <Field label="Department">
-          <select value={f.dept} onChange={set('dept')}>
+          <Select value={f.dept} onChange={set('dept')}>
             {!f.dept && <option value="">— Select department —</option>}
             {(state.departments || []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             {f.dept && !(state.departments || []).some((d) => d.id === f.dept) && <option value={f.dept}>{f.dept}</option>}
-          </select>
+          </Select>
         </Field>
       </div>
       <h4>3. Shift</h4>

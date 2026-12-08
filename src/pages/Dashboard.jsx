@@ -5,9 +5,10 @@ import { STAGES, SUBSYSTEMS, actOf, moduleAt, slugOf, stageLabel, stagesFor, ste
 import { AdviceSummary, Badge, Empty, Modal, Timeline, fmtDT, loadedTotal, plannedTotal, statusText } from '../components/ui.jsx';
 import Ico from '../components/Icon.jsx';
 import { ExportButtons } from '../components/DataIO.jsx';
+import Select from '../components/Select.jsx';
 
 const ACTION_TEXT = (a) => ({
-  CREATED: 'Complete security check and Gate-In', GATED_IN: 'Record 1st weight', TARE_DONE: `Start ${actOf(a)}`,
+  CREATED: 'Record the vehicle arrival', GATED_IN: 'Record 1st weight', TARE_DONE: `Start ${actOf(a)}`,
   LOADED: 'Record final weight',
   FINAL_DONE: a.type === 'purchase' ? 'Create material receipt (GRN)' : 'Create invoice & verify documents',
   BILLED: 'Complete invoice & document verification', DOC_OK: 'Gate-Out the vehicle',
@@ -78,7 +79,7 @@ function Charts({ adv, visibleSubs }) {
   const done = adv.filter((a) => a.stage === 'OUT').length;
   const inside = adv.length - waiting - done;
   const parts = [
-    { label: 'Waiting for Gate-In', value: waiting, color: STATUS_COLORS.wait },
+    { label: 'Waiting for Vehicle Arrival', value: waiting, color: STATUS_COLORS.wait },
     { label: 'Inside plant', value: inside, color: STATUS_COLORS.inside },
     { label: 'Complete (gate-out)', value: done, color: STATUS_COLORS.done },
   ];
@@ -103,7 +104,7 @@ function Charts({ adv, visibleSubs }) {
               {visibleSubs.map((s) => {
                 const l = adv.filter((a) => a.type === s.key);
                 const seg = [
-                  [l.filter((a) => a.stage === 'CREATED').length, STATUS_COLORS.wait, 'Waiting for Gate-In'],
+                  [l.filter((a) => a.stage === 'CREATED').length, STATUS_COLORS.wait, 'Waiting for Vehicle Arrival'],
                   [l.filter((a) => a.stage !== 'CREATED' && a.stage !== 'OUT').length, STATUS_COLORS.inside, 'Inside plant'],
                   [l.filter((a) => a.stage === 'OUT').length, STATUS_COLORS.done, 'Complete'],
                 ];
@@ -245,11 +246,11 @@ function Scorecard({ adv }) {
         <label className="field"><span>From date</span><input type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} /></label>
         <label className="field"><span>To date</span><input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} /></label>
         <label className="field"><span>Vendor (customer / supplier)</span>
-          <select value={party} onChange={(e) => setParty(e.target.value)}>
+          <Select value={party} onChange={(e) => setParty(e.target.value)}>
             <option value="">All vendors</option>
             {customers.length > 0 && <optgroup label="Sales">{customers.map((p) => <option key={`c${p}`} value={p}>{p}</option>)}</optgroup>}
             {suppliers.length > 0 && <optgroup label="Purchase">{suppliers.map((p) => <option key={`s${p}`} value={p}>{p}</option>)}</optgroup>}
-          </select>
+          </Select>
         </label>
         <div className="sc-presets">
           {[['today', 'Today'], ['month', 'This month'], ['year', 'This year'], ['all', 'Reset']].map(([k, l]) => <button type="button" key={k} className="btn sm" onClick={() => preset(k)}>{l}</button>)}

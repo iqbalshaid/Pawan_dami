@@ -6,6 +6,7 @@ import { lc } from '../components/format.js';
 import { ColumnPicker, ExportButtons, ImportButtons, ImportMsg } from '../components/DataIO.jsx';
 import { downloadCsv, parseCsv, readFileText } from '../components/csv.js';
 import { usePaged } from '../components/Pager.jsx';
+import Select from '../components/Select.jsx';
 
 // Inventory import format. "Current Stock" = physical stock today; the product's Opening Qty is worked back
 // from it (Current Stock − received + dispatched) so In Stock on this page shows exactly that number.
@@ -192,10 +193,10 @@ export default function StockPage({ kind = 'purchase' }) {
       <div className="card">
         <div className="inv-tools">
           <input placeholder="Search SKU or item…" value={q} onChange={(e) => setQ(e.target.value)} />
-          <select value={band} onChange={(e) => setBand(e.target.value)}>
+          <Select value={band} onChange={(e) => setBand(e.target.value)}>
             <option value="">All Bands</option>
             {BANDS.map((b) => <option key={b.key} value={b.key}>{b.label}</option>)}
-          </select>
+          </Select>
           <ExportButtons title={`Inventory – ${noun}`} filename={`inventory-${kind}`} rows={rows} columns={ALL.map((c) => [c[0], c[2]])} />
           {canImport && <ImportButtons onFormat={downloadFormat} onFile={importFile} />}
           <button type="button" className="btn" onClick={() => setColsOpen(true)}>Columns ({cols.length}/{ALL.length})</button>

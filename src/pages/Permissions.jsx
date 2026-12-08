@@ -4,6 +4,7 @@ import { useStore } from '../store.jsx';
 import { MENU_PAGES, SUBSYSTEMS, altsOf, menuAllowed, modulesFor, nameOf } from '../data.js';
 import { ROLE_LABEL, isAdminUser } from '../components/auth.js';
 import { Empty } from '../components/ui.jsx';
+import Select from '../components/Select.jsx';
 
 /*
  * Permissions – lives in Profile (Account Center) → Permissions.
@@ -59,16 +60,16 @@ export function PermissionUsers() {
       <div className="perm-tools">
         <div className="search-box grow"><I n="search" /><input placeholder="Search user" value={q} onChange={(e) => setQ(e.target.value)} /></div>
         <label className="sel-ic"><I n="filter" />
-          <select value={role} onChange={(e) => setRole(e.target.value)}>
+          <Select value={role} onChange={(e) => setRole(e.target.value)}>
             <option value="">All Roles</option>
             {Object.entries(ROLE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-          </select>
+          </Select>
         </label>
         <label className="sel-ic"><I n="grid" />
-          <select value={sys} onChange={(e) => setSys(e.target.value)}>
+          <Select value={sys} onChange={(e) => setSys(e.target.value)}>
             <option value="">All Systems</option>
             {SUBSYSTEMS.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
-          </select>
+          </Select>
         </label>
         <button className="btn primary" title="Clear filters and reload" onClick={() => { setQ(''); setRole(''); setSys(''); setSpin((n) => n + 1); }}>
           <span key={spin} className="spin-once"><I n="refresh" /></span>Resync

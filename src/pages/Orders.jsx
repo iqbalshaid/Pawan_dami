@@ -1,11 +1,14 @@
 import React, { useState } from 'react';
 import Ico from '../components/Icon.jsx';
 import { useStore } from '../store.jsx';
-import { INDENT_STATUS, lineIsItem, orderProgress, poProgress, soApproved, termsText, unitOf } from '../data.js';
-import { Badge, Empty, Field, Modal, PageHead, fileToDataUrl } from '../components/ui.jsx';
+import { INDENT_STATUS, isRejected, lineIsItem, orderProgress, poProgress, soApproved, termsText, unitOf } from '../data.js';
+import { Badge, Empty, Field, Modal, PageHead, Timeline, fileToDataUrl } from '../components/ui.jsx';
 import Combo from '../components/Combo.jsx';
 import PartyCard from '../components/PartyCard.jsx';
-import { UomModal, VendorModal } from './MasterPages.jsx';
+import SendDoc, { SendIcons } from '../components/SendDoc.jsx';
+import { TermModal, UomModal, VendorModal } from './MasterPages.jsx';
+import { companyOf, contactOf, masterTerms, poPdfBlob, productOf, saveBlob, termsOfPo } from '../lib/poPdf.js';
+import { waNumber } from '../components/SendDoc.jsx';
 import { ItemModal } from './ItemMaster.jsx';
 import { autoRocketColumns, parseAutoRocket } from '../lib/autorocket.js';
 import DataTable from '../components/DataTable.jsx';
@@ -14,10 +17,11 @@ import Tabs from '../components/Tabs.jsx';
 import { fmtDT, fmtDate, inr, nowISO } from '../components/format.js';
 import { ExportButtons, ImportButtons, ImportMsg } from '../components/DataIO.jsx';
 import { importMessage } from '../components/importRows.js';
+import Select from '../components/Select.jsx';
 
 // Sales → Sales Order (customer order, single page). Purchase → Indent → Approval → PO (three pages, below).
 // When creating an advice, party / items / rate can be filled from these records.
-export const OrderPage = () => <SalesOrderPage />;
+export const OrderPage = ({ sub }) => (sub === 'purchase' ? <PurchaseOrderPage /> : <SalesOrderPage />);
 
 const qtyOf = (o) => o.items.reduce((s, i) => s + Number(i.qty || 0), 0);
 const itemsText = (o) => o.items.map((i) => `${i.desc} ${i.size}`.trim()).join(', ') || '—';
@@ -63,10 +67,10 @@ function ItemTable({ items, cols, onChange, use, hideAdd }) {
           {items.map((it, i) => (
             <tr key={i}>
               <td>
-                <select value={products.find((m) => lineIsItem(it, m))?.id || ''} onChange={(e) => pick(i, e.target.value)}>
+                <Select value={products.find((m) => lineIsItem(it, m))?.id || ''} onChange={(e) => pick(i, e.target.value)}>
                   <option value="">{products.length ? '— Pick product —' : '— No products —'}</option>
                   {products.map((m) => <option key={m.id} value={m.id}>{m.code} – {m.name} {m.size}</option>)}
-                </select>
+                </Select>
               </td>
               {cols.map(([k, , type]) => (
                 <td key={k}><input type={type || 'text'} value={it[k]} onChange={(e) => setItem(i, k, e.target.value)} /></td>
@@ -159,35 +163,80 @@ const INDENT_FORMAT = {
 const ORDER_TONE = { Open: 'gray', 'Partly Planned': 'amber', 'Fully Planned': 'blue', 'Partly Dispatched': 'purple', Completed: 'green' };
 // Until approved, a Sales Order shows its approval state; after that, its dispatch progress.
 const SO_APPROVAL = { pending: ['Pending Approval', 'amber'], rejected: ['Rejected', 'gray'] };
-const soStatus = (o, p) => SO_APPROVAL[o.status] || [p.status, ORDER_TONE[p.status]];
+const soStatus = (o, p) => (isRejected(o) ? ['Rejected', 'red'] : SO_APPROVAL[o.status]) || [p.status, ORDER_TONE[p.status]];
 const SoBadge = ({ o, p }) => { const [label, tone] = soStatus(o, p); return <span className={`badge ${tone}`}>{label}</span>; };
 
-export function OrderApprovalPage() {
+// Rejected by the Super Admin in Order Verification: the order disappears from every other page and waits here
+// (the creator still sees it, marked Rejected, in the Order list) until the Super Admin approves it again.
+function RejectNote({ o }) {
+  if (!isRejected(o)) return null;
+  const r = o.rejection || {};
+  return (
+    <div className="alert warn">
+      <b>Rejected</b>{r.by ? <> by <b>{r.by}</b> · {fmtDT(r.time)}</> : null}{r.reason ? <> – “{r.reason}”</> : null}
+      <div className="muted">Talk to the Super Admin. The order shows in the other pages again only after the Super Admin approves it.</div>
+    </div>
+  );
+}
+const RejectedBanner = ({ rows }) => {
+  const n = rows.filter(isRejected).length;
+  return n ? <div className="alert warn"><b>{n} order{n > 1 ? 's' : ''} rejected by the Super Admin</b> – open the order to see the reason. Discuss with the Super Admin; it comes back everywhere once approved again.</div> : null;
+};
+function RemarkField({ o, remark, setRemark }) {
+  if (o.verified && !isRejected(o)) return null;
+  return (
+    <div className="form-grid">
+      <Field label={isRejected(o) ? 'Remark (optional)' : 'Remark (optional to Verify, required to Reject)'} span={2}>
+        <input value={remark} onChange={(e) => setRemark(e.target.value)} placeholder={isRejected(o) ? 'e.g. Discussed with sales – approved' : 'e.g. Rate and quantity checked / reason for rejection'} />
+      </Field>
+    </div>
+  );
+}
+function DecisionFooter({ o, remark, onClose }) {
+  const { updateOrder, user } = useStore();
+  const done = (patch) => { updateOrder(o.id, patch); onClose(); };
+  const who = () => ({ by: user.name, time: nowISO() });
+  if (isRejected(o)) {
+    return <button className="btn primary" onClick={() => done({ rejection: null, status: o.status === 'rejected' ? 'approved' : o.status, verified: { ...who(), remark: remark.trim() || 'Approved after rejection' } })}><Ico name="approve" />Approve Again</button>;
+  }
+  if (o.verified) return null;
+  return (
+    <>
+      <button className="btn danger" disabled={!remark.trim()} title={remark.trim() ? '' : 'Write the reason in Remark first'} onClick={() => done({ rejection: { ...who(), reason: remark.trim() }, verified: null })}>Reject Order</button>
+      <button className="btn primary" onClick={() => done({ verified: { ...who(), remark: remark.trim() } })}><Ico name="approve" />Verify Order</button>
+    </>
+  );
+}
+
+export const OrderApprovalPage = ({ sub }) => (sub === 'purchase' ? <PurchaseVerifyPage /> : <SalesVerifyPage />);
+
+function SalesVerifyPage() {
   const { state, can } = useStore();
   const tabs = [
-    { key: 'pending', label: 'Pending Approval', match: (o) => o.status === 'pending' },
-    { key: 'done', label: 'History', match: (o) => o.status !== 'pending' },
+    { key: 'pending', label: 'To Verify', match: (o) => !o.verified && !isRejected(o) },
+    { key: 'done', label: 'Verified', match: (o) => !!o.verified && !isRejected(o) },
+    { key: 'rejected', label: 'Rejected', match: isRejected },
   ];
   const [tabKey, setTabKey] = useState('pending');
   const [view, setView] = useState(null); // { id, act }
   const tab = tabs.find((t) => t.key === tabKey);
   const all = state.orders.filter((o) => o.type === 'sales');
   const rows = all.filter(tab.match);
-  const canAct = tabKey === 'pending' && can('sales', 'orderapproval', 'action');
+  const canAct = tabKey !== 'done' && can('sales', 'orderapproval', 'action');
   const sel = view && state.orders.find((o) => o.id === view.id);
 
   return (
     <>
       <PageHead
-        title="Sales · Order Approval"
-        sub="Review the rate, party and payment terms of new Sales Orders, then Approve or Reject. A Loading Advice can be created only for approved orders."
+        title="Sales · Order Verification"
+        sub="The owner looks at each new Sales Order and verifies it. There is no approval step – a Loading Advice can be made as soon as the order is created."
         right={
           <ExportButtons
-            title={`Order Approval – ${tab.label}`} filename={`order-approval-${tab.key}`} rows={rows}
+            title={`Order Verification – ${tab.label}`} filename={`order-verification-${tab.key}`} rows={rows}
             columns={[
               ['SO No.', (o) => o.no], ['Date', (o) => fmtDate(o.date)], ['Customer', (o) => o.party], ['Material', namesText], ['Size', sizesText], ['Qty', qtyOf],
-              ['Value (Rs.)', (o) => Math.round(o.items.reduce((s, i) => s + i.qty * i.rate, 0))], ['Payment Terms', (o) => o.paymentTerms],
-              ['Created By', (o) => o.by], ['Status', (o) => soStatus(o, orderProgress(o, state.advices))[0]],
+              ['Payment Terms', (o) => o.paymentTerms],
+              ['Created By', (o) => o.by], ['Verified', (o) => (o.verified ? `${o.verified.by} · ${fmtDT(o.verified.time)}` : 'Not yet')],
             ]}
           />
         }
@@ -202,8 +251,8 @@ export function OrderApprovalPage() {
             ['Material', namesText, 'clip'],
             ['Size', sizesText, 'clip'],
             ['Qty', (o) => `${qtyOf(o)}`],
-            ['Value', (o) => inr(o.items.reduce((s, i) => s + i.qty * i.rate, 0))],
             ['Created By', (o) => o.by],
+            ['Verified', (o) => (isRejected(o) ? <span className="badge red">Rejected</span> : o.verified ? <span className="badge green">Verified</span> : <span className="badge amber">To verify</span>)],
             ['', (o) => (
               <>
                 <ViewBtn onClick={() => setView({ id: o.id, act: false })} />{' '}
@@ -219,7 +268,7 @@ export function OrderApprovalPage() {
 }
 
 // A Sales Order / Indent can be corrected until it is approved (or after a rejection, to resubmit).
-const canEditOrder = (o) => o.status === 'pending' || o.status === 'rejected';
+const canEditOrder = (o) => (o.type === 'sales' ? !o.closed : o.status === 'pending' || o.status === 'rejected');
 
 function SalesOrderPage() {
   const { state, can, user, createOrders } = useStore();
@@ -239,22 +288,22 @@ function SalesOrderPage() {
   );
   const sel = view && state.orders.find((o) => o.id === view);
   const prog = rows.map((o) => ({ o, p: orderProgress(o, state.advices) }));
-  const live = prog.filter(({ o }) => o.status !== 'rejected');
+  const live = prog.filter(({ o }) => !isRejected(o));
   const mt = (n) => Number(n.toFixed(3)).toLocaleString('en-IN');
   const kpis = [
     ['Total Orders', rows.length, 'blue', 'order'],
     ['Total Qty', mt(live.reduce((t, x) => t + x.p.ordered, 0)), 'blue', 'stock'],
     ['Total Dispatch', mt(live.reduce((t, x) => t + x.p.dispatched, 0)), 'green', 'gateout'],
-    ['Total Cancel', rows.filter((o) => o.status === 'rejected').length, 'red', 'delete'],
-    ['Total Delivered', prog.filter((x) => x.p.status === 'Completed' && x.o.status !== 'rejected').length, 'green', 'clearance'],
+    ['Total Cancel', rows.filter(isRejected).length, 'red', 'delete'],
+    ['Total Delivered', prog.filter((x) => x.p.status === 'Completed' && !isRejected(x.o)).length, 'green', 'clearance'],
     // orders without qty (AutoRocket) cannot have a pending qty – they are left out here
     ['Pending Delivery', mt(live.filter((x) => !x.p.openQty && x.p.status !== 'Completed').reduce((t, x) => t + Math.max(0, x.p.ordered - x.p.dispatched), 0)), 'amber', 'loading'],
-    ['Total Value', inr(live.reduce((t, x) => t + (x.o.poValue || x.o.items.reduce((s, i) => s + i.qty * i.rate, 0)), 0)), 'blue', 'sales'],
   ];
   const custOpts = [...new Set(allSales.map((o) => o.party).filter(Boolean))].sort();
 
   return (
     <>
+      <RejectedBanner rows={allSales} />
       <PageHead
         title="Sales · Order"
         sub="Enter the customer order here. When creating a Loading Advice, select this Sales Order to fill in party, items and rate automatically."
@@ -364,7 +413,7 @@ function SalesOrderPage() {
                 ['SO No.', (o) => o.no], ['Date', (o) => fmtDate(o.date)], ['Customer', (o) => o.party], ['Material', namesText], ['Size', sizesText],
                 ['Order Qty', (o) => orderProgress(o, state.advices).ordered], ['Advice Qty', (o) => orderProgress(o, state.advices).planned],
                 ['Dispatched', (o) => orderProgress(o, state.advices).dispatched], ['Delivery Date', (o) => fmtDate(o.deliveryDate)],
-                ['Customer PO / Ref', (o) => o.custRef], ['PO Value with GST', (o) => o.poValue || ''], ['Sales Person', (o) => o.salesPerson], ['Status', (o) => soStatus(o, orderProgress(o, state.advices))[0]],
+                ['Customer PO / Ref', (o) => o.custRef], ['Sales Person', (o) => o.salesPerson], ['Status', (o) => soStatus(o, orderProgress(o, state.advices))[0]],
                 ['Source', (o) => (o.source === 'autorocket' ? 'AutoRocket' : 'Manual / CSV')], ['Enquiry No', (o) => o.enquiryNo || ''], ['Quotation No', (o) => o.quotationNo || ''],
               ]}
             />
@@ -384,9 +433,9 @@ function SalesOrderPage() {
       <div className="card">
         <div className="toolbar so-filters">
           <input placeholder="Search by SO number, PO ref, customer, item…" value={q} onChange={(e) => setQ(e.target.value)} />
-          <select value={fCust} onChange={(e) => setFCust(e.target.value)}><option value="">All Customers</option>{custOpts.map((c) => <option key={c} value={c}>{c}</option>)}</select>
-          <select value={fNo} onChange={(e) => setFNo(e.target.value)}><option value="">All Order Nos</option>{allSales.map((o) => <option key={o.id} value={String(o.no)}>{o.no}</option>)}</select>
-          <select value={fTr} onChange={(e) => setFTr(e.target.value)}><option value="">All Transport</option><option value="ex">EX</option><option value="for">FOR</option></select>
+          <Select value={fCust} onChange={(e) => setFCust(e.target.value)}><option value="">All Customers</option>{custOpts.map((c) => <option key={c} value={c}>{c}</option>)}</Select>
+          <Select value={fNo} onChange={(e) => setFNo(e.target.value)}><option value="">All Order Nos</option>{allSales.map((o) => <option key={o.id} value={String(o.no)}>{o.no}</option>)}</Select>
+          <Select value={fTr} onChange={(e) => setFTr(e.target.value)}><option value="">All Transport</option><option value="ex">EX</option><option value="for">FOR</option></Select>
         </div>
         <DataTable
           rows={rows.map((o) => ({ ...o, p: orderProgress(o, state.advices) }))} empty="No Sales Orders found."
@@ -423,20 +472,12 @@ function SalesOrderView({ o, onClose, approve, hidePay }) {
   const [closing, setClosing] = useState(false); // "Close Order" reason box open
   const [closeNote, setCloseNote] = useState('');
   const canClose = !approve && soApproved(o) && can('sales', 'order', 'create');
-  const [decision, setDecision] = useState(''); // '' | 'approve' | 'reject'
   const p = orderProgress(o, state.advices);
-  const basic = o.items.reduce((s, i) => s + Number(i.qty || 0) * Number(i.rate || 0), 0);
-  const approving = approve && o.status === 'pending';
-  const decide = () => {
-    updateOrder(o.id, { status: decision === 'approve' ? 'approved' : 'rejected', approval: { by: user.name, time: new Date().toISOString(), remark: remark.trim() } });
-    onClose();
-  };
+  const approving = approve && (!o.verified || isRejected(o)); // "approve" mode = the owner's Verify / Reject buttons
   return (
     <Modal title={`${o.no} – Sales Order`} wide onClose={onClose}
       footer={approving ? (
-        <button className={`btn ${decision === 'reject' ? 'danger' : 'primary'}`} disabled={!decision || (decision === 'reject' && !remark.trim())} onClick={decide}>
-          <Ico name={decision === 'reject' ? 'reject' : 'approve'} />Submit{decision ? ` (${decision === 'approve' ? 'Approve' : 'Reject'})` : ''}
-        </button>
+        <DecisionFooter o={o} remark={remark} onClose={onClose} />
       ) : canClose ? (
         o.closed
           ? <button className="btn" onClick={() => { updateOrder(o.id, { closed: null }); onClose(); }}>Reopen Order</button>
@@ -445,11 +486,11 @@ function SalesOrderView({ o, onClose, approve, hidePay }) {
                 <button className="btn primary" onClick={() => { updateOrder(o.id, { closed: { by: user.name, time: nowISO(), note: closeNote.trim() } }); onClose(); }}><Ico name="approve" />Confirm – Close Order</button></>
             : <button className="btn" onClick={() => setClosing(true)}><Ico name="approve" />Close Order</button>
       ) : null}>
+      <RejectNote o={o} />
       <div className="grid2">
         <Row k="Order Date" v={fmtDate(o.date)} />
         <Row k="Customer" v={o.party} />
         <Row k="Customer PO / Ref" v={o.custRef} />
-        {o.poValue > 0 && <Row k="PO Value (with GST)" v={inr(o.poValue)} />}
         {o.poFile && <Row k="PO File" v={<a href={o.poFile.data} download={o.poFile.name}>{o.poFile.name}</a>} />}
         <Row k="Sales Person" v={o.salesPerson} />
         <Row k="Billing Party" v={o.billingInfo.party} />
@@ -461,13 +502,19 @@ function SalesOrderView({ o, onClose, approve, hidePay }) {
         {!hidePay && <Row k="Payment Terms" v={o.paymentTerms} />}
         <Row k="Created By" v={o.by} />
       </div>
+      {o.verified && <div className="alert ok">Verified by <b>{o.verified.by}</b> · {fmtDT(o.verified.time)}{o.verified.remark ? ` – “${o.verified.remark}”` : ''}</div>}
+      {!approve && !hidePay && (
+        <SendDoc
+          name={o.party} type="Sales" subject={`Order confirmation ${o.no}`}
+          text={`Order Confirmation – ${o.no}\nCustomer: ${o.party}\n${o.custRef ? `Your PO / Ref: ${o.custRef}\n` : ''}Order date: ${fmtDate(o.date)}${o.deliveryDate ? `\nDelivery by: ${fmtDate(o.deliveryDate)}` : ''}\n\nItems:\n${o.items.map((i) => `• ${i.desc}${i.size ? ` ${i.size}` : ''} – ${i.qty} ${i.uom || unitOf(state.items, i)}`).join('\n')}\n\nFreight: ${termsText('sales', o.freightTerms)}\n\nThank you.\nPawan Putra Tubes`}
+        />
+      )}
       {o.source === 'autorocket' && (
         <>
           <h4>From AutoRocket – Lead To Order</h4>
           <div className="grid2">
             <Row k="Lead / Enquiry No" v={o.enquiryNo} />
             <Row k="Quotation No" v={o.quotationNo} />
-            <Row k="Quotation Value" v={o.quotationValue ? inr(o.quotationValue) : ''} />
             <Row k="Order received on" v={fmtDate(o.date)} />
             <Row k="Contact Person" v={o.contact?.name} />
             <Row k="Phone" v={o.contact?.phone} />
@@ -494,12 +541,12 @@ function SalesOrderView({ o, onClose, approve, hidePay }) {
         </div>
       ) : (
         <table className="tbl mini">
-          <thead><tr><th>Item</th><th>Size</th><th>Unit</th><th>Qty</th><th>Rate (₹)</th><th>Amount</th></tr></thead>
+          <thead><tr><th>Item</th><th>Size</th><th>Unit</th><th>Qty</th></tr></thead>
           <tbody>
             {o.items.map((i, x) => (
-              <tr key={x}><td>{i.desc}</td><td>{i.size}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{i.qty}</td><td>{Number(i.rate || 0).toLocaleString('en-IN')}</td><td>{inr(i.qty * i.rate)}</td></tr>
+              <tr key={x}><td>{i.desc}</td><td>{i.size}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{i.qty}</td></tr>
             ))}
-            <tr><td colSpan={3}><b>Total (before GST / freight)</b></td><td><b>{qtyOf(o)}</b></td><td /><td><b>{inr(basic)}</b></td></tr>
+            <tr><td colSpan={3}><b>Total</b></td><td><b>{qtyOf(o)}</b></td></tr>
           </tbody>
         </table>
       )}
@@ -509,32 +556,28 @@ function SalesOrderView({ o, onClose, approve, hidePay }) {
           {o.status === 'rejected' ? 'Rejected' : 'Approved'} by <b>{o.approval.by}</b> · {fmtDT(o.approval.time)}{o.approval.remark ? ` – “${o.approval.remark}”` : ''}
         </div>
       )}
-      {o.approval?.vendor && (<><h4>Vendor</h4><VendorCard name={o.approval.vendor} /></>)}
-      {approving && (
-        <div className="form-grid">
-          <Field label="Approve / Reject *">
-            <select value={decision} onChange={(e) => setDecision(e.target.value)}>
-              <option value="">— Select —</option>
-              <option value="approve">Approve</option>
-              <option value="reject">Reject</option>
-            </select>
-          </Field>
-          <Field label={decision === 'reject' ? 'Reason for rejection *' : 'Approval remark'}>
-            <input value={remark} onChange={(e) => setRemark(e.target.value)} placeholder={decision === 'reject' ? 'e.g. Rate too low' : 'e.g. Rate is fine / dispatch after advance is received'} />
-          </Field>
-        </div>
-      )}
+      {approving && <RemarkField o={o} remark={remark} setRemark={setRemark} />}
       <h4>Advices against this order</h4>
       {p.advices.length === 0 ? <Empty text="No Loading Advice created yet." /> : (
         <table className="tbl mini">
-          <thead><tr><th>Advice</th><th>Truck</th><th>Plan</th><th>Gate-Out</th></tr></thead>
+          <thead>{hidePay
+            ? <tr><th>Advice</th><th>Truck</th><th>Where it is now</th><th>Invoice</th><th>Rate (₹)</th><th>Invoice Total</th></tr>
+            : <tr><th>Advice</th><th>Truck</th><th>Plan</th><th>Gate-Out</th></tr>}</thead>
           <tbody>
             {p.advices.map((a) => (
-              <tr key={a.id}><td>{a.no}</td><td>{a.transport.vehicle}</td><td>{a.items.reduce((s, i) => s + Number(i.planQty || 0), 0)}</td><td>{a.gateOut ? fmtDT(a.gateOut.time) : 'Pending'}</td></tr>
+              hidePay ? (
+                <tr key={a.id}>
+                  <td>{a.no}</td><td>{a.transport.vehicle}</td><td><Badge a={a} /></td>
+                  <td>{a.billing?.invoiceNo || <span className="muted">Not billed yet</span>}</td>
+                  <td>{a.billing ? Number(a.billing.rate || 0).toLocaleString('en-IN') : '—'}</td>
+                  <td>{a.billing ? inr(a.billing.total) : '—'}</td>
+                </tr>
+              ) : <tr key={a.id}><td>{a.no}</td><td>{a.transport.vehicle}</td><td>{a.items.reduce((s, i) => s + Number(i.planQty || 0), 0)}</td><td>{a.gateOut ? fmtDT(a.gateOut.time) : 'Pending'}</td></tr>
             ))}
           </tbody>
         </table>
       )}
+      {hidePay && p.advices.map((a) => <div key={a.id}><h4>{a.no} – stage by stage</h4><Timeline a={a} /></div>)}
     </Modal>
   );
 }
@@ -571,7 +614,6 @@ function SalesOrderForm({ onClose, order }) {
     set('poFile', { name: file.name, data: await fileToDataUrl(file) });
   };
   const valid = f.party && f.date && f.items.every((i) => i.desc && Number(i.qty) > 0);
-  const total = f.items.reduce((s, i) => s + (Number(i.qty) || 0) * (Number(i.rate) || 0), 0);
 
   const save = () => {
     const data = {
@@ -579,8 +621,8 @@ function SalesOrderForm({ onClose, order }) {
       billingInfo: { ...f.billingInfo, party: f.billingInfo.party || f.party },
       items: f.items.map((i) => ({ ...i, qty: Number(i.qty) || 0, rate: Number(i.rate) || 0 })),
     };
-    if (order) updateOrder(order.id, { ...data, status: 'pending', approval: undefined, editedBy: user.name, editedAt: new Date().toISOString() });
-    else createOrder('sales', { ...data, by: user.name, status: 'pending' }); // goes to Order Approval first
+    if (order) updateOrder(order.id, { ...data, editedBy: user.name, editedAt: new Date().toISOString() });
+    else createOrder('sales', { ...data, by: user.name, status: 'approved', verified: null }); // no approval step – the owner verifies it afterwards
     onClose();
   };
   const I = (label, value, onChange, props = {}, span = 1) => (
@@ -595,13 +637,12 @@ function SalesOrderForm({ onClose, order }) {
 
   return (
     <Modal className="so-modal" title={order ? `Edit Sales Order – ${order.no}` : 'Create New Order'} wide onClose={onClose}
-      sub={order ? 'After saving, the order goes to Order Approval again.' : 'Fill in the details to create a new sales order. The SO number is generated on save, then it goes to Order Approval.'}
+      sub={order ? 'Change the order details and save.' : 'Fill in the details to create a new sales order. The SO number is generated on save. Next: Create PO, then Order Verification.'}
       footer={<ModalFooter onClose={onClose} onSave={save} disabled={!valid} label={order ? 'Save Changes' : 'Save Sales Order'} />}>
       <Step n={1} title="Order Details" />
       <div className="form-grid g3">
         {I('Order Date *', f.date, (v) => set('date', v), { type: 'date' })}
         {I('Customer PO / Reference No.', f.custRef, (v) => set('custRef', v), { placeholder: 'e.g. PO-2026-001' })}
-        {I('PO Value with GST (₹)', f.poValue, (v) => set('poValue', v), { type: 'number', min: 0, placeholder: 'Enter total PO value' })}
         <Field label="Upload PO">
           <label className="so-file">
             <input type="file" accept=".pdf,image/*" hidden onChange={(e) => { pickFile(e.target.files?.[0]); e.target.value = ''; }} />
@@ -620,10 +661,10 @@ function SalesOrderForm({ onClose, order }) {
         {I('Sales Person', f.salesPerson, (v) => set('salesPerson', v), { options: people })}
         {I('Customer Requested Delivery Date', f.deliveryDate, (v) => set('deliveryDate', v), { type: 'date' })}
         <Field label="Transport Type">
-          <select value={f.freightTerms} onChange={(e) => set('freightTerms', e.target.value)}>
+          <Select value={f.freightTerms} onChange={(e) => set('freightTerms', e.target.value)}>
             <option value="ex">{termsText('sales', 'ex')}</option>
             <option value="for">{termsText('sales', 'for')}</option>
-          </select>
+          </Select>
         </Field>
       </div>
 
@@ -632,9 +673,8 @@ function SalesOrderForm({ onClose, order }) {
         use="sales" hideAdd
         items={f.items}
         onChange={(v) => set('items', v)}
-        cols={[['size', 'Size'], ['qty', 'Qty *', 'number'], ['rate', 'Rate (₹)', 'number']]}
+        cols={[['size', 'Size'], ['qty', 'Qty *', 'number']]}
       />
-      <p className="muted">Total (excluding GST / freight): <b>{inr(total)}</b></p>
 
       {addingCust && <VendorModal type="Sales" vendor={null} onSaved={(d) => pickCustomer(d.name)} onClose={() => setAddingCust(false)} />}
     </Modal>
@@ -668,16 +708,476 @@ export const IndentApprovalPage = () => (
     ]}
   />
 );
-export const PoPage = () => (
-  <IndentQueue
-    title="Purchase Order" step="po"
-    subtitle="Create a PO for an approved indent (supplier, rate, EX/FOR). Once the PO is created, it can be selected in an Unloading Advice."
-    tabs={[
-      { key: 'pending', label: 'PO Pending', statuses: ['approved'], pending: true },
-      { key: 'done', label: 'PO History', statuses: ['po'] },
-    ]}
-  />
+export const PoPage = ({ sub }) => <CreatePoQueue sub={sub} />;
+
+// ─────────────────────────────── Purchase Order (no indent) ───────────────────────────────
+const fyOf = () => { const d = new Date(), y = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1; return `${String(y).slice(-2)}-${String(y + 1).slice(-2)}`; };
+// next PO number: <prefix>/<financial year>/<running no.>, e.g. PO/26-27/0001
+const nextPoNo = (orders, prefix) => {
+  const head = `${prefix}/${fyOf()}/`;
+  const used = orders.map((o) => String(o.po?.no || '')).filter((n) => n.startsWith(head)).map((n) => Number(n.slice(head.length)) || 0);
+  return `${head}${String(Math.max(0, ...used) + 1).padStart(4, '0')}`;
+};
+const vendorOf = (o) => o.po?.supplier || o.vendor || '';
+const poText = (o, state) => `Purchase Order – ${o.po.no}\nVendor: ${o.po.supplier}\nDate: ${fmtDate(o.date)}\n\nItems:\n${o.items.map((i) => `• ${i.desc}${i.size ? ` ${i.size}` : ''} – ${i.qty} ${i.uom || unitOf(state.items, i)}`).join('\n')}\n\nFreight: ${termsText('purchase', o.po.freightTerms)}\n\nPlease confirm.\nPawan Putra Tubes`;
+
+/** PO details: vendor card, items, and the message buttons. `verify` = show the owner's Verify button. */
+function PoDetail({ o, verify, onClose, title }) {
+  const { state } = useStore();
+  const [remark, setRemark] = useState('');
+  const advices = state.advices.filter((a) => a.type === 'purchase' && o.po?.no && a.orderRef === o.po.no);
+  return (
+    <Modal title={title || `${o.po.no} – Purchase Order`} wide onClose={onClose}
+      footer={verify ? <DecisionFooter o={o} remark={remark} onClose={onClose} /> : null}>
+      <RejectNote o={o} />
+      <PartyCard name={o.po.supplier} type="Purchase" style={{ marginBottom: 10 }} />
+      <div className="grid2">
+        <Row k="PO No." v={o.po.no} /><Row k="Vendor" v={o.po.supplier} />
+        <Row k="Date" v={fmtDate(o.date)} /><Row k="Freight Terms" v={termsText('purchase', o.po.freightTerms)} />
+        <Row k="Created By" v={o.po.by || o.by} />
+        <Row k="Verified" v={o.verified ? `${o.verified.by} · ${fmtDT(o.verified.time)}${o.verified.remark ? ` – ${o.verified.remark}` : ''}` : 'Not yet'} />
+      </div>
+      <h4>Items</h4>
+      <table className="tbl mini">
+        <thead><tr><th>Item</th><th>Size</th><th>Unit</th><th>Qty</th></tr></thead>
+        <tbody>
+          {o.items.map((i, x) => <tr key={x}><td>{i.desc}</td><td>{i.size}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{i.qty}</td></tr>)}
+          <tr><td colSpan={3}><b>Total</b></td><td><b>{qtyOf(o)}</b></td></tr>
+        </tbody>
+      </table>
+      <h4>Where this order is now</h4>
+      {advices.length === 0 ? <Empty text="No Unloading Advice made yet." /> : (
+        <table className="tbl mini">
+          <thead><tr><th>Advice</th><th>Truck</th><th>Where it is now</th><th>Bill (Accounts)</th><th>Bill Amount</th><th>Payment</th></tr></thead>
+          <tbody>
+            {advices.map((a) => (
+              <tr key={a.id}>
+                <td>{a.no}</td><td>{a.transport.vehicle}</td><td><Badge a={a} /></td>
+                <td>{a.accounts?.billNo || <span className="muted">Not entered yet</span>}</td>
+                <td>{a.accounts ? inr(a.accounts.amount) : '—'}</td>
+                <td>{a.accounts ? a.accounts.status : '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {advices.map((a) => <div key={a.id}><h4>{a.no} – stage by stage</h4><Timeline a={a} /></div>)}
+      {verify && <RemarkField o={o} remark={remark} setRemark={setRemark} />}
+    </Modal>
+  );
+}
+
+function PurchaseOrderForm({ onClose }) {
+  const { state, createOrder, user } = useStore();
+  const [f, setF] = useState({ vendor: '', freightTerms: 'for', items: [{ ...emptyLine }] });
+  const valid = f.vendor.trim() && f.items.every((i) => i.desc && Number(i.qty) > 0);
+  const save = () => {
+    const items = f.items.map((i) => ({ ...i, qty: Number(i.qty) || 0, rate: Number(i.rate) || 0 }));
+    createOrder('purchase', {
+      date: today(), dept: 'Purchase', requiredBy: '', priority: 'Normal', purpose: '', by: user.name, items, status: 'approved', verified: null,
+      vendor: f.vendor.trim(), freightTerms: f.freightTerms,
+    });
+    onClose();
+  };
+  return (
+    <Modal title="Create Purchase Order" wide onClose={onClose} footer={<ModalFooter onClose={onClose} onSave={save} disabled={!valid} label="Save Order" />}>
+      <p className="muted">After saving, make the PO in <b>Create PO</b> and send it to the vendor on WhatsApp / Email.</p>
+      <div className="form-grid">
+        <Field label="Vendor *" hint="Pick from Master → Vendors (Purchase)"><Combo options={names(state, 'Purchase')} value={f.vendor} onChange={(v) => setF({ ...f, vendor: v })} placeholder="Select vendor" /></Field>
+        <Field label="Freight Terms (EX / FOR)">
+          <Select value={f.freightTerms} onChange={(e) => setF({ ...f, freightTerms: e.target.value })}>
+            <option value="ex">{termsText('purchase', 'ex')}</option>
+            <option value="for">{termsText('purchase', 'for')}</option>
+          </Select>
+        </Field>
+        <PartyCard name={f.vendor} type="Purchase" />
+      </div>
+      <h4>Material</h4>
+      <ItemTable use="purchase" items={f.items} onChange={(v) => setF({ ...f, items: v })} cols={[['size', 'Size'], ['qty', 'Qty *', 'number']]} />
+    </Modal>
+  );
+}
+
+export function PurchaseOrderPage() {
+  const { state, can } = useStore();
+  const [creating, setCreating] = useState(false);
+  const [view, setView] = useState(null);
+  const rows = state.orders.filter((o) => o.type === 'purchase' && vendorOf(o));
+  const sel = view && state.orders.find((o) => o.id === view);
+  return (
+    <>
+      <RejectedBanner rows={rows} />
+      <PageHead
+        title="Purchase · Purchase Order" sub="Enter the order for a vendor here. Then make its PO in Create PO (sent to the vendor), and the owner verifies the order."
+        right={can('purchase', 'order', 'create') && <button className="btn primary" onClick={() => setCreating(true)}><Ico name="add" />Create Purchase Order</button>}
+      />
+      <div className="card">
+        <DataTable
+          rows={rows} empty="No Purchase Order yet."
+          columns={[
+            ['Order No.', noCell],
+            ['Vendor', vendorOf],
+            ['Material', namesText, 'clip'], ['Size', sizesText, 'clip'], ['Qty', (o) => `${qtyOf(o)}`],
+            ['PO No.', (o) => o.po?.no || <span className="muted">Not made</span>],
+            ['Verified', (o) => (isRejected(o) ? <span className="badge red">Rejected</span> : o.verified ? <span className="badge green">Verified</span> : <span className="badge amber">To verify</span>)],
+            ['', (o) => <ViewBtn onClick={() => setView(o.id)} />, 'acts'],
+          ]}
+        />
+      </div>
+      {creating && <PurchaseOrderForm onClose={() => setCreating(false)} />}
+      {sel && <OrderDetail o={sel} onClose={() => setView(null)} />}
+    </>
+  );
+}
+
+/** A Purchase Order (before / after its PO is made) – read-only. */
+function OrderDetail({ o, onClose, verify }) {
+  const { state } = useStore();
+  const [remark, setRemark] = useState('');
+  return o.po ? <PoDetail o={o} verify={verify} onClose={onClose} /> : (
+    <Modal title={`${o.no || 'Purchase Order'} – ${vendorOf(o)}`} wide onClose={onClose} footer={verify ? <DecisionFooter o={o} remark={remark} onClose={onClose} /> : null}>
+      <RejectNote o={o} />
+      <PartyCard name={vendorOf(o)} type="Purchase" style={{ marginBottom: 10 }} />
+      <div className="grid2"><Row k="Date" v={fmtDate(o.date)} /><Row k="Freight Terms" v={termsText('purchase', o.freightTerms)} /><Row k="Created By" v={o.by} /><Row k="PO" v="Not made yet – see Create PO" /></div>
+      <h4>Items</h4>
+      <table className="tbl mini">
+        <thead><tr><th>Item</th><th>Size</th><th>Unit</th><th>Qty</th></tr></thead>
+        <tbody>{o.items.map((i, x) => <tr key={x}><td>{i.desc}</td><td>{i.size}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{i.qty}</td></tr>)}</tbody>
+      </table>
+      {verify && <RemarkField o={o} remark={remark} setRemark={setRemark} />}
+    </Modal>
+  );
+}
+
+function PurchaseVerifyPage() {
+  const { state, can } = useStore();
+  const [tabKey, setTabKey] = useState('pending');
+  const [view, setView] = useState(null);
+  const all = state.orders.filter((o) => o.type === 'purchase' && vendorOf(o));
+  const tabs = [
+    { key: 'pending', label: 'To Verify', match: (o) => !o.verified && !isRejected(o) },
+    { key: 'done', label: 'Verified', match: (o) => !!o.verified && !isRejected(o) },
+    { key: 'rejected', label: 'Rejected', match: isRejected },
+  ];
+  const tab = tabs.find((t) => t.key === tabKey);
+  const rows = all.filter(tab.match);
+  const sel = view && state.orders.find((o) => o.id === view.id);
+  const canAct = tabKey !== 'done' && can('purchase', 'orderapproval', 'action');
+  return (
+    <>
+      <PageHead title="Purchase · Order Verification" sub="The owner / Super Admin checks each Purchase Order and verifies or rejects it. A rejected order is hidden everywhere else and waits in the Rejected tab until it is approved again." />
+      <Tabs value={tabKey} onChange={setTabKey} tabs={tabs.map((t) => ({ ...t, count: all.filter(t.match).length }))} />
+      <div className="card">
+        <DataTable
+          rows={rows} empty="No orders found."
+          columns={[
+            ['Order No.', noCell], ['PO No.', (o) => o.po?.no || <span className="muted">Not made</span>],
+            ['Vendor', vendorOf],
+            ['Material', namesText, 'clip'], ['Size', sizesText, 'clip'], ['Qty', (o) => `${qtyOf(o)}`],
+            ['Created By', (o) => o.po?.by || o.by],
+            ['', (o) => (<><ViewBtn onClick={() => setView({ id: o.id, verify: false })} />{' '}{canAct && <ActionBtn onClick={() => setView({ id: o.id, verify: true })} />}</>), 'acts'],
+          ]}
+        />
+      </div>
+      {sel && <OrderDetail o={sel} verify={view.verify} onClose={() => setView(null)} />}
+    </>
+  );
+}
+
+
+// ─────────────────────────────── Create PO (Sales + Purchase) ───────────────────────────────
+// PO Pending → (Generate PO) → PO Sending Pending → (WhatsApp / Email pressed) → PO Created. The PO counts as created only once it is sent.
+const poSent = (o) => !!o.po && (!!o.po.sentAt || (o.type === 'purchase' && o.status === 'po')); // old indent POs were already in use
+const soPoText = (o, state) => [
+  `PO ${o.po.no} (Sales Order ${o.no})`, `Customer: ${o.party}`, `Date: ${fmtDate(o.date)}`, '', 'Items:',
+  ...o.items.map((i) => `• ${i.desc}${i.size ? ` ${i.size}` : ''} – ${i.qty} ${i.uom || unitOf(state.items, i)}`),
+  '', `Freight: ${termsText('sales', o.freightTerms)}`, '', 'Thank you.', 'Pawan Putra Tubes',
+].join(String.fromCharCode(10));
+
+function CreatePoQueue({ sub }) {
+  const { state, can, updateOrder, user } = useStore();
+  const buy = sub === 'purchase';
+  const [tabKey, setTabKey] = useState('pending');
+  const [view, setView] = useState(null);
+  const [preview, setPreview] = useState(null); // order id whose PO PDF is open
+  const [form, setForm] = useState(null); // order id whose Generate / Edit PO form is open
+  const [draft, setDraft] = useState(null); // unsaved PO from the form, shown in the preview
+  const partyOf = (o) => (buy ? vendorOf(o) : o.party);
+  const vtype = buy ? 'Purchase' : 'Sales';
+  const all = state.orders.filter((o) => o.type === sub && !isRejected(o) && (buy ? vendorOf(o) : soApproved(o)));
+  const tabs = [
+    { key: 'pending', label: 'PO Pending', match: (o) => !o.po },
+    { key: 'sending', label: 'PO Sending Pending', match: (o) => !!o.po && !poSent(o) },
+    { key: 'done', label: 'PO Created', match: (o) => poSent(o) },
+  ];
+  const tab = tabs.find((t) => t.key === tabKey);
+  const rows = all.filter(tab.match);
+  const sel = view && state.orders.find((o) => o.id === view);
+  const pv = preview && state.orders.find((o) => o.id === preview);
+  const fo = form && state.orders.find((o) => o.id === form);
+  const canAct = can(sub, 'po', 'action');
+  const text = (o) => `${buy ? poText({ ...o, po: { ...o.po, supplier: partyOf(o) } }, state) : soPoText(o, state)}
+
+(PO PDF attached)`;
+  const subject = (o) => (buy ? `Purchase Order ${o.po.no}` : `PO ${o.po.no} – Sales Order ${o.no}`);
+  // step 1: Generate PO opens the form (filled from the order); Save keeps it in "PO Sending Pending"
+  // step 2: sending (WhatsApp / Email pressed, or "Save And Send") completes the PO
+  const savePo = (o, patch, andSend) => {
+    const po = { ...patch.po, by: patch.po.by || user.name };
+    const next = { ...o, ...patch, po };
+    if (!andSend) return updateOrder(o.id, { ...patch, po });
+    const v = (state.vendors || []).find((x) => x.type === vtype && x.name.trim().toLowerCase() === po.supplier.trim().toLowerCase());
+    const phone = waNumber(v?.mobile);
+    const email = po.email || v?.email || '';
+    const via = phone && email ? 'both' : phone ? 'whatsapp' : email ? 'email' : null;
+    if (!via) { // nowhere to send: keep it saved and show the PDF (download / share from there)
+      updateOrder(o.id, { ...patch, po });
+      alert(`No WhatsApp number or email for ${po.supplier}. The PO is saved – add the number / email in Master → Vendors, or download the PDF from the preview.`);
+      setPreview(o.id);
+      return;
+    }
+    const body = text(next);
+    if (phone) window.open(`https://wa.me/${phone}?text=${encodeURIComponent(body)}`, '_blank', 'noopener');
+    if (email) {
+      const a = document.createElement('a');
+      a.href = `mailto:${email}?${cc && cc.toLowerCase() !== email.toLowerCase() ? `cc=${encodeURIComponent(cc)}&` : ''}subject=${encodeURIComponent(subject(next))}&body=${encodeURIComponent(body)}`;
+      a.click();
+    }
+    poPdfBlob(next, state).then(({ blob, filename }) => saveBlob(blob, filename));
+    updateOrder(o.id, { ...patch, ...(buy ? { status: 'po' } : {}), po: { ...po, sentAt: nowISO(), sentVia: via, sentBy: user.name } });
+  };
+  // the PO PDF (for the send buttons: it downloads while WhatsApp / mail opens) and our email from Master → Email & WhatsApp (CC)
+  const attach = (o) => () => poPdfBlob(o, state);
+  const cc = contactOf(state.settings, sub).email || '';
+  const send = (o) => <SendIcons name={partyOf(o)} type={vtype} subject={subject(o)} text={text(o)} onSent={(via) => sent(o, via)} attach={attach(o)} cc={cc} />;
+  // step 2: sending (WhatsApp / Email pressed) completes the PO
+  const sent = (o, via) => { if (!poSent(o)) updateOrder(o.id, { ...(buy ? { status: 'po' } : {}), po: { ...o.po, sentAt: nowISO(), sentVia: via, sentBy: user.name } }); };
+  const cols = [
+    ['Order No.', noCell], ['PO No.', (o) => o.po?.no || <span className="muted">—</span>], [buy ? 'Vendor' : 'Customer', partyOf],
+    ['Material', namesText, 'clip'], ['Size', sizesText, 'clip'], ['Qty', (o) => `${qtyOf(o)}`],
+    ...(tabKey === 'done' ? [['Sent', (o) => (o.po?.sentAt ? <>{fmtDT(o.po.sentAt)}<div className="muted">{o.po.sentVia === 'both' ? 'WhatsApp + Email' : o.po.sentVia === 'email' ? 'Email' : o.po.sentVia === 'whatsapp' ? 'WhatsApp' : o.po.sentVia === 'share' ? 'Shared PDF' : ''}</div></> : '—')]] : []),
+    ['', (o) => (
+      <>
+        <ViewBtn onClick={() => setView(o.id)} />{' '}
+        {canAct && !o.po && <button className="btn sm primary" onClick={() => setForm(o.id)}><Ico name="action" />Generate PO</button>}
+        {canAct && o.po && !poSent(o) && <button className="btn sm" onClick={() => setForm(o.id)}><Ico name="edit" />Edit PO</button>}
+        {o.po && <button className="btn sm" onClick={() => setPreview(o.id)}><Ico name="pdf" />PO PDF</button>}{' '}
+        {canAct && o.po && !poSent(o) && send(o)}
+      </>
+    ), 'acts'],
+  ];
+  return (
+    <>
+      <PageHead
+        title={`${buy ? 'Purchase' : 'Sales'} · Create PO`}
+        sub={`Generate the PO of an order, then send it to the ${buy ? 'vendor' : 'customer'} with the WhatsApp or Email button. The PO is created only after it is sent.`}
+      />
+      <Tabs value={tabKey} onChange={setTabKey} tabs={tabs.map((t) => ({ ...t, count: all.filter(t.match).length }))} />
+      <div className="card"><DataTable rows={rows} empty="No orders found." columns={cols} /></div>
+      {sel && (
+        <Modal title={`${sel.no || 'Order'} – ${partyOf(sel)}${sel.po ? ` · PO ${sel.po.no}` : ''}`} wide onClose={() => setView(null)}
+          footer={canAct && !sel.po ? <button className="btn primary" onClick={() => { setView(null); setForm(sel.id); }}><Ico name="action" />Generate PO</button> : null}>
+          <PartyCard name={partyOf(sel)} type={vtype} style={{ marginBottom: 10 }} />
+          <table className="tbl mini">
+            <thead><tr><th>Item</th><th>Size</th><th>Unit</th><th>Qty</th></tr></thead>
+            <tbody>{sel.items.map((i, x) => <tr key={x}><td>{i.desc}</td><td>{i.size}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{i.qty}</td></tr>)}</tbody>
+          </table>
+        </Modal>
+      )}
+      {fo && <PoForm o={fo} sub={sub} onClose={() => setForm(null)} onSave={(patch, andSend) => savePo(fo, patch, andSend)} onPreview={setDraft} />}
+      {draft && <PoPreview o={draft} sub={sub} onClose={() => setDraft(null)} />}
+      {pv?.po && <PoPreview o={pv} sub={sub} canEdit={canAct && !poSent(pv)} send={canAct && !poSent(pv) ? send(pv) : null} onClose={() => setPreview(null)} />}
+    </>
+  );
+}
+
+/** A titled section of the PO form (icon, title, small line, optional button on the right). */
+const Sec = ({ icon, title, sub: s, right, children }) => (
+  <div className="po-sec">
+    <div className="po-sec-head">
+      <span className="po-sec-ic"><Ico name={icon} /></span>
+      <div><b>{title}</b>{s && <small>{s}</small>}</div>
+      {right && <div className="po-sec-right">{right}</div>}
+    </div>
+    {children}
+  </div>
 );
+
+/**
+ * Generate PO / Edit PO form. Everything is filled from the order (party details from Master → Vendors, terms from
+ * Master → Terms & Conditions, rate / GST from Master → Products) and can be changed before saving.
+ * onSave(patch, andSend) – patch = { items, po }.
+ */
+function PoForm({ o, sub, onClose, onSave, onPreview }) {
+  const { state } = useStore();
+  const buy = sub === 'purchase';
+  const who = buy ? 'Supplier' : 'Customer';
+  const vtype = buy ? 'Purchase' : 'Sales';
+  const vendors = (state.vendors || []).filter((v) => v.type === vtype);
+  const findV = (n) => vendors.find((v) => v.name.trim().toLowerCase() === String(n || '').trim().toLowerCase());
+  const addrOf = (v) => (v ? [v.address, v.district, v.state].filter(Boolean).join(', ') : '');
+  const init = () => {
+    const p = o.po || {};
+    const party = p.supplier || (buy ? vendorOf(o) : o.party) || '';
+    const v = findV(party);
+    const co = companyOf(state.settings);
+    const pick = (k, auto) => (p[k] !== undefined && p[k] !== null ? p[k] : auto || '');
+    return {
+      no: p.no || nextPoNo(state.orders || [], buy ? 'PO' : 'SPO'),
+      date: p.date || String(p.time || '').slice(0, 10) || today(),
+      supplier: party,
+      address: pick('address', addrOf(v)),
+      gstin: pick('gstin', buy ? v?.gst : o.billingInfo?.gst || v?.gst),
+      email: pick('email', v?.email),
+      deliveryDate: pick('deliveryDate', o.deliveryDate || o.requiredBy),
+      billTo: pick('billTo', buy ? co.address : o.billingInfo?.address || addrOf(v)),
+      shipTo: pick('shipTo', buy ? co.address : o.shipTo || o.billingInfo?.address || addrOf(v)),
+      terms: Array.isArray(p.terms) ? p.terms : masterTerms(state.settings, sub),
+      items: o.items.map((i) => {
+        const m = productOf(state.items, i);
+        return { ...i, rate: i.rate || (o.items.length === 1 && p.rate) || m?.rate || '', gstPct: i.gstPct ?? m?.gstPct ?? '' };
+      }),
+    };
+  };
+  const [f, setF] = useState(init);
+  const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
+  const setItem = (x, k, v) => setF((s) => ({ ...s, items: s.items.map((i, n) => (n === x ? { ...i, [k]: v } : i)) }));
+  const setTerm = (x, v) => setF((s) => ({ ...s, terms: s.terms.map((t, n) => (n === x ? v : t)) }));
+  // a new supplier / customer brings their address, GSTIN and email
+  const pickParty = (name) => {
+    const v = findV(name);
+    setF((s) => ({ ...s, supplier: name, ...(v ? { address: addrOf(v), gstin: v.gst || '', email: v.email || '' } : {}) }));
+  };
+  const co = companyOf(state.settings);
+  const dupNo = (state.orders || []).some((x) => x.id !== o.id && x.po?.no && x.po.no.trim().toLowerCase() === f.no.trim().toLowerCase());
+  const badEmail = f.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim());
+  const valid = f.no.trim() && !dupNo && f.supplier.trim() && f.date && !badEmail;
+  const amount = f.items.reduce((s, i) => s + (Number(i.qty) || 0) * (Number(i.rate) || 0), 0);
+  const tax = f.items.reduce((s, i) => s + ((Number(i.qty) || 0) * (Number(i.rate) || 0) * (Number(i.gstPct) || 0)) / 100, 0);
+  const patch = () => {
+    const p = o.po || {};
+    return {
+      items: f.items.map((i) => ({ ...i, rate: Number(i.rate) || 0, gstPct: i.gstPct === '' ? '' : Number(i.gstPct) || 0 })),
+      po: {
+        ...p, no: f.no.trim(), date: f.date, supplier: f.supplier.trim(), address: f.address.trim(), gstin: f.gstin.trim().toUpperCase(), email: f.email.trim(),
+        deliveryDate: f.deliveryDate, billTo: f.billTo.trim(), shipTo: f.shipTo.trim(),
+        terms: f.terms.map((t) => t.trim()).filter(Boolean), rate: Number(f.items[0]?.rate) || 0,
+        freightTerms: p.freightTerms || o.freightTerms || (buy ? 'for' : 'ex'), acName: p.acName || '', by: p.by || undefined, time: p.time || nowISO(),
+      },
+    };
+  };
+  return (
+    <Modal title={o.po ? `Edit PO – ${o.po.no}` : `Generate PO – ${o.no || 'Order'}`} wide className="po-form" onClose={onClose}
+      footer={<>
+        <button className="btn" onClick={() => setF(init())} title="Fill everything again from the order"><Ico name="sync" />Reset</button>
+        <span style={{ flex: 1 }} />
+        <button className="btn" disabled={!valid} onClick={() => onPreview({ ...o, ...patch() })}><Ico name="print" />Preview</button>
+        <button className="btn" disabled={!valid} onClick={() => { onSave(patch(), false); onClose(); }}>Save</button>
+        <button className="btn primary" disabled={!valid} onClick={() => { onSave(patch(), true); onClose(); }}><Ico name="action" />Save And Send</button>
+      </>}>
+      <Sec icon="pdf" title={`PO & ${who.toLowerCase()}`} sub={`PO number, ${who.toLowerCase()} and delivery date`}>
+        <div className="po-grid4">
+          <Field label="PO Number *" hint={dupNo ? 'This PO number is already used' : ''}><input value={f.no} onChange={(e) => set('no', e.target.value)} /></Field>
+          <Field label="PO Date *"><input type="date" value={f.date} onChange={(e) => set('date', e.target.value)} /></Field>
+          <Field label={`${who} Name *`}><Combo options={vendors.map((v) => v.name)} value={f.supplier} onChange={pickParty} placeholder={`Select ${who.toLowerCase()}`} /></Field>
+          <Field label={`${who} Address`}><input value={f.address} onChange={(e) => set('address', e.target.value)} placeholder={`Enter ${who.toLowerCase()} address`} /></Field>
+          <Field label="GSTIN"><input value={f.gstin} maxLength={15} onChange={(e) => set('gstin', e.target.value)} placeholder="Enter GSTIN" /></Field>
+          <Field label={`${who} Email`} hint={badEmail ? 'Enter a valid email' : ''}><input type="email" value={f.email} onChange={(e) => set('email', e.target.value)} placeholder={`Enter ${who.toLowerCase()} email`} /></Field>
+          <Field label="Delivery Date"><input type="date" value={f.deliveryDate} onChange={(e) => set('deliveryDate', e.target.value)} /></Field>
+        </div>
+      </Sec>
+      <Sec icon="vendors" title="Commercial details & addresses" sub="Our GSTIN / PAN, billing and shipping address">
+        <div className="po-grid3">
+          <div className="po-box">
+            <b>Our Commercial Details</b>
+            <div className="muted">GSTIN: <b>{co.gstin || '-'}</b></div>
+            <div className="muted">PAN No.: <b>{co.pan || '-'}</b></div>
+            <small className="muted">Change in Master → Email &amp; WhatsApp</small>
+          </div>
+          <div className="po-box"><b>Billing Address</b><textarea rows={3} value={f.billTo} onChange={(e) => set('billTo', e.target.value)} /></div>
+          <div className="po-box"><b>Shipping Address</b><textarea rows={3} value={f.shipTo} onChange={(e) => set('shipTo', e.target.value)} /></div>
+        </div>
+      </Sec>
+      <Sec icon="products" title="Items" sub="Qty from the order · rate and GST % from Master → Products (can be changed here)">
+        <table className="tbl mini">
+          <thead><tr><th>#</th><th>Product</th><th>Size</th><th>Qty</th><th>Unit</th><th>Rate (₹)</th><th>GST %</th><th>Amount</th></tr></thead>
+          <tbody>
+            {f.items.map((i, x) => (
+              <tr key={x}>
+                <td>{x + 1}</td><td><b>{i.desc}</b></td><td>{[i.size, i.grade].filter(Boolean).join(' / ') || '—'}</td><td>{i.qty}</td>
+                <td>{i.uom || unitOf(state.items, i) || '—'}</td>
+                <td><input type="number" min="0" style={{ width: 110 }} value={i.rate} onChange={(e) => setItem(x, 'rate', e.target.value)} /></td>
+                <td><input type="number" min="0" style={{ width: 70 }} value={i.gstPct} onChange={(e) => setItem(x, 'gstPct', e.target.value)} /></td>
+                <td>{inr((Number(i.qty) || 0) * (Number(i.rate) || 0))}</td>
+              </tr>
+            ))}
+            {amount > 0 && <tr><td colSpan={7}><b>Total (with GST {inr(tax)})</b></td><td><b>{inr(amount + tax)}</b></td></tr>}
+          </tbody>
+        </table>
+      </Sec>
+      <Sec icon="terms" title="Terms & Conditions" sub={`From Master → Terms & Conditions (${vtype}) – change or add for this PO`}
+        right={<button className="btn sm" onClick={() => set('terms', [...f.terms, ''])}><Ico name="add" />Add Term</button>}>
+        {f.terms.length === 0 && <p className="muted">No terms. Press “Add Term”, or set the usual ones in Master → Terms &amp; Conditions.</p>}
+        {f.terms.map((t, x) => (
+          <div className="po-term" key={x}>
+            <span>{x + 1}.</span>
+            <input value={t} autoFocus={!t} onChange={(e) => setTerm(x, e.target.value)} placeholder="e.g. Taxes & Duties: GST @ 18% EXTRA" />
+            <button className="icon-btn" title="Remove" onClick={() => set('terms', f.terms.filter((_, n) => n !== x))}>✕</button>
+          </div>
+        ))}
+      </Sec>
+    </Modal>
+  );
+}
+
+/**
+ * PO Preview: the PDF exactly as it is sent, with Download / Print / Send, and the PO's Terms & Conditions.
+ * Until the PO is sent, terms can be added ("Add Term") or removed for this PO only – Master → Terms & Conditions stays as it is.
+ */
+function PoPreview({ o, sub, canEdit, send, onClose }) {
+  const { state, updateOrder } = useStore();
+  const [url, setUrl] = useState(null);
+  const [err, setErr] = useState('');
+  const [adding, setAdding] = useState(false);
+  const frame = React.useRef(null);
+  const terms = termsOfPo(o, state.settings);
+  const setTerms = (next) => updateOrder(o.id, { po: { ...o.po, terms: next } });
+  React.useEffect(() => {
+    let live = true, made;
+    poPdfBlob(o, state).then(({ blob }) => { if (!live) return; made = URL.createObjectURL(blob); setUrl(made); setErr(''); })
+      .catch((e) => live && setErr(`Could not make the PDF: ${e.message}`));
+    return () => { live = false; if (made) URL.revokeObjectURL(made); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [o, state.settings, state.vendors, state.items]);
+  const download = async () => { const { blob, filename } = await poPdfBlob(o, state); saveBlob(blob, filename); };
+  return (
+    <Modal title={`PO Preview – ${o.po.no}`} wide className="po-preview" onClose={onClose}
+      footer={<>
+        <button className="btn" onClick={download}><Ico name="export" />Download</button>
+        <button className="btn" disabled={!url} onClick={() => frame.current?.contentWindow?.print()}><Ico name="print" />Print</button>
+        {send && <span className="po-send"><b>Send:</b>{send}</span>}
+      </>}>
+      {err && <div className="alert danger">{err}</div>}
+      <div className="po-terms">
+        <div className="po-terms-head">
+          <b>Terms &amp; Conditions on this PO</b>
+          {canEdit && <button className="btn sm" onClick={() => setAdding(true)}><Ico name="add" />Add Term</button>}
+        </div>
+        {terms.length === 0
+          ? <p className="muted">None. Add the usual ones in Master → Terms &amp; Conditions ({sub === 'sales' ? 'Sales' : 'Purchase'}){canEdit ? ', or add one for this PO.' : '.'}</p>
+          : (
+            <ol>
+              {terms.map((t, i) => (
+                <li key={i}>{t}{canEdit && <button className="icon-btn" title="Remove from this PO" onClick={() => setTerms(terms.filter((_, x) => x !== i))}>✕</button>}</li>
+              ))}
+            </ol>
+          )}
+      </div>
+      {url ? <iframe ref={frame} className="po-frame" src={url} title="PO PDF" /> : !err && <div className="page-loading" role="status" aria-label="Loading"><span /></div>}
+      {adding && <TermModal title="Add Term – this PO only" onClose={() => setAdding(false)} onSave={(text) => setTerms([...terms, text])} />}
+    </Modal>
+  );
+}
 
 function IndentQueue({ title, subtitle, create, step, tabs }) {
   const { state, can, user, createOrders } = useStore();
@@ -869,16 +1369,16 @@ function IndentReview({ o, onClose }) {
 
       <div className="form-grid">
         <Field label="Decision">
-          <select value={decision} onChange={(e) => setDecision(e.target.value)}>
+          <Select value={decision} onChange={(e) => setDecision(e.target.value)}>
             <option value="approve">Approve</option>
             <option value="reject">Reject</option>
-          </select>
+          </Select>
         </Field>
         {approve && (
           <Field label="Vendor Type">
-            <select value={vendorType} onChange={(e) => setVendorType(e.target.value)}>
+            <Select value={vendorType} onChange={(e) => setVendorType(e.target.value)}>
               {VENDOR_TYPES_PO.map((v) => <option key={v}>{v}</option>)}
-            </select>
+            </Select>
           </Field>
         )}
         {approve && (
@@ -958,7 +1458,7 @@ function IndentView({ o, act, onClose }) {
   return (
     <Modal title={`${o.no} – Purchase Indent`} wide onClose={onClose}
       footer={approving ? (
-        <><button className="btn danger" onClick={() => decide('rejected')}><Ico name="reject" />Reject</button><button className="btn primary" onClick={() => decide('approved')}><Ico name="approve" />Approve</button></>
+        <button className="btn primary" disabled={!decision || (decision === 'approve' && !vendor)} onClick={decide}><Ico name="approve" />Submit</button>
       ) : makingPo ? (
         <button className="btn primary" disabled={!po.no || !po.supplier} onClick={savePo}>Save PO</button>
       ) : null}>
@@ -988,10 +1488,13 @@ function IndentView({ o, act, onClose }) {
         <>
           <h4>Purchase Order</h4>
           <VendorCard name={o.po.supplier} />
+          <SendDoc
+            name={o.po.supplier} type="Purchase" subject={`Purchase Order ${o.po.no}`}
+            text={`Purchase Order – ${o.po.no}\nVendor: ${o.po.supplier}\nIndent: ${o.no}\n\nItems:\n${o.items.map((i) => `• ${i.desc}${i.size ? ` ${i.size}` : ''} – ${i.qty} ${i.uom || unitOf(state.items, i)}${o.po.rate ? ` @ ₹${o.po.rate}` : ''}`).join('\n')}\n\nFreight: ${termsText('purchase', o.po.freightTerms)}\n\nPlease confirm.\nPawan Putra Tubes`}
+          />
           <div className="grid2">
             <Row k="PO No." v={o.po.no} />
             <Row k="Supplier" v={o.po.supplier} />
-            <Row k="Rate (₹)" v={o.po.rate ? Number(o.po.rate).toLocaleString('en-IN') : ''} />
             <Row k="Freight Terms" v={termsText('purchase', o.po.freightTerms)} />
             <Row k="PO By" v={`${o.po.by} · ${fmtDT(o.po.time)}`} />
           </div>
@@ -1003,11 +1506,11 @@ function IndentView({ o, act, onClose }) {
         <>
           <div className="form-grid">
             <Field label="Approve / Reject *">
-              <select value={decision} onChange={(e) => setDecision(e.target.value)}>
+              <Select value={decision} onChange={(e) => setDecision(e.target.value)}>
                 <option value="">— Select —</option>
                 <option value="approve">Approve</option>
                 <option value="reject">Reject</option>
-              </select>
+              </Select>
             </Field>
             {decision === 'approve' && (
               <Field label="Vendor *" hint="Pick from Master → Vendors (Purchase)">
@@ -1031,10 +1534,10 @@ function IndentView({ o, act, onClose }) {
             <Field label="A/c Name"><input value={po.acName} onChange={(e) => setPo({ ...po, acName: e.target.value })} /></Field>
             <Field label="Rate (₹)"><input type="number" value={po.rate} onChange={(e) => setPo({ ...po, rate: e.target.value })} /></Field>
             <Field label="Freight Terms (EX / FOR)">
-              <select value={po.freightTerms} onChange={(e) => setPo({ ...po, freightTerms: e.target.value })}>
+              <Select value={po.freightTerms} onChange={(e) => setPo({ ...po, freightTerms: e.target.value })}>
                 <option value="ex">{termsText('purchase', 'ex')}</option>
                 <option value="for">{termsText('purchase', 'for')}</option>
-              </select>
+              </Select>
             </Field>
           </div>
         </>
@@ -1134,16 +1637,16 @@ function IndentForm({ onClose, order }) {
         <div className="ind-grid">
           <div className="field">
             <Lab text="Generated By" />
-            <select value={f.by} onChange={(e) => set('by', e.target.value)}>
+            <Select value={f.by} onChange={(e) => set('by', e.target.value)}>
               <option value="">Select generator</option>
               {people.map((p) => <option key={p}>{p}</option>)}
-            </select>
+            </Select>
           </div>
           {editing && (
             <>
               <div className="field">
                 <Lab text="Priority" />
-                <select value={f.priority} onChange={(e) => set('priority', e.target.value)}>{PRIORITIES.map((p) => <option key={p}>{p}</option>)}</select>
+                <Select value={f.priority} onChange={(e) => set('priority', e.target.value)}>{PRIORITIES.map((p) => <option key={p}>{p}</option>)}</Select>
               </div>
               <div className="field">
                 <Lab text="Expected Requirement Date" />
@@ -1174,27 +1677,27 @@ function IndentForm({ onClose, order }) {
               <div className="ind-grid">
                 <div className="field">
                   <Lab text="Type Of Material" />
-                  <select value={r.cat} onChange={(e) => setRow(x, { cat: e.target.value, ...(cur && cur.category !== e.target.value ? { desc: '', size: '', grade: '' } : {}) })}>
+                  <Select value={r.cat} onChange={(e) => setRow(x, { cat: e.target.value, ...(cur && cur.category !== e.target.value ? { desc: '', size: '', grade: '' } : {}) })}>
                     <option value="">Select type</option>
                     {cats.map((c) => <option key={c}>{c}</option>)}
-                  </select>
+                  </Select>
                 </div>
                 <div className="field">
                   <Lab text="Material Name" onPlus={() => setAddProd(x)} plusTitle="Add a new product (Master → Products)" />
-                  <select value={cur?.id || ''} disabled={!r.cat && !cur} onChange={(e) => pickProduct(x, e.target.value)}>
+                  <Select value={cur?.id || ''} disabled={!r.cat && !cur} onChange={(e) => pickProduct(x, e.target.value)}>
                     <option value="">{!r.cat && !cur ? 'Select type of material first' : 'Select material'}</option>
                     {!cur && r.desc && <option value="" disabled>{r.desc} {r.size}</option>}
                     {list.map((m) => <option key={m.id} value={m.id}>{m.name}{m.size ? ` – ${m.size}` : ''}</option>)}
-                  </select>
+                  </Select>
                 </div>
                 {!editing && (
                   <>
                     <div className="field">
                       <Lab text="Priority" />
-                      <select value={r.priority} onChange={(e) => setRow(x, { priority: e.target.value })}>
+                      <Select value={r.priority} onChange={(e) => setRow(x, { priority: e.target.value })}>
                         <option value="">Select priority</option>
                         {PRIORITIES.map((p) => <option key={p}>{p}</option>)}
-                      </select>
+                      </Select>
                     </div>
                     <div className="field">
                       <Lab text="Expected Requirement Date" />
@@ -1208,11 +1711,11 @@ function IndentForm({ onClose, order }) {
                 </div>
                 <div className="field">
                   <Lab text="UOM" onPlus={() => setAddUom(x)} plusTitle="Add a new unit (Master → UOM)" />
-                  <select value={r.uom} onChange={(e) => setRow(x, { uom: e.target.value })}>
+                  <Select value={r.uom} onChange={(e) => setRow(x, { uom: e.target.value })}>
                     <option value="">Select UOM</option>
                     {r.uom && !(state.uoms || []).some((u) => u.abbr === r.uom) && <option value={r.uom}>{r.uom}</option>}
                     {(state.uoms || []).map((u) => <option key={u.abbr} value={u.abbr}>{u.abbr} – {u.name}</option>)}
-                  </select>
+                  </Select>
                 </div>
                 <div className="field">
                   <Lab text="Current Stock As Per Factory" />

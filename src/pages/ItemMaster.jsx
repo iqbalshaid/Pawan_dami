@@ -14,6 +14,7 @@ import { ExportButtons, ImportButtons, ImportMsg } from '../components/DataIO.js
 import { importMessage, importRows } from '../components/importRows.js';
 import { downloadCsv, parseCsv, readFileText } from '../components/csv.js';
 import useSafeDelete from '../components/useSafeDelete.js';
+import Select from '../components/Select.jsx';
 
 // CSV columns for Products import / template (header → field).
 const CSV_COLS = [
@@ -105,13 +106,13 @@ export default function ItemMaster() {
         <div className="toolbar" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <input placeholder="Search SKU / name / size / group head / HSN…" value={q} onChange={(e) => setQ(e.target.value)} />
           {/* Item Type filter – each type shows how many products of this tab it has */}
-          <select value={type} onChange={(e) => setType(e.target.value)} style={{ maxWidth: 240 }} aria-label="Item Type">
+          <Select value={type} onChange={(e) => setType(e.target.value)} style={{ maxWidth: 240 }} aria-label="Item Type">
             <option value="">All Item Types</option>
             {ITEM_CATEGORIES.map((c) => {
               const n = items.filter((x) => x.use === use && x.category === c).length;
               return <option key={c} value={c}>{c} ({n})</option>;
             })}
-          </select>
+          </Select>
         </div>
         <DataTable
           rows={rows} empty="No products." rowStyle={(x) => (x.active ? undefined : { opacity: 0.5 })}
@@ -182,9 +183,9 @@ export function ItemModal({ use, item, onClose, onSaved }) {
       <div className="form-grid">
         <Field label="Unit *" hint={err.uom || 'Units come from Master → UOM'}>
           <div style={{ display: 'flex', gap: 8 }}>
-            <select style={{ flex: 1 }} value={f.uom} onChange={(e) => set('uom', e.target.value)}>
+            <Select style={{ flex: 1 }} value={f.uom} onChange={(e) => set('uom', e.target.value)}>
               {(state.uoms || []).map((u) => <option key={u.abbr} value={u.abbr}>{u.abbr} – {u.name}</option>)}
-            </select>
+            </Select>
             <button type="button" className="btn sm" title="Add a new unit (Master → UOM)" onClick={() => setAddUom(true)}><Ico name="add" /></button>
           </div>
         </Field>
@@ -200,10 +201,10 @@ export function ItemModal({ use, item, onClose, onSaved }) {
         {I(`Max Level (${f.uom})`, 'maxStock', { type: 'number', min: 0, step: '0.001' })}
         {I('Store / Yard Location', 'location', { placeholder: 'e.g. FG Yard A' })}
         <Field label="Active">
-          <select value={f.active ? 'yes' : 'no'} onChange={(e) => set('active', e.target.value === 'yes')}>
+          <Select value={f.active ? 'yes' : 'no'} onChange={(e) => set('active', e.target.value === 'yes')}>
             <option value="yes">Yes</option>
             <option value="no">No</option>
-          </select>
+          </Select>
         </Field>
       </div>
       {purchase && (

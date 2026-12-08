@@ -26,3 +26,8 @@ export const aiScanClearKey = () => call({ action: 'clear_key' });
 export const aiReadWeight = async (image, want) => (await call({ action: 'weight', image, want })).value;
 /** Bilty / LR number on a Bilty photo. Returns string | null. */
 export const aiReadBilty = async (image) => (await call({ action: 'bilty', image })).value;
+/** Items on a supplier bill / invoice photo: [{ desc, size, thickness, qty }] (empty list when nothing readable). */
+export const aiReadBill = async (image) => (await call({ action: 'bill', image })).items || [];
+
+/** Master → PO Format: the uploaded PO (PDF / image data URL) → HTML template with {{placeholders}}. Admin only. */
+export const aiPoTemplate = async (file, sub) => (await call({ action: 'po_template', file, sub })).html;

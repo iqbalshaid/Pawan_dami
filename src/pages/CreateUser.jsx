@@ -3,6 +3,7 @@ import { useStore } from '../store.jsx';
 import { MENU_PAGES, SUBSYSTEMS, modulesFor, nameOf } from '../data.js';
 import { MIN_PW, ROLE_LABEL, isAdminUser, rolesFor } from '../components/auth.js';
 import { ShiftModal } from './MasterPages.jsx';
+import Select from '../components/Select.jsx';
 
 /*
  * Profile → Create User (Add New User).
@@ -166,19 +167,19 @@ export default function CreateUser({ onClose }) {
         </div>
         <div>
           <Lbl>Blood Group</Lbl>
-          <select className="cu-in" value={f.blood} onChange={(e) => set('blood', e.target.value)}>
+          <Select className="cu-in" value={f.blood} onChange={(e) => set('blood', e.target.value)}>
             <option value="">Select blood group</option>
             {BLOOD.map((b) => <option key={b}>{b}</option>)}
-          </select>
+          </Select>
         </div>
         <div />
         <div>
           <Lbl>Department</Lbl>
           <div className="cu-with-add">
-            <select className="cu-in" value={f.dept} onChange={(e) => set('dept', e.target.value)}>
+            <Select className="cu-in" value={f.dept} onChange={(e) => set('dept', e.target.value)}>
               <option value="">Select department</option>
               {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-            </select>
+            </Select>
             <button type="button" className="cu-plus" title="Add department" onClick={() => setNewDept(newDept === null ? '' : null)}>+</button>
           </div>
           {newDept !== null && (
@@ -191,10 +192,10 @@ export default function CreateUser({ onClose }) {
         <div>
           <Lbl>Company Shift</Lbl>
           <div className="cu-with-add">
-            <select className="cu-in" value={f.shift} onChange={(e) => set('shift', e.target.value)}>
+            <Select className="cu-in" value={f.shift} onChange={(e) => set('shift', e.target.value)}>
               <option value="">Select shift</option>
               {shifts.map((s) => <option key={s.id} value={s.id}>{fmtShift(s)}</option>)}
-            </select>
+            </Select>
             <button type="button" className="cu-plus" title="Add shift" onClick={() => setShiftForm(true)}>+</button>
           </div>
           {shiftForm && <ShiftModal shift={null} list={shifts} onSave={addShift} onClose={() => setShiftForm(false)} />}
@@ -213,10 +214,10 @@ export default function CreateUser({ onClose }) {
       {!full && (
         <div className="cu-sec" style={{ maxWidth: 'calc(50% - 8px)' }}>
           <Lbl>Backup Assignee</Lbl>
-          <select className="cu-in" value={f.backup} onChange={(e) => set('backup', e.target.value)}>
+          <Select className="cu-in" value={f.backup} onChange={(e) => set('backup', e.target.value)}>
             <option value="">None</option>
             {backups.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
-          </select>
+          </Select>
           <small className="cu-hint">Covers this user's pages as the Alternative User while they are away.</small>
         </div>
       )}

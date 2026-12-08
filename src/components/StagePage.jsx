@@ -3,7 +3,7 @@ import Ico from './Icon.jsx';
 import { useStore } from '../store.jsx';
 import { labelsFor, stepTat, tatRuleFor, tatStatusText } from '../data.js';
 import { fmtWeekDT } from './format.js';
-import { AdviceSummary, Badge, Empty, Modal, PageHead, Timeline, fmtDT, materialNames, materialSizes, statusText } from './ui.jsx';
+import { AdviceSummary, Badge, Empty, Modal, PageHead, fmtDT, materialNames, materialSizes, statusText } from './ui.jsx';
 import { ExportButtons } from './DataIO.jsx';
 import Tabs from './Tabs.jsx';
 import { usePaged } from './Pager.jsx';
@@ -20,7 +20,7 @@ import { usePaged } from './Pager.jsx';
  * Edit button when the tab has `Edit` (a form taking { a, sub, done, edit }) and
  * `editable(a)` says the record can still be corrected (the next step has not acted on it).
  */
-export default function StagePage({ sub, module, title, subtitle, tabs }) {
+export default function StagePage({ sub, module, title, subtitle, tabs, minimalSummary }) {
   const { state, can } = useStore();
   const L = labelsFor(sub);
   const [tabKey, setTabKey] = useState(tabs[0].key);
@@ -113,7 +113,7 @@ export default function StagePage({ sub, module, title, subtitle, tabs }) {
 
       {selected && (
         <Modal title={`${tab.title || tab.label} – ${selected.no}${sel.mode === 'view' ? ' (View)' : sel.mode === 'edit' ? ' (Edit)' : ''}`} wide onClose={close}>
-          <AdviceSummary a={selected} hideItems />
+          <AdviceSummary a={selected} hideItems minimal={minimalSummary} />
           {sel.mode === 'edit' ? (
             tab.Edit && tab.editable?.(selected) && canAct ? (
               <div className="action-box">
@@ -124,10 +124,7 @@ export default function StagePage({ sub, module, title, subtitle, tabs }) {
             tab.readOnly ? (
               <tab.Form a={selected} sub={sub} done={close} />
             ) : (
-              <>
-                <h4>Progress</h4>
-                <Timeline a={selected} />
-              </>
+              null
             )
           ) : (
             // stage (not filter) check: after e.g. "Start loading" the truck leaves this filtered

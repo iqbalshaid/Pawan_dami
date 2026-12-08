@@ -49,6 +49,56 @@ Deno.serve(async (req) => {
       return reply({ ok: true, hasKey: true });
     }
 
+    // ── Master → PO Format: turn an uploaded PO (PDF / photo) into an HTML template with {{placeholders}} ──
+    // Called once per upload; every PO afterwards is filled from the saved template in the browser (no AI call).
+    if (body.action === 'po_template') {
+      if (!isAdmin(me.role)) return fail('Only a Super Admin / Admin can change the PO format', 403);
+      const pk = await getKey();
+      if (!pk) return fail('NO_KEY', 409);
+      const f = /^data:(application\/pdf|image\/(?:jpeg|png|webp|gif));base64,(.+)$/s.exec(String(body.file || ''));
+      if (!f) return fail('Send the PO format as a PDF or an image (jpeg / png / webp)');
+      if (f[2].length > 7_000_000) return fail('File is too big – keep it under 5 MB');
+      const block = f[1] === 'application/pdf'
+        ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: f[2] } }
+        : { type: 'image', source: { type: 'base64', media_type: f[1], data: f[2] } };
+      const kind = body.sub === 'sales' ? 'Sales Order (sent to a customer)' : 'Purchase Order (sent to a supplier)';
+      const prompt = [
+        `This is a sample ${kind} of a company. Recreate its LAYOUT and STYLE as one HTML template that our software fills for every new order.`,
+        '',
+        'Rules:',
+        '- Output ONLY the HTML: one <style> element followed by the body markup. No <script>, no event handlers, no external fonts, images or links.',
+        '- Page: A4 portrait. Put everything in one wrapper div of exactly 794px width (box-sizing:border-box; padding about 32px), white background, font-family Arial, Helvetica, sans-serif.',
+        '- Copy the look closely: section order, boxes, borders, table columns, headings, colours, font sizes, alignment.',
+        '- Replace EVERY piece of order-specific or company-specific data with these placeholders (double curly braces). Never keep the sample\'s real names, numbers, addresses, items or amounts.',
+        '  Company: {{company_name}} {{company_address}} {{company_gstin}} {{company_pan}} {{company_email}} {{company_whatsapp}}',
+        '  Logo: <img src="{{logo}}" style="max-height:70px;max-width:200px"> where the sample has a logo.',
+        '  Document: {{title}} (e.g. PURCHASE ORDER) {{po_no}} {{po_date}} {{order_no}} {{order_date}} {{delivery_date}} {{freight_terms}} {{payment_terms}} {{department}} {{customer_ref}}',
+        '  Party (supplier / customer): {{party_name}} {{party_address}} {{party_gstin}} {{party_phone}} {{party_email}} {{party_contact}}',
+        '  Addresses: {{bill_to}} {{ship_to}}',
+        '  Item rows: repeat ONE table row between {{#items}} and {{/items}}, e.g. <tbody>{{#items}}<tr><td>{{sn}}</td>...</tr>{{/items}}</tbody>. Row fields: {{sn}} {{product}} {{size}} {{hsn}} {{qty}} {{unit}} {{rate}} {{gst_pct}} {{amount}}',
+        '  Totals: {{subtotal}} {{cgst}} {{sgst}} {{igst}} {{tax_total}} {{round_off}} {{grand_total}} {{amount_words}} {{total_qty}}',
+        '  Put the CGST and SGST rows inside {{#intra_state}}...{{/intra_state}} and the IGST row inside {{#inter_state}}...{{/inter_state}}.',
+        '  Terms & conditions: {{#terms}}<li>{{term}}</li>{{/terms}} (use {{n}} for the number if the sample numbers them by hand).',
+        '  Signatures: {{prepared_by}} {{approved_by}}',
+        '- Keep the fixed wording of the sample that is not data (labels like "GSTIN:", "Terms & Conditions", footer notes).',
+        '- A field of the sample that is not in the list above: keep its label and leave the value empty.',
+      ].join('\n');
+      const res = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: { 'x-api-key': pk, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+        body: JSON.stringify({ model: MODEL, max_tokens: 16000, messages: [{ role: 'user', content: [block, { type: 'text', text: prompt }] }] }),
+      });
+      if (res.status === 401) return fail('The saved API key was rejected by Anthropic – add a valid key in Master → AI Photo Scan', 502);
+      if (!res.ok) return fail(`AI request failed (${res.status})`, 502);
+      const out = await res.json();
+      const raw = (out?.content || []).filter((c: { type: string }) => c.type === 'text').map((c: { text: string }) => c.text).join('');
+      const fenced = /```(?:html)?\s*([\s\S]*?)```/.exec(raw);
+      const html = (fenced ? fenced[1] : raw).trim();
+      if (!/{{\s*po_no\s*}}/.test(html) || !/{{#items}}/.test(html)) return fail('The AI could not make a template from this file – try a clearer PDF / photo of the PO');
+      if (out?.stop_reason === 'max_tokens') return fail('The format is too long for one template – try a simpler PO (one page)');
+      return reply({ html });
+    }
+
     // ── read a photo ──
     const key = await getKey();
     if (!key) return fail('NO_KEY', 409);
@@ -66,6 +116,10 @@ Deno.serve(async (req) => {
       prompt = 'This is a photo of a transport Bilty / LR (lorry receipt / consignment note). '
         + 'Find the number written beside "Bilty No.", "LR No." or "Consignment Note No." and return it exactly as printed. '
         + 'Reply with ONLY a JSON object: {"value": "<number>" or null if you cannot find it clearly}.';
+    } else if (body.action === 'bill') {
+      prompt = 'This is a photo of a supplier bill / tax invoice for steel material (coils, strips, tubes, pipes). '
+        + 'List every material line: the item name, its size (e.g. 40x40 or 50 NB or width), its thickness in mm, and the quantity (number only, as printed). '
+        + 'Reply with ONLY a JSON object: {"items":[{"desc":"<item name>","size":"<size or empty>","thickness":"<mm or empty>","qty":<number>}]}. Use an empty list if you cannot read any line clearly.';
     } else return fail('Unknown action');
 
     const res = await fetch('https://api.anthropic.com/v1/messages', {
@@ -73,7 +127,7 @@ Deno.serve(async (req) => {
       headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
       body: JSON.stringify({
         model: MODEL,
-        max_tokens: 100,
+        max_tokens: body.action === 'bill' ? 1500 : 100,
         messages: [{ role: 'user', content: [
           { type: 'image', source: { type: 'base64', media_type: m[1], data: m[2] } },
           { type: 'text', text: prompt },
@@ -84,6 +138,16 @@ Deno.serve(async (req) => {
     if (!res.ok) return fail(`Vision request failed (${res.status})`, 502);
     const out = await res.json();
     const text = String(out?.content?.[0]?.text || '');
+    if (body.action === 'bill') {
+      try {
+        const j = JSON.parse(/{[sS]*}/.exec(text)?.[0] || '{}');
+        const items = (Array.isArray(j.items) ? j.items : []).slice(0, 30).map((i: Record<string, unknown>) => ({
+          desc: String(i.desc || '').trim().slice(0, 80), size: String(i.size || '').trim().slice(0, 40),
+          thickness: String(i.thickness || '').trim().slice(0, 20), qty: Number(i.qty) > 0 ? Number(i.qty) : 0,
+        })).filter((i: { desc: string }) => i.desc);
+        return reply({ items });
+      } catch { return reply({ items: [] }); }
+    }
     if (body.action === 'weight') {
       const num = /"value"\s*:\s*(\d+(?:\.\d+)?)/.exec(text)?.[1];
       const w = num ? Math.round(Number(num)) : 0;

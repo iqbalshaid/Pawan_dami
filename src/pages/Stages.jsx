@@ -1,14 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import { createWorker } from 'tesseract.js';
-import { aiReadBilty, aiReadWeight } from '../lib/aiScan.js';
+import { aiReadBill, aiReadBilty, aiReadWeight } from '../lib/aiScan.js';
 import { downloadGatePass } from '../lib/gatePassPdf.js';
 import Ico from '../components/Icon.jsx';
 import StagePage from '../components/StagePage.jsx';
+import PartyCard from '../components/PartyCard.jsx';
+import Combo from '../components/Combo.jsx';
+import { Badge, Empty, Modal, PageHead } from '../components/ui.jsx';
 import { Field, PhotoInput, materialText, kg, loadedTotal, netOf, netText, plannedTotal, wtLabel } from '../components/ui.jsx';
 import History from '../components/History.jsx';
 import { doneBy, fmtDT, fmtDate, inr, nowISO } from '../components/format.js';
 import { useStore } from '../store.jsx';
 import { actOf, afterStage, commonUnit, unitOf, exitTat, labelsFor, minText, termsOf, termsText } from '../data.js';
+import Select from '../components/Select.jsx';
 
 // Sales truck comes empty and leaves loaded; Purchase truck comes loaded and leaves empty.
 // Either way net material = difference of the two weighments.
@@ -17,33 +21,10 @@ const weightName = (sub, which) =>
     ? which === 'first' ? 'First Weighment – Loaded vehicle' : 'Final Weight – Empty vehicle'
     : which === 'first' ? 'First Weighment – Empty vehicle (tare)' : 'Final Weight – Loaded vehicle';
 
-/** Dropdown of incharges who have action permission on this module (defaults to logged-in user). */
-function useIncharge(sub, module) {
-  const { user, fetchIncharges } = useStore();
-  // who may do this step (incl. alternative users) – the database sends only id + name
-  const [list, setList] = useState([{ id: user.id, name: user.name }]);
-  const [id, setId] = useState(user.id);
-  useEffect(() => {
-    let live = true;
-    fetchIncharges(`${sub}.${module}`).then((l) => {
-      if (!live || !l.length) return;
-      setList(l);
-      setId((cur) => (l.some((u) => u.id === cur) ? cur : l[0].id));
-    });
-    return () => { live = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sub, module]);
-  const name = sub === 'purchase' ? user.name : list.find((u) => u.id === id)?.name || user.name;
-  const field = sub === 'purchase' ? null : (
-    <div className="form-grid">
-      <Field label="Incharge (person doing this step) *">
-        <select value={id} onChange={(e) => setId(e.target.value)}>
-          {list.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
-        </select>
-      </Field>
-    </div>
-  );
-  return [name, field];
+/** Incharge is always the logged-in user (no dropdown). */
+function useIncharge() {
+  const { user } = useStore();
+  return [user.name, null];
 }
 
 function Checks({ items, state, setState }) {
@@ -165,9 +146,10 @@ function GateInForm({ a, sub, done }) {
   const [biltyMethod, setBiltyMethod] = useState('photo'); // 'photo' | 'manual'
   const [ocr, setOcr] = useState({ reading: false, error: '' });
   const purchase = a.type === 'purchase';
+  const arr = a.arrival; // arrival step already recorded transporter, driver, Bilty and bill
   const manualBilty = biltyMethod === 'manual';
   const biltyReady = manualBilty ? doc.biltyNo.trim() : !!doc.biltyPhoto && doc.biltyNo.trim();
-  const ok = driver.name.trim() && biltyReady && belongingsOk;
+  const ok = (arr || (driver.name.trim() && biltyReady)) && belongingsOk;
   const set = (k) => (e) => setDoc({ ...doc, [k]: e.target.value });
   const readBiltyPhoto = async (photo) => {
     if (!photo) {
@@ -197,20 +179,34 @@ function GateInForm({ a, sub, done }) {
     }
   };
   const save = () => {
-    const d = {
+    const d = arr ? {
+      biltyMethod: arr.biltyPhoto ? 'photo' : 'manual', biltyNo: arr.biltyNo || '', biltyPhoto: arr.biltyPhoto || '',
+      ...(purchase ? { invoiceNo: arr.billNo || '', invoicePhoto: arr.billPhoto || '', ewayBill: '', ewayPhoto: '' } : {}),
+    } : {
       biltyMethod, biltyNo: doc.biltyNo.trim().toUpperCase(), biltyPhoto: manualBilty ? '' : doc.biltyPhoto,
       ...(purchase ? { invoiceNo: doc.invoiceNo.trim(), invoicePhoto: doc.invoicePhoto, ewayBill: doc.ewayBill.trim(), ewayPhoto: doc.ewayPhoto } : {}),
     };
     const list = belongings.map((r) => ({ item: r.item.trim(), qty: Number(r.qty) || 1, remark: r.remark.trim() }));
     updateAdvice(a.id, {
       stage: 'GATED_IN',
-      transport: { ...a.transport, name: transporterName.trim(), driver: driver.name.trim(), mobile: driver.mobile.trim() },
+      transport: arr ? a.transport : { ...a.transport, name: transporterName.trim(), driver: driver.name.trim(), mobile: driver.mobile.trim() },
       gateIn: { time: nowISO(), by: who, ...d, belongings: list },
     });
     done();
   };
   return (
     <>
+      {arr ? (
+        <>
+          <h4>Arrival Details</h4>
+          <div className="grid2">
+            <div className="kv"><span>Driver Name</span><b>{a.transport.driver || '—'}</b></div>
+            <div className="kv"><span>Driver Mobile</span><b>{a.transport.mobile || '—'}</b></div>
+            {purchase && <div className="kv"><span>Bilty / LR</span><b>{arr.biltyNo || '—'}</b></div>}
+          </div>
+        </>
+      ) : (
+        <>
       <h4>Transport & Bilty / LR</h4>
       <div className="form-grid">
         <Field label="Driver Name *"><input value={driver.name} onChange={(e) => setDriver({ ...driver, name: e.target.value })} /></Field>
@@ -241,6 +237,8 @@ function GateInForm({ a, sub, done }) {
             <Field label="E-Way Bill No."><input value={doc.ewayBill} onChange={set('ewayBill')} /></Field>
             <Field label="E-Way Bill file"><PhotoInput value={doc.ewayPhoto} onChange={(v) => setDoc((d) => ({ ...d, ewayPhoto: v }))} /></Field>
           </div>
+        </>
+      )}
         </>
       )}
       <BelongingsInput rows={belongings} setRows={setBelongings} />
@@ -275,6 +273,152 @@ function GateInHistory({ a }) {
   );
 }
 
+/* ═══════════ 1. Vehicle Arrival – the driver reaches the gate with the transport details ═══════════ */
+const blankArrival = { orderRef: '', party: '', transporter: '', vehicle: '', driver: '', mobile: '', biltyNo: '', biltyPhoto: '', billNo: '', billPhoto: '' };
+
+function ArrivalForm({ sub, onClose }) {
+  const { state, createAdvice, user } = useStore();
+  const buy = sub === 'purchase';
+  const [f, setF] = useState(blankArrival);
+  const [items, setItems] = useState([{ desc: '', size: '', thickness: '', qty: '' }]);
+  const [scan, setScan] = useState({ bilty: false, bill: false, msg: '' });
+  const [biltyMethod, setBiltyMethod] = useState('photo'); // 'photo' | 'manual'
+  const manualBilty = biltyMethod === 'manual';
+  const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
+  const transporters = (state.vendors || []).filter((v) => v.type === 'Transport');
+  const pickTransporter = (name) => set('transporter', name);
+  const readBilty = async (photo) => {
+    setF((s) => ({ ...s, biltyPhoto: photo, biltyNo: photo ? s.biltyNo : '' }));
+    if (!photo) return;
+    setScan((x) => ({ ...x, bilty: true, msg: '' }));
+    try { const n = await aiReadBilty(photo); if (n) setF((s) => ({ ...s, biltyNo: n })); } catch { /* type it by hand */ }
+    setScan((x) => ({ ...x, bilty: false }));
+  };
+  const readBill = async (photo) => {
+    setF((s) => ({ ...s, billPhoto: photo }));
+    if (!photo) return;
+    setScan((x) => ({ ...x, bill: true, msg: '' }));
+    try {
+      const list = await aiReadBill(photo);
+      if (list.length) {
+        setItems(list.map((i) => ({ desc: i.desc, size: i.size, thickness: i.thickness, qty: i.qty ? String(i.qty) : '' })));
+        setScan((x) => ({ ...x, bill: false, msg: `${list.length} item(s) read from the bill – check them below.` }));
+        return;
+      }
+      setScan((x) => ({ ...x, bill: false, msg: 'No items could be read from the bill – enter them below.' }));
+    } catch (e) {
+      setScan((x) => ({ ...x, bill: false, msg: e.noKey ? 'AI scan is not set up (Master → AI Photo Scan) – enter the items below.' : `Could not read the bill (${e.message}) – enter the items below.` }));
+    }
+  };
+  const setItem = (i, k, v) => setItems((l) => l.map((it, x) => (x === i ? { ...it, [k]: v } : it)));
+  const goodItems = items.filter((i) => i.desc.trim());
+  const ok = f.transporter.trim() && f.vehicle.trim() && f.driver.trim() && (!buy || (f.biltyNo.trim() && (manualBilty || f.biltyPhoto) && f.billPhoto && goodItems.length > 0 && goodItems.every((i) => Number(i.qty) > 0)));
+  const save = () => {
+    const advItems = buy
+      ? goodItems.map((i) => ({ desc: i.desc.trim(), size: i.size.trim(), thickness: i.thickness.trim(), grade: '', reqQty: Number(i.qty), planQty: Number(i.qty) }))
+      : [{ desc: '', size: '', grade: '', reqQty: 0, planQty: 0 }];
+    const v = transporters.find((t) => t.name === f.transporter);
+    createAdvice(sub, {
+      purpose: buy ? 'unloading' : 'loading', party: f.party, acName: '', orderRef: f.orderRef, rate: '', reqQty: 0,
+      billingInfo: { party: '', address: '', gst: '', instr: '' },
+      transport: { name: f.transporter.trim(), vehicle: f.vehicle.trim().toUpperCase(), driver: f.driver.trim(), mobile: f.mobile.trim(), ...(v ? { contact: v.contactName || '' } : {}) },
+      items: advItems, remarks: { special: '', customer: '', packing: '', handling: '' }, freight: 0, freightTerms: buy ? 'for' : 'ex',
+      manual: true, adviceDone: false,
+      arrival: { time: nowISO(), by: user.name, biltyNo: f.biltyNo.trim().toUpperCase(), biltyPhoto: manualBilty ? '' : f.biltyPhoto, billNo: f.billNo.trim(), billPhoto: f.billPhoto },
+    });
+    onClose();
+  };
+  return (
+    <Modal title={`Record Vehicle Arrival – ${buy ? 'Purchase' : 'Sales'}`} wide onClose={onClose}
+      footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!ok} onClick={save}>Save Arrival</button></>}>
+      <h4>Transport Details</h4>
+      <div className="form-grid">
+        <Field label="Transporter Name *"><Combo value={f.transporter} onChange={pickTransporter} options={transporters.map((t) => t.name)} placeholder="Select transporter" /></Field>
+        <Field label="Vehicle Number *"><input value={f.vehicle} onChange={(e) => set('vehicle', e.target.value.toUpperCase())} placeholder="CG04 AB 1234" /></Field>
+        <Field label="Driver Name *"><input value={f.driver} onChange={(e) => set('driver', e.target.value)} /></Field>
+        <Field label="Driver Mobile"><input inputMode="tel" value={f.mobile} onChange={(e) => set('mobile', e.target.value.replace(/\D/g, '').slice(0, 10))} /></Field>
+      </div>
+      {buy && (
+        <>
+          <h4>Bilty / LR and Supplier Bill</h4>
+          <div className="seg">
+            <button type="button" className={!manualBilty ? 'on' : ''} onClick={() => setBiltyMethod('photo')}>📷 Photo upload</button>
+            <button type="button" className={manualBilty ? 'on' : ''} onClick={() => setBiltyMethod('manual')}>✍ Manually</button>
+          </div>
+          <div className="form-grid">
+            {!manualBilty && (
+              <Field label="Bilty / LR photo *">
+                <PhotoInput value={f.biltyPhoto} onChange={readBilty} />
+                {scan.bilty && <small role="status">Reading Bilty number…</small>}
+              </Field>
+            )}
+            <Field label="Bilty / LR No. *" hint={manualBilty ? 'Enter the number written on the Bilty' : 'Read from the photo – correct it if needed'}><input value={f.biltyNo} onChange={(e) => set('biltyNo', e.target.value.toUpperCase())} /></Field>
+            <Field label="Supplier bill photo *">
+              <PhotoInput value={f.billPhoto} onChange={readBill} />
+              {scan.bill && <small role="status">Reading items from the bill…</small>}
+            </Field>
+            <Field label="Bill / Invoice No."><input value={f.billNo} onChange={(e) => set('billNo', e.target.value)} /></Field>
+          </div>
+          {scan.msg && <div className="alert info">{scan.msg}</div>}
+          <h4>Items on the Bill</h4>
+          <table className="tbl mini">
+            <thead><tr><th>Item *</th><th>Size</th><th>Thickness (mm)</th><th>Qty *</th><th /></tr></thead>
+            <tbody>
+              {items.map((it, i) => (
+                <tr key={i}>
+                  {['desc', 'size', 'thickness', 'qty'].map((k) => (
+                    <td key={k}><input type={k === 'qty' ? 'number' : 'text'} value={it[k]} onChange={(e) => setItem(i, k, e.target.value)} /></td>
+                  ))}
+                  <td>{items.length > 1 && <button className="icon-btn" onClick={() => setItems((l) => l.filter((_, x) => x !== i))}>✕</button>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <button className="btn sm" onClick={() => setItems((l) => [...l, { desc: '', size: '', thickness: '', qty: '' }])}><Ico name="add" />Add item</button>
+        </>
+      )}
+      {!buy && <p className="muted">The material to load is taken from the Sales Order when the Loading Advice is made next.</p>}
+    </Modal>
+  );
+}
+
+export function ArrivalPage({ sub }) {
+  const { state, can } = useStore();
+  const [adding, setAdding] = useState(false);
+  const rows = state.advices.filter((a) => a.type === sub && a.arrival);
+  return (
+    <>
+      <PageHead
+        title={`${sub === 'sales' ? 'Sales' : 'Purchase'} · Vehicle Arrival`}
+        sub={sub === 'purchase'
+          ? 'The driver reaches the gate: the gate incharge enters the transport details, the Bilty / LR photo and the supplier bill. The items are read from the bill. The Unloading Advice is made next, from the Unloading Advice page.'
+          : 'The driver reaches the gate: the gate incharge enters the transport details. The Loading Advice is made next, from the Loading Advice page.'}
+        right={can(sub, 'arrival', 'action') && <button className="btn primary" onClick={() => setAdding(true)}><Ico name="add" />Record Arrival</button>}
+      />
+      <div className="card">
+        {rows.length === 0 ? <Empty text="No vehicle has arrived yet." /> : (
+          <table className="tbl">
+            <thead><tr><th>Arrived</th><th>Truck</th><th>Transporter</th><th>Driver</th><th>Mobile</th>{sub === 'purchase' && <th>Bilty / LR</th>}<th>Advice</th><th>Status</th></tr></thead>
+            <tbody>
+              {rows.map((a) => (
+                <tr key={a.id}>
+                  <td>{fmtDT(a.arrival.time)}<div className="muted">{a.arrival.by}</div></td>
+                  <td><span className="truck sm">{a.transport.vehicle}</span></td>
+                  <td>{a.transport.name}</td><td>{a.transport.driver}</td><td>{a.transport.mobile || '—'}</td>
+                  {sub === 'purchase' && <td>{a.arrival.biltyNo || '—'}</td>}
+                  <td>{a.arrival && !a.adviceDone ? <span className="badge amber">Advice pending</span> : <b>{a.no}</b>}</td>
+                  <td><Badge a={a} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+      {adding && <ArrivalForm sub={sub} onClose={() => setAdding(false)} />}
+    </>
+  );
+}
+
 export function VerificationPage({ sub }) {
   const gateInCols = [
     { label: 'Transporter', value: (a) => a.transport.name || '—' },
@@ -282,9 +426,9 @@ export function VerificationPage({ sub }) {
   ];
   return (
     <StagePage
-      sub={sub} module="gatein" title="Gate In (Verification)" subtitle="Security checking & vehicle entry – Gate Incharge."
+      sub={sub} module="gatein" title="Gate In" subtitle="After the Loading / Unloading Advice is made, the gate incharge lets the vehicle in (Gate In)."
       tabs={[
-        { key: 'in', label: 'Verification Pending', stages: ['CREATED'], title: 'Security Checking & Vehicle Entry', Form: GateInForm, cols: gateInCols },
+        { key: 'in', label: 'Gate In Pending', stages: ['CREATED'], filter: (a) => !a.arrival || !!a.adviceDone, title: 'Security Checking & Vehicle Entry', Form: GateInForm, cols: gateInCols },
         { key: 'history', label: 'History', stages: afterStage('CREATED'), title: 'Gate-In History', Form: GateInHistory, readOnly: true, cols: gateInCols },
       ]}
     />
@@ -452,7 +596,7 @@ function WeightHistory({ a, mode }) {
 export function WeighmentPage({ sub }) {
   return (
     <StagePage
-      sub={sub} module="weighin" title="First Weighment"
+      sub={sub} module="weighin" minimalSummary title="First Weighment"
       subtitle={`${weightName(sub, 'first')} – Weighbridge. Upload the slip photo or enter the weight manually.`}
       tabs={[
         { key: 'first', label: 'First Weighment Pending', stages: ['GATED_IN'], title: 'First Weighment & Yard Movement', Form: (p) => <WeightForm {...p} mode="first" /> },
@@ -539,7 +683,7 @@ export function FinalWeighmentPage({ sub }) {
   const late = (a) => !!exitTat(a, state.settings)?.late;
   return (
     <StagePage
-      sub={sub} module="weighout" title="Final Weighment"
+      sub={sub} module="weighout" minimalSummary title="Final Weighment"
       subtitle={`${sub === 'purchase' ? 'After unloading' : 'After loading'}: ${weightName(sub, 'final')} – Weighbridge. Difference of the two weights = net material.`}
       tabs={[
         { key: 'final', label: 'Final Weighment Pending', stages: ['LOADED'], title: 'Final Weighment', Form: (p) => <WeightForm {...p} mode="final" /> },
@@ -592,10 +736,10 @@ function LoadForm({ a, sub, done, edit }) {
     const v = items[x][k] || '';
     const all = v && !opts.some((o) => nm(o) === nm(v)) ? [v, ...opts] : opts;
     return (
-      <select value={all.find((o) => nm(o) === nm(v)) || ''} onChange={(e) => pick(x, k, e.target.value)} style={{ width: '100%' }}>
+      <Select value={all.find((o) => nm(o) === nm(v)) || ''} onChange={(e) => pick(x, k, e.target.value)} style={{ width: '100%' }}>
         {!v && <option value="">{ph}</option>}
         {all.map((o) => <option key={o} value={o}>{o}</option>)}
-      </select>
+      </Select>
     );
   };
   const changed = items.some((i) => i.extra || swapped(i) || Number(i.loadQty) !== Number(i.planQty));
@@ -865,11 +1009,11 @@ function BillingForm({ a, sub, done, edit }) {
       <h4>Document Verification</h4>
       <div className="form-grid">
         <Field label="Documents verified? *">
-          <select value={verified} onChange={(e) => setVerified(e.target.value)}>
+          <Select value={verified} onChange={(e) => setVerified(e.target.value)}>
             <option value="">— Select —</option>
             <option value="Yes">Yes</option>
             <option value="No">No</option>
-          </select>
+          </Select>
         </Field>
         {verified === 'No' && (
           <Field label="Reason (documents not verified) *"><input value={verificationRemark} onChange={(e) => setVerificationRemark(e.target.value)} /></Field>
@@ -954,10 +1098,10 @@ export function SalesPaymentForm({ a, sub, done }) {
           <h4>{prev.length ? 'New payment' : 'Payment received'}</h4>
           <div className="form-grid">
             <Field label="Payment *" hint={`Balance due: ${inr(due)}`}>
-              <select value={f.kind} onChange={(e) => set('kind', e.target.value)}>
+              <Select value={f.kind} onChange={(e) => set('kind', e.target.value)}>
                 <option value="part">Part payment</option>
                 <option value="full">Full balance ({inr(due)})</option>
-              </select>
+              </Select>
             </Field>
             {f.kind === 'part' && (
               <Field label="Amount received now (₹) *" hint={now >= due ? 'Must be less than the balance – choose "Full balance" instead' : undefined}>
@@ -965,7 +1109,7 @@ export function SalesPaymentForm({ a, sub, done }) {
               </Field>
             )}
             <Field label="Payment date *"><input type="date" value={f.date} onChange={(e) => set('date', e.target.value)} /></Field>
-            <Field label="Payment mode"><select value={f.mode} onChange={(e) => set('mode', e.target.value)}>{PAY_MODES.map((x) => <option key={x}>{x}</option>)}</select></Field>
+            <Field label="Payment mode"><Select value={f.mode} onChange={(e) => set('mode', e.target.value)}>{PAY_MODES.map((x) => <option key={x}>{x}</option>)}</Select></Field>
             <Field label="Reference / UTR / cheque no."><input value={f.ref} onChange={(e) => set('ref', e.target.value)} /></Field>
             <Field label="Remark"><input value={f.remark} onChange={(e) => set('remark', e.target.value)} /></Field>
           </div>
@@ -1052,11 +1196,11 @@ function GrnForm({ a, sub, done, edit }) {
       <div className="form-grid">
         <Field label="Supplier invoice quantity *"><input type="number" step="0.001" value={invoiceQty} onChange={(e) => setInvoiceQty(e.target.value)} /></Field>
         <Field label="Quality *">
-          <select value={quality} onChange={(e) => setQuality(e.target.value)}>
+          <Select value={quality} onChange={(e) => setQuality(e.target.value)}>
             <option>Accepted</option>
             <option>Accepted with deviation</option>
             <option>Rejected</option>
-          </select>
+          </Select>
         </Field>
       </div>
       {diff != null && (
@@ -1170,11 +1314,11 @@ function AccountsForm({ a, sub, done, edit }) {
       <h4>Payment</h4>
       <div className="form-grid">
         <Field label="Payment status *">
-          <select value={f.status} onChange={(e) => set('status', e.target.value)}>{PAY_STATUS.map((x) => <option key={x}>{x}</option>)}</select>
+          <Select value={f.status} onChange={(e) => set('status', e.target.value)}>{PAY_STATUS.map((x) => <option key={x}>{x}</option>)}</Select>
         </Field>
         {hasPay && <>
           <Field label="Payment date *"><input type="date" value={f.payDate} onChange={(e) => set('payDate', e.target.value)} /></Field>
-          <Field label="Payment mode"><select value={f.mode} onChange={(e) => set('mode', e.target.value)}>{PAY_MODES.map((x) => <option key={x}>{x}</option>)}</select></Field>
+          <Field label="Payment mode"><Select value={f.mode} onChange={(e) => set('mode', e.target.value)}>{PAY_MODES.map((x) => <option key={x}>{x}</option>)}</Select></Field>
           <Field label="Reference / UTR / cheque no."><input value={f.ref} onChange={(e) => set('ref', e.target.value)} /></Field>
         </>}
         <Field label="Remark" span={2}><textarea rows={2} value={f.remark} onChange={(e) => set('remark', e.target.value)} /></Field>

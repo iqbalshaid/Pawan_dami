@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { STAGES, actOf, commonUnit, labelsFor, stageLabel, termsOf, termsText, unitOf, weBearFreight } from '../data.js';
+import { STAGES, actOf, commonUnit, labelsFor, stageLabel, termsOf, termsText, unitOf } from '../data.js';
 import { useStore } from '../store.jsx';
 
 import { fmtDT } from './format.js';
@@ -138,7 +138,7 @@ const Row = ({ k, v }) => (
 );
 
 /** Read-only detail of an advice – used inside all modals */
-export function AdviceSummary({ a, compact, hideItems }) {
+export function AdviceSummary({ a, compact, hideItems, minimal }) {
   const L = labelsFor(a.type);
   const act = actOf(a);
   const total = plannedTotal(a);
@@ -156,17 +156,17 @@ export function AdviceSummary({ a, compact, hideItems }) {
         <Badge a={a} />
       </div>
 
-      <div className="grid2">
+      {minimal ? <div className="grid2"><Row k="Order Ref" v={a.orderRef} /></div> : <div className="grid2">
         <Row k={L.party} v={a.party} />
         <Row k="Order Ref" v={a.orderRef} />
         <Row k="Transporter" v={a.transport.name} />
         <Row k="Bilty / LR" v={a.gateIn?.biltyNo || (a.gateIn?.biltyPhoto ? 'Photo uploaded at Gate-In' : 'Recorded at Gate-In')} />
         <Row k="Required Qty" v={a.reqQty ? `${a.reqQty} ${tu}`.trim() : ''} />
         <Row k={`Planned ${act} Qty`} v={total ? `${total} ${tu}`.trim() : ''} />
-        <Row k="Freight Terms" v={`${termsText(a.type, termsOf(a))}${weBearFreight(a) && a.freight ? ` · ₹ ${Number(a.freight).toLocaleString('en-IN')}` : ''}`} />
+        <Row k="Freight Terms" v={`${termsText(a.type, termsOf(a))}$`} />
         <Row k="Billing Party" v={a.billingInfo?.party} />
         <Row k="GST No." v={a.billingInfo?.gst} />
-      </div>
+      </div>}
 
       {!hideItems && <>
       <h4>Material to {act === 'Loading' ? 'load' : 'unload'}</h4>

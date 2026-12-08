@@ -1,5 +1,6 @@
 import React from 'react';
 import { Field } from './ui.jsx';
+import Select from './Select.jsx';
 
 /**
  * Input / select builders for a form object `f`.
@@ -16,9 +17,9 @@ export default function formFields(f, set, err = {}) {
     ),
     select: (label, k, options, hint) => (
       <Field label={label} hint={err[k] || hint}>
-        <select value={f[k]} onChange={(e) => set(k, e.target.value)}>
+        <Select value={f[k]} onChange={(e) => set(k, e.target.value)}>
           {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-        </select>
+        </Select>
       </Field>
     ),
   };
