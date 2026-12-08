@@ -1053,6 +1053,19 @@ function PoForm({ o, onClose, onSave, onPreview }) {
   const [f, setF] = useState(init);
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
   const depts = (state.departments || []).map((d) => d.name).filter(Boolean).sort((a, b) => a.localeCompare(b));
+  // Contact (our side): the users of the department picked above, as "Name - mobile"
+  const people = [...new Map([...(state.userDir || []), ...(state.users || [])].filter((u) => u?.id).map((u) => [u.id, u])).values()];
+  const deptId = (state.departments || []).find((d) => d.name === f.department)?.id;
+  const contactOf = (u) => [u.name || u.username, u.mobile].filter(Boolean).join(' - ');
+  const contacts = f.department
+    ? [...new Set(people.filter((u) => u.active !== false && (u.dept === deptId || u.dept === f.department)).map(contactOf).filter(Boolean))].sort((a, b) => a.localeCompare(b))
+    : [];
+  // a new department → its first user becomes the contact (blank when it has none)
+  const pickDept = (name) => setF((s) => {
+    const id = (state.departments || []).find((d) => d.name === name)?.id;
+    const first = people.filter((u) => u.active !== false && (u.dept === id || u.dept === name)).map(contactOf).filter(Boolean).sort((a, b) => a.localeCompare(b))[0];
+    return { ...s, department: name, contact: first || '' };
+  });
   const setItem = (x, k, v) => setF((s) => ({ ...s, items: s.items.map((i, n) => (n === x ? { ...i, [k]: v } : i)) }));
   const setTerm = (x, v) => setF((s) => ({ ...s, terms: s.terms.map((t, n) => (n === x ? v : t)) }));
   // a new supplier / customer brings their address, GSTIN and email
@@ -1138,7 +1151,7 @@ function PoForm({ o, onClose, onSave, onPreview }) {
           <Field label="IND No. (Indent)"><input value={f.indentNo} onChange={(e) => set('indentNo', e.target.value)} /></Field>
           <Field label="IND Date"><input type="date" value={f.indentDate} onChange={(e) => set('indentDate', e.target.value)} /></Field>
           <Field label="Department" hint={depts.length ? '' : 'Add departments in Master → Departments'}>
-            <Select value={f.department} onChange={(e) => set('department', e.target.value)}>
+            <Select value={f.department} onChange={(e) => pickDept(e.target.value)}>
               <option value="">Select department</option>
               {f.department && !depts.includes(f.department) && <option value={f.department}>{f.department}</option>}
               {depts.map((d) => <option key={d} value={d}>{d}</option>)}
@@ -1147,7 +1160,13 @@ function PoForm({ o, onClose, onSave, onPreview }) {
           <Field label="RFQ No."><input value={f.rfqNo} onChange={(e) => set('rfqNo', e.target.value)} /></Field>
           <Field label="Quotation No."><input value={f.quotationNo} onChange={(e) => set('quotationNo', e.target.value)} /></Field>
           <Field label="Quotation Date"><input type="date" value={f.quotationDate} onChange={(e) => set('quotationDate', e.target.value)} /></Field>
-          <Field label="Contact (our side)"><input value={f.contact} onChange={(e) => set('contact', e.target.value)} placeholder="Name - mobile" /></Field>
+          <Field label="Contact (our side)" hint={!f.department ? 'Select the Department first' : contacts.length ? '' : 'No user in this department'}>
+            <Select value={f.contact} onChange={(e) => set('contact', e.target.value)}>
+              <option value="">Select contact</option>
+              {f.contact && !contacts.includes(f.contact) && <option value={f.contact}>{f.contact}</option>}
+              {contacts.map((c) => <option key={c} value={c}>{c}</option>)}
+            </Select>
+          </Field>
         </div>
       </Sec>
       <Sec icon="vendors" title="Commercial details & addresses" sub="Our GSTIN / PAN, billing and shipping address">

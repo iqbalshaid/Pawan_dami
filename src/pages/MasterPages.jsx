@@ -486,6 +486,13 @@ export function PoFormatPage() {
   const termsChanged = JSON.stringify(cleanTerms(terms)) !== JSON.stringify(cleanTerms(savedTerms));
   // an older format has its terms written into the template – it cannot show edited terms
   const termsInTemplate = html.includes('{{#term_groups}}');
+  // "Change text on the format": [{ from, to }], saved with the format
+  const savedFixes = Array.isArray(cur?.fixes) ? cur.fixes : [];
+  const [fixes, setFixes] = useState(savedFixes);
+  useEffect(() => { if (!draft) setFixes(savedFixes); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [cur?.time, draft]);
+  const cleanFixes = (l) => l.map((x) => ({ from: x.from.trim(), to: x.to.trim() })).filter((x) => x.from);
+  const fixesChanged = JSON.stringify(cleanFixes(fixes)) !== JSON.stringify(cleanFixes(savedFixes));
+  const setFix = (i, k, v) => setFixes((l) => l.map((x, n) => (n === i ? { ...x, [k]: v } : x)));
   // "Logo and header" panel (settings.poDesign) – changes show in the preview at once, kept with "Save"
   const savedDesign = { ...DESIGN_DEFAULT, ...(state.settings?.poDesign || {}) };
   const [design, setDesign] = useState(savedDesign);
@@ -552,13 +559,6 @@ export function PoFormatPage() {
     saveSettings({ poFormat: { ...all, [sub]: { html: draft.html, terms: cleanTerms(terms), fixes: cleanFixes(fixes), file: draft.file, source: keep, time: new Date().toISOString(), by: user.name } } });
     setDraft(null);
   };
-  // "Change text on the format": [{ from, to }], saved with the format
-  const savedFixes = Array.isArray(cur?.fixes) ? cur.fixes : [];
-  const [fixes, setFixes] = useState(savedFixes);
-  useEffect(() => { if (!draft) setFixes(savedFixes); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [cur?.time, draft]);
-  const cleanFixes = (l) => l.map((x) => ({ from: x.from.trim(), to: x.to.trim() })).filter((x) => x.from);
-  const fixesChanged = JSON.stringify(cleanFixes(fixes)) !== JSON.stringify(cleanFixes(savedFixes));
-  const setFix = (i, k, v) => setFixes((l) => l.map((x, n) => (n === i ? { ...x, [k]: v } : x)));
   const saveFixes = () => saveSettings({ poFormat: { ...all, [sub]: { ...cur, fixes: cleanFixes(fixes), time: new Date().toISOString(), by: user.name } } });
   const saveTerms = () => saveSettings({ poFormat: { ...all, [sub]: { ...cur, terms: cleanTerms(terms), time: new Date().toISOString(), by: user.name } } });
   const remove = () => confirm(`Remove your ${sub} PO format? POs will use the built-in format again.`) && saveSettings({ poFormat: { ...all, [sub]: null } });

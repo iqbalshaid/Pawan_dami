@@ -1,7 +1,7 @@
 // Purchase Order as a PDF (A4) – the document that is sent to the vendor. (Sales has no PO.)
 // Layout: logo + company → title band → party / order details → our details, billing, shipping → items → totals
 // → extra Terms & Conditions added on this PO → signatures. (An uploaded PO format carries the company's own terms itself.)
-import { termsText, unitOf } from '../data.js';
+import { deptNameOf, termsText, unitOf } from '../data.js';
 
 // jsPDF's built-in fonts are Latin-1 only
 const t = (v) => String(v ?? '').replace(/₹/g, 'Rs. ').replace(/[–—]/g, '-').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[^\x00-\xFF]/g, '');
@@ -338,6 +338,8 @@ export async function poData(o, state) {
   const co = companyOf(settings, o.po);
   const ct = contactOfPo(o); // the user who made the PO (contact person)
   const own = companyContactOf(o, settings); // company email / mobile (Super Admin)
+  // the PO's department (PO form → Department); an order keeps the department's id, the PO its name
+  const dept = (o.po?.department ?? deptNameOf(state.departments, o.dept)) || '';
   const po = o.po || {};
   const has = (k) => po[k] !== undefined && po[k] !== null;
   const partyName = po.supplier || o.vendor || '';
@@ -358,14 +360,14 @@ export async function poData(o, state) {
     company_name: co.name, company_address: co.address, company_gstin: co.gstin, company_pan: co.pan,
     company_email: own.email || co.email || '', company_whatsapp: own.whatsapp, company_phone: own.whatsapp, company_mobile: own.whatsapp,
     logo: (await logoOf(settings)) || '',
-    sign_team: 'Purchase', // the team that issues the PO (signature blocks)
+    sign_team: dept || 'Purchase', // the department chosen on the PO (signature blocks), e.g. "Dispatch & Logistics"
     our_contact: has('contact') ? po.contact : [po.by || o.by, ct.whatsapp].filter(Boolean).join(' - '),
     title: 'PURCHASE ORDER',
     po_no: po.no || '', po_date: dmy(po.date || po.time || o.date), order_no: o.no || '', order_date: dmy(o.date),
     indent_no: (has('indentNo') ? po.indentNo : o.no) || '', indent_date: dmy(has('indentDate') ? po.indentDate : o.date),
     rfq_no: po.rfqNo || '', quotation_no: po.quotationNo || '', quotation_date: po.quotationDate ? dmy(po.quotationDate) : '',
     delivery_date: delivery ? dmy(delivery) : '', freight_terms: ft ? termsText(sub, ft) : '',
-    payment_terms: (has('paymentTerms') ? po.paymentTerms : o.paymentTerms) || '', department: (has('department') ? po.department : o.dept) || '', customer_ref: '',
+    payment_terms: (has('paymentTerms') ? po.paymentTerms : o.paymentTerms) || '', department: dept, customer_ref: '',
     party_name: partyName, party_address: partyAddr, party_gstin: partyGst, party_phone: (has('phone') ? po.phone : v.mobile) || '', party_email: (has('email') ? po.email : v.email) || '',
     party_contact: v.contactName || '', bill_to: billTo, ship_to: shipTo,
     items: lines.map((l, i) => ({
