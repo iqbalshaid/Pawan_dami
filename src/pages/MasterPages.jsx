@@ -447,14 +447,13 @@ export function ShiftModal({ shift, list, onClose, onSave }) {
   );
 }
 
-/* ═══════════ Terms & Conditions: one list for Sales, one for Purchase – printed on the PO PDF.
-   Kept in the app settings (settings.poTerms = { sales: [{ id, text }], purchase: [...] }). When a PO is generated it takes a
+/* ═══════════ Terms & Conditions: printed on the Purchase PO PDF (Sales has no PO).
+   Kept in the app settings (settings.poTerms = { purchase: [{ id, text }] }). When a PO is generated it takes a
    copy of its list (more terms can be added on that PO with "Add Term"), so editing here never changes a PO already made. ═══════════ */
-const SUB_TABS = [['sales', 'Sales'], ['purchase', 'Purchase']];
 
 export function TermsPage() {
   const { state, saveSettings } = useStore();
-  const [sub, setSub] = useState('purchase');
+  const sub = 'purchase';
   const [edit, setEdit] = useState(null); // 'new' | term id
   const all = state.settings?.poTerms || {};
   const list = all[sub] || [];
@@ -466,10 +465,9 @@ export function TermsPage() {
     <>
       <PageHead
         title="Master · Terms & Conditions"
-        sub="Terms printed on the PO PDF – a separate list for Sales and for Purchase. A new PO takes this list; more terms can be added on the PO itself with “Add Term”."
+        sub="Terms printed on the Purchase PO PDF. A new PO takes this list; more terms can be added on the PO itself with “Add Term”."
         right={<button className="btn primary" onClick={() => setEdit('new')}><Ico name="add" />Add Term</button>}
       />
-      <Tabs value={sub} onChange={setSub} tabs={SUB_TABS.map(([k, l]) => ({ key: k, label: l, count: (all[k] || []).length }))} />
       <div className="card">
         <DataTable
           rows={rows} empty={`No ${sub} terms yet.`}
@@ -486,7 +484,7 @@ export function TermsPage() {
           ]}
         />
       </div>
-      {edit && <TermModal term={edit === 'new' ? null : list.find((x) => x.id === edit)} label={sub === 'sales' ? 'Sales' : 'Purchase'} onClose={() => setEdit(null)} onSave={save} />}
+      {edit && <TermModal term={edit === 'new' ? null : list.find((x) => x.id === edit)} label="Purchase" onClose={() => setEdit(null)} onSave={save} />}
     </>
   );
 }
@@ -507,59 +505,15 @@ export function TermModal({ term, label, onClose, onSave, title }) {
   );
 }
 
-/* ═══════════ Email & WhatsApp: our own email and WhatsApp number for Sales and for Purchase – printed on the PO PDF
-   header, and the email gets a copy (CC) of every PO mail. Kept in the app settings (settings.poContacts). ═══════════ */
-export function ContactsPage() {
-  const { state, saveSettings } = useStore();
-  const saved = state.settings?.poContacts || {};
-  const blank = { contactName: '', email: '', whatsapp: '' };
-  const [f, setF] = useState({ sales: { ...blank, ...saved.sales }, purchase: { ...blank, ...saved.purchase } });
-  const [done, setDone] = useState(false);
-  const set = (sub, k, v) => { setDone(false); setF((s) => ({ ...s, [sub]: { ...s[sub], [k]: v } })); };
-  const err = (x) => ({
-    email: x.email && !EMAIL_RE.test(x.email.trim()) ? 'Enter a valid email' : '',
-    whatsapp: x.whatsapp && !/^\+?\d{10,13}$/.test(x.whatsapp.replace(/[\s-]/g, '')) ? '10-digit number (or with country code)' : '',
-  });
-  const bad = SUB_TABS.flatMap(([k]) => Object.values(err(f[k]))).some(Boolean);
-  const save = () => {
-    const clean = (x) => ({ contactName: x.contactName.trim(), email: x.email.trim(), whatsapp: x.whatsapp.replace(/[\s-]/g, '') });
-    saveSettings({ poContacts: { sales: clean(f.sales), purchase: clean(f.purchase) } });
-    setDone(true);
-  };
-  return (
-    <>
-      <PageHead
-        title="Master · Email & WhatsApp"
-        sub="Our email and WhatsApp number for Sales and for Purchase. They are printed on the PO PDF, and the email is put in CC when a PO is mailed."
-        right={<button className="btn primary" disabled={bad} onClick={save}><Ico name="approve" />Save</button>}
-      />
-      {done && <div className="alert ok">Saved.</div>}
-      {SUB_TABS.map(([k, l]) => {
-        const e = err(f[k]);
-        return (
-          <div className="card" key={k}>
-            <h4 style={{ marginTop: 0 }}>{l}</h4>
-            <div className="form-grid">
-              <Field label="Contact person"><input value={f[k].contactName} onChange={(x) => set(k, 'contactName', x.target.value)} placeholder={`${l} desk`} /></Field>
-              <Field label="Email" hint={e.email}><input type="email" value={f[k].email} onChange={(x) => set(k, 'email', x.target.value)} placeholder={`${k}@company.com`} /></Field>
-              <Field label="WhatsApp number" hint={e.whatsapp}><input inputMode="tel" value={f[k].whatsapp} onChange={(x) => set(k, 'whatsapp', x.target.value)} placeholder="10-digit mobile" /></Field>
-            </div>
-          </div>
-        );
-      })}
-    </>
-  );
-}
-
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const readDataUrl = (file) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(new Error('Could not read the file')); r.readAsDataURL(file); });
 
-/* ═══════════ PO Format: upload your own Sales / Purchase PO (PDF or photo). The AI turns it once into a template
-   (settings.poFormat = { sales: { html, file, time, by }, purchase: {...} }); every PO is then filled into it.
+/* ═══════════ PO Format: upload your own Purchase PO (PDF or photo). The AI turns it once into a template
+   (settings.poFormat = { purchase: { html, file, time, by } }); every PO is then filled into it.
    Company details printed on every PO: name, address, GST, PAN, email (settings.company). ═══════════ */
 export function PoFormatPage() {
   const { state, saveSettings, user } = useStore();
-  const [sub, setSub] = useState('purchase');
+  const sub = 'purchase';
   const all = state.settings?.poFormat || {};
   const cur = all[sub]?.html ? all[sub] : null;
   const [draft, setDraft] = useState(null); // { html, file } – made by AI, not saved yet
@@ -596,15 +550,14 @@ export function PoFormatPage() {
   };
   const save = () => { saveSettings({ poFormat: { ...all, [sub]: { html: draft.html, file: draft.file, time: new Date().toISOString(), by: user.name } } }); setDraft(null); };
   const remove = () => confirm(`Remove your ${sub} PO format? POs will use the built-in format again.`) && saveSettings({ poFormat: { ...all, [sub]: null } });
-  const label = sub === 'sales' ? 'Sales' : 'Purchase';
+  const label = 'Purchase';
   return (
     <>
       <PageHead
         title="Master · PO Format"
-        sub="Upload your own Sales / Purchase PO (PDF or photo). AI copies its layout once; every PO is then made in that format with the order's data. Without an upload the built-in format is used."
+        sub="Upload your own Purchase PO (PDF or photo). AI copies its layout once; every PO is then made in that format with the order's data. Without an upload the built-in format is used."
       />
       <CompanyCard />
-      <Tabs value={sub} onChange={(k) => { setSub(k); setDraft(null); setErr(''); }} tabs={SUB_TABS.map(([k, l]) => ({ key: k, label: l, count: all[k]?.html ? 1 : 0 }))} />
       <div className="card">
         <div className="toolbar" style={{ alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <div style={{ flex: 1, minWidth: 220 }}>

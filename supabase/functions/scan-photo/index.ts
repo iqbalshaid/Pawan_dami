@@ -4,8 +4,9 @@
 // and is kept only in the `app_secrets` table (no browser can read it – only this function, with the service role).
 //
 // Setup:   1) run supabase/ai_scan.sql once in the SQL editor
-//          2) Edge Functions → Deploy a new function → name "scan-photo" → paste this file
-//             or: npx supabase functions deploy scan-photo --project-ref <your-project-ref>
+//          2) Edge Functions → Deploy a new function → paste this file. It is deployed under the name "smart-action"
+//             (src/lib/aiScan.js calls that name) – or: npx supabase functions deploy scan-photo --project-ref <ref>
+//             and then change the name in src/lib/aiScan.js to "scan-photo".
 // SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase automatically.
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 
@@ -61,7 +62,7 @@ Deno.serve(async (req) => {
       const block = f[1] === 'application/pdf'
         ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: f[2] } }
         : { type: 'image', source: { type: 'base64', media_type: f[1], data: f[2] } };
-      const kind = body.sub === 'sales' ? 'Sales Order (sent to a customer)' : 'Purchase Order (sent to a supplier)';
+      const kind = 'Purchase Order (sent to a supplier)'; // only Purchase has a PO
       const prompt = [
         `This is a sample ${kind} of a company. Recreate its LAYOUT and STYLE as one HTML template that our software fills for every new order.`,
         '',

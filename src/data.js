@@ -13,9 +13,10 @@ export const SUBSYSTEMS = [
 //   Advice → Verification → First Weighment → Unloading → Final Weighment → Material Receipt (GRN) → Gate-Out
 // `only` limits a module to one subsystem.
 export const MODULES = [
-  // Paperwork that comes BEFORE a truck: Sales Order (customer) / Purchase Indent (department → approval → PO).
+  // Paperwork that comes BEFORE a truck: Sales Order (customer) / Purchase Order (vendor → Create PO → verification).
+  // Create PO is Purchase only – a Sales Order goes straight to Order Verification (no PO on the sales side).
   { key: 'order', label: 'Sales Order / Purchase Order', actions: ['view', 'create'] },
-  { key: 'po', label: 'Purchase Order / Create PO', actions: ['view', 'action'] },
+  { key: 'po', label: 'Create PO', actions: ['view', 'action'], only: 'purchase' },
   { key: 'orderapproval', label: 'Order Verification', actions: ['view', 'action'] },
   { key: 'inventory', label: 'Advice', actions: ['view', 'create', 'action'] },
   { key: 'arrival', label: 'Vehicle Arrival', actions: ['view', 'action'] },
@@ -49,7 +50,6 @@ export const MENU_PAGES = [
   { key: 'paymentTerms', label: 'Payment Terms', group: 'Master', path: '/master/payment-terms', icon: 'payterms' },
   { key: 'poTerms', label: 'Terms & Conditions', group: 'Master', path: '/master/terms', icon: 'terms' },
   { key: 'poFormat', label: 'PO Format', group: 'Master', path: '/master/po-format', icon: 'pdf' },
-  { key: 'poContacts', label: 'Email & WhatsApp', group: 'Master', path: '/master/email-whatsapp', icon: 'contacts' },
   { key: 'uom', label: 'UOM', group: 'Master', path: '/master/uom', icon: 'uom' },
   { key: 'departments', label: 'Departments', group: 'Master', path: '/master/departments', icon: 'departments' },
   { key: 'shifts', label: 'Company Shifts', group: 'Master', path: '/master/shifts', icon: 'shifts' },
@@ -571,9 +571,10 @@ export function pendingFrom(sub, orders, advices) {
 
 
 // Sidebar badges of the Order pages, worked out from the orders themselves (so they change at once when an order moves on).
-// po = orders whose PO is not generated or not sent yet · orderapproval (Order Verification) = orders not verified yet.
-export const poSentOf = (o) => !!o.po && (!!o.po.sentAt || (o.type === 'purchase' && o.status === 'po')); // old indent POs were already sent
+// po (Purchase only) = orders whose PO is not generated or not sent yet · orderapproval (Order Verification) = orders not verified yet.
+export const poSentOf = (o) => !!o.po && (!!o.po.sentAt || o.status === 'po'); // old indent POs were already sent
 export const orderCounts = (orders = [], sub) => {
   const mine = orders.filter((o) => o.type === sub && (sub === 'purchase' ? (o.vendor || o.po) && !isRejected(o) : soApproved(o)));
-  return { po: mine.filter((o) => !poSentOf(o)).length, orderapproval: mine.filter((o) => !o.verified).length };
+  const verify = { orderapproval: mine.filter((o) => !o.verified).length };
+  return sub === 'purchase' ? { po: mine.filter((o) => !poSentOf(o)).length, ...verify } : verify;
 };

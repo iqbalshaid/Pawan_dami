@@ -7,7 +7,7 @@ import Combo from '../components/Combo.jsx';
 import PartyCard from '../components/PartyCard.jsx';
 import SendDoc, { SendIcons } from '../components/SendDoc.jsx';
 import { TermModal, UomModal, VendorModal } from './MasterPages.jsx';
-import { companyOf, contactOf, masterTerms, poPdfBlob, productOf, saveBlob, termsOfPo } from '../lib/poPdf.js';
+import { companyOf, masterTerms, poPdfBlob, productOf, saveBlob, termsOfPo } from '../lib/poPdf.js';
 import { waNumber } from '../components/SendDoc.jsx';
 import { ItemModal } from './ItemMaster.jsx';
 import { autoRocketColumns, parseAutoRocket } from '../lib/autorocket.js';
@@ -19,7 +19,7 @@ import { ExportButtons, ImportButtons, ImportMsg } from '../components/DataIO.js
 import { importMessage } from '../components/importRows.js';
 import Select from '../components/Select.jsx';
 
-// Sales → Sales Order (customer order, single page). Purchase → Indent → Approval → PO (three pages, below).
+// Sales → Sales Order (customer order) → Order Verification; no PO on the sales side. Purchase → Purchase Order → Create PO → Order Verification.
 // When creating an advice, party / items / rate can be filled from these records.
 export const OrderPage = ({ sub }) => (sub === 'purchase' ? <PurchaseOrderPage /> : <SalesOrderPage />);
 
@@ -637,7 +637,7 @@ function SalesOrderForm({ onClose, order }) {
 
   return (
     <Modal className="so-modal" title={order ? `Edit Sales Order – ${order.no}` : 'Create New Order'} wide onClose={onClose}
-      sub={order ? 'Change the order details and save.' : 'Fill in the details to create a new sales order. The SO number is generated on save. Next: Create PO, then Order Verification.'}
+      sub={order ? 'Change the order details and save.' : 'Fill in the details to create a new sales order. The SO number is generated on save. Next: Order Verification.'}
       footer={<ModalFooter onClose={onClose} onSave={save} disabled={!valid} label={order ? 'Save Changes' : 'Save Sales Order'} />}>
       <Step n={1} title="Order Details" />
       <div className="form-grid g3">
@@ -708,7 +708,8 @@ export const IndentApprovalPage = () => (
     ]}
   />
 );
-export const PoPage = ({ sub }) => <CreatePoQueue sub={sub} />;
+// Create PO is Purchase only (the Sales menu has no Create PO page).
+export const PoPage = () => <CreatePoQueue />;
 
 // ─────────────────────────────── Purchase Order (no indent) ───────────────────────────────
 const fyOf = () => { const d = new Date(), y = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1; return `${String(y).slice(-2)}-${String(y + 1).slice(-2)}`; };
@@ -885,26 +886,21 @@ function PurchaseVerifyPage() {
 }
 
 
-// ─────────────────────────────── Create PO (Sales + Purchase) ───────────────────────────────
+// ─────────────────────────────── Create PO (Purchase only – Sales has no PO) ───────────────────────────────
 // PO Pending → (Generate PO) → PO Sending Pending → (WhatsApp / Email pressed) → PO Created. The PO counts as created only once it is sent.
-const poSent = (o) => !!o.po && (!!o.po.sentAt || (o.type === 'purchase' && o.status === 'po')); // old indent POs were already in use
-const soPoText = (o, state) => [
-  `PO ${o.po.no} (Sales Order ${o.no})`, `Customer: ${o.party}`, `Date: ${fmtDate(o.date)}`, '', 'Items:',
-  ...o.items.map((i) => `• ${i.desc}${i.size ? ` ${i.size}` : ''} – ${i.qty} ${i.uom || unitOf(state.items, i)}`),
-  '', `Freight: ${termsText('sales', o.freightTerms)}`, '', 'Thank you.', 'Pawan Putra Tubes',
-].join(String.fromCharCode(10));
+const poSent = (o) => !!o.po && (!!o.po.sentAt || o.status === 'po'); // old indent POs were already in use
 
-function CreatePoQueue({ sub }) {
+function CreatePoQueue() {
   const { state, can, updateOrder, user } = useStore();
-  const buy = sub === 'purchase';
+  const sub = 'purchase';
   const [tabKey, setTabKey] = useState('pending');
   const [view, setView] = useState(null);
   const [preview, setPreview] = useState(null); // order id whose PO PDF is open
   const [form, setForm] = useState(null); // order id whose Generate / Edit PO form is open
   const [draft, setDraft] = useState(null); // unsaved PO from the form, shown in the preview
-  const partyOf = (o) => (buy ? vendorOf(o) : o.party);
-  const vtype = buy ? 'Purchase' : 'Sales';
-  const all = state.orders.filter((o) => o.type === sub && !isRejected(o) && (buy ? vendorOf(o) : soApproved(o)));
+  const partyOf = vendorOf;
+  const vtype = 'Purchase';
+  const all = state.orders.filter((o) => o.type === sub && !isRejected(o) && vendorOf(o));
   const tabs = [
     { key: 'pending', label: 'PO Pending', match: (o) => !o.po },
     { key: 'sending', label: 'PO Sending Pending', match: (o) => !!o.po && !poSent(o) },
@@ -916,14 +912,15 @@ function CreatePoQueue({ sub }) {
   const pv = preview && state.orders.find((o) => o.id === preview);
   const fo = form && state.orders.find((o) => o.id === form);
   const canAct = can(sub, 'po', 'action');
-  const text = (o) => `${buy ? poText({ ...o, po: { ...o.po, supplier: partyOf(o) } }, state) : soPoText(o, state)}
+  const text = (o) => `${poText({ ...o, po: { ...o.po, supplier: partyOf(o) } }, state)}
 
 (PO PDF attached)`;
-  const subject = (o) => (buy ? `Purchase Order ${o.po.no}` : `PO ${o.po.no} – Sales Order ${o.no}`);
+  const subject = (o) => `Purchase Order ${o.po.no}`;
   // step 1: Generate PO opens the form (filled from the order); Save keeps it in "PO Sending Pending"
   // step 2: sending (WhatsApp / Email pressed, or "Save And Send") completes the PO
   const savePo = (o, patch, andSend) => {
-    const po = { ...patch.po, by: patch.po.by || user.name };
+    // the PO carries the email / mobile of the user who made it (their profile) – printed on the PDF
+    const po = { ...patch.po, by: patch.po.by || user.name, byEmail: patch.po.byEmail || user.email || '', byMobile: patch.po.byMobile || user.mobile || '' };
     const next = { ...o, ...patch, po };
     if (!andSend) return updateOrder(o.id, { ...patch, po });
     const v = (state.vendors || []).find((x) => x.type === vtype && x.name.trim().toLowerCase() === po.supplier.trim().toLowerCase());
@@ -944,16 +941,16 @@ function CreatePoQueue({ sub }) {
       a.click();
     }
     poPdfBlob(next, state).then(({ blob, filename }) => saveBlob(blob, filename));
-    updateOrder(o.id, { ...patch, ...(buy ? { status: 'po' } : {}), po: { ...po, sentAt: nowISO(), sentVia: via, sentBy: user.name } });
+    updateOrder(o.id, { ...patch, status: 'po', po: { ...po, sentAt: nowISO(), sentVia: via, sentBy: user.name } });
   };
-  // the PO PDF (for the send buttons: it downloads while WhatsApp / mail opens) and our email from Master → Email & WhatsApp (CC)
+  // the PO PDF (for the send buttons: it downloads while WhatsApp / mail opens); the logged-in user's own email gets a copy (CC)
   const attach = (o) => () => poPdfBlob(o, state);
-  const cc = contactOf(state.settings, sub).email || '';
+  const cc = user.email || '';
   const send = (o) => <SendIcons name={partyOf(o)} type={vtype} subject={subject(o)} text={text(o)} onSent={(via) => sent(o, via)} attach={attach(o)} cc={cc} />;
   // step 2: sending (WhatsApp / Email pressed) completes the PO
-  const sent = (o, via) => { if (!poSent(o)) updateOrder(o.id, { ...(buy ? { status: 'po' } : {}), po: { ...o.po, sentAt: nowISO(), sentVia: via, sentBy: user.name } }); };
+  const sent = (o, via) => { if (!poSent(o)) updateOrder(o.id, { status: 'po', po: { ...o.po, sentAt: nowISO(), sentVia: via, sentBy: user.name } }); };
   const cols = [
-    ['Order No.', noCell], ['PO No.', (o) => o.po?.no || <span className="muted">—</span>], [buy ? 'Vendor' : 'Customer', partyOf],
+    ['Order No.', noCell], ['PO No.', (o) => o.po?.no || <span className="muted">—</span>], ['Vendor', partyOf],
     ['Material', namesText, 'clip'], ['Size', sizesText, 'clip'], ['Qty', (o) => `${qtyOf(o)}`],
     ...(tabKey === 'done' ? [['Sent', (o) => (o.po?.sentAt ? <>{fmtDT(o.po.sentAt)}<div className="muted">{o.po.sentVia === 'both' ? 'WhatsApp + Email' : o.po.sentVia === 'email' ? 'Email' : o.po.sentVia === 'whatsapp' ? 'WhatsApp' : o.po.sentVia === 'share' ? 'Shared PDF' : ''}</div></> : '—')]] : []),
     ['', (o) => (
@@ -969,8 +966,8 @@ function CreatePoQueue({ sub }) {
   return (
     <>
       <PageHead
-        title={`${buy ? 'Purchase' : 'Sales'} · Create PO`}
-        sub={`Generate the PO of an order, then send it to the ${buy ? 'vendor' : 'customer'} with the WhatsApp or Email button. The PO is created only after it is sent.`}
+        title="Purchase · Create PO"
+        sub="Generate the PO of an order, then send it to the vendor with the WhatsApp or Email button. The PO is created only after it is sent."
       />
       <Tabs value={tabKey} onChange={setTabKey} tabs={tabs.map((t) => ({ ...t, count: all.filter(t.match).length }))} />
       <div className="card"><DataTable rows={rows} empty="No orders found." columns={cols} /></div>
@@ -984,9 +981,9 @@ function CreatePoQueue({ sub }) {
           </table>
         </Modal>
       )}
-      {fo && <PoForm o={fo} sub={sub} onClose={() => setForm(null)} onSave={(patch, andSend) => savePo(fo, patch, andSend)} onPreview={setDraft} />}
-      {draft && <PoPreview o={draft} sub={sub} onClose={() => setDraft(null)} />}
-      {pv?.po && <PoPreview o={pv} sub={sub} canEdit={canAct && !poSent(pv)} send={canAct && !poSent(pv) ? send(pv) : null} onClose={() => setPreview(null)} />}
+      {fo && <PoForm o={fo} onClose={() => setForm(null)} onSave={(patch, andSend) => savePo(fo, patch, andSend)} onPreview={setDraft} />}
+      {draft && <PoPreview o={draft} onClose={() => setDraft(null)} />}
+      {pv?.po && <PoPreview o={pv} canEdit={canAct && !poSent(pv)} send={canAct && !poSent(pv) ? send(pv) : null} onClose={() => setPreview(null)} />}
     </>
   );
 }
@@ -1006,33 +1003,32 @@ const Sec = ({ icon, title, sub: s, right, children }) => (
 /**
  * Generate PO / Edit PO form. Everything is filled from the order (party details from Master → Vendors, terms from
  * Master → Terms & Conditions, rate / GST from Master → Products) and can be changed before saving.
- * onSave(patch, andSend) – patch = { items, po }.
+ * onSave(patch, andSend) – patch = { items, po } plus the order fields it changes.
  */
-function PoForm({ o, sub, onClose, onSave, onPreview }) {
+function PoForm({ o, onClose, onSave, onPreview }) {
   const { state } = useStore();
-  const buy = sub === 'purchase';
-  const who = buy ? 'Supplier' : 'Customer';
-  const vtype = buy ? 'Purchase' : 'Sales';
+  const who = 'Supplier';
+  const vtype = 'Purchase';
   const vendors = (state.vendors || []).filter((v) => v.type === vtype);
   const findV = (n) => vendors.find((v) => v.name.trim().toLowerCase() === String(n || '').trim().toLowerCase());
   const addrOf = (v) => (v ? [v.address, v.district, v.state].filter(Boolean).join(', ') : '');
   const init = () => {
     const p = o.po || {};
-    const party = p.supplier || (buy ? vendorOf(o) : o.party) || '';
+    const party = p.supplier || vendorOf(o) || '';
     const v = findV(party);
     const co = companyOf(state.settings);
     const pick = (k, auto) => (p[k] !== undefined && p[k] !== null ? p[k] : auto || '');
     return {
-      no: p.no || nextPoNo(state.orders || [], buy ? 'PO' : 'SPO'),
+      no: p.no || nextPoNo(state.orders || [], 'PO'),
       date: p.date || String(p.time || '').slice(0, 10) || today(),
       supplier: party,
       address: pick('address', addrOf(v)),
-      gstin: pick('gstin', buy ? v?.gst : o.billingInfo?.gst || v?.gst),
+      gstin: pick('gstin', v?.gst),
       email: pick('email', v?.email),
       deliveryDate: pick('deliveryDate', o.deliveryDate || o.requiredBy),
-      billTo: pick('billTo', buy ? co.address : o.billingInfo?.address || addrOf(v)),
-      shipTo: pick('shipTo', buy ? co.address : o.shipTo || o.billingInfo?.address || addrOf(v)),
-      terms: Array.isArray(p.terms) ? p.terms : masterTerms(state.settings, sub),
+      billTo: pick('billTo', co.address),
+      shipTo: pick('shipTo', co.address),
+      terms: Array.isArray(p.terms) ? p.terms : masterTerms(state.settings, 'purchase'),
       items: o.items.map((i) => {
         const m = productOf(state.items, i);
         return { ...i, rate: i.rate || (o.items.length === 1 && p.rate) || m?.rate || '', gstPct: i.gstPct ?? m?.gstPct ?? '' };
@@ -1054,10 +1050,8 @@ function PoForm({ o, sub, onClose, onSave, onPreview }) {
   const valid = f.no.trim() && !dupNo && f.supplier.trim() && f.date && !badEmail && f.items.every((i) => Number(i.qty) > 0);
   const amount = f.items.reduce((s, i) => s + (Number(i.qty) || 0) * (Number(i.rate) || 0), 0);
   const tax = f.items.reduce((s, i) => s + ((Number(i.qty) || 0) * (Number(i.rate) || 0) * (Number(i.gstPct) || 0)) / 100, 0);
-  // what changes on the PO changes on the order too (party, delivery date, addresses, GSTIN, qty / rate)
-  const orderFields = () => (buy
-    ? { vendor: f.supplier.trim(), deliveryDate: f.deliveryDate, ...(o.requiredBy !== undefined ? { requiredBy: f.deliveryDate } : {}) }
-    : { party: f.supplier.trim(), deliveryDate: f.deliveryDate, shipTo: f.shipTo.trim(), billingInfo: { ...(o.billingInfo || {}), address: f.billTo.trim(), gst: f.gstin.trim().toUpperCase() } });
+  // what changes on the PO changes on the order too (vendor, delivery date, qty / rate)
+  const orderFields = () => ({ vendor: f.supplier.trim(), deliveryDate: f.deliveryDate, ...(o.requiredBy !== undefined ? { requiredBy: f.deliveryDate } : {}) });
   const patch = () => {
     const p = o.po || {};
     return {
@@ -1067,7 +1061,7 @@ function PoForm({ o, sub, onClose, onSave, onPreview }) {
         ...p, no: f.no.trim(), date: f.date, supplier: f.supplier.trim(), address: f.address.trim(), gstin: f.gstin.trim().toUpperCase(), email: f.email.trim(),
         deliveryDate: f.deliveryDate, billTo: f.billTo.trim(), shipTo: f.shipTo.trim(),
         terms: f.terms.map((t) => t.trim()).filter(Boolean), rate: Number(f.items[0]?.rate) || 0,
-        freightTerms: p.freightTerms || o.freightTerms || (buy ? 'for' : 'ex'), acName: p.acName || '', by: p.by || undefined, time: p.time || nowISO(),
+        freightTerms: p.freightTerms || o.freightTerms || 'for', acName: p.acName || '', by: p.by || undefined, time: p.time || nowISO(),
       },
     };
   };
@@ -1100,7 +1094,7 @@ function PoForm({ o, sub, onClose, onSave, onPreview }) {
             <b>Our Commercial Details</b>
             <div className="muted">GSTIN: <b>{co.gstin || '-'}</b></div>
             <div className="muted">PAN No.: <b>{co.pan || '-'}</b></div>
-            <small className="muted">Change in Master → Email &amp; WhatsApp</small>
+            <small className="muted">Change in Master → PO Format</small>
           </div>
           <div className="po-box"><b>Billing Address</b><textarea rows={3} value={f.billTo} onChange={(e) => set('billTo', e.target.value)} /></div>
           <div className="po-box"><b>Shipping Address</b><textarea rows={3} value={f.shipTo} onChange={(e) => set('shipTo', e.target.value)} /></div>
@@ -1143,7 +1137,7 @@ function PoForm({ o, sub, onClose, onSave, onPreview }) {
  * PO Preview: the PDF exactly as it is sent, with Download / Print / Send, and the PO's Terms & Conditions.
  * Until the PO is sent, terms can be added ("Add Term") or removed for this PO only – Master → Terms & Conditions stays as it is.
  */
-function PoPreview({ o, sub, canEdit, send, onClose }) {
+function PoPreview({ o, canEdit, send, onClose }) {
   const { state, updateOrder } = useStore();
   const [url, setUrl] = useState(null);
   const [err, setErr] = useState('');
@@ -1173,7 +1167,7 @@ function PoPreview({ o, sub, canEdit, send, onClose }) {
           {canEdit && <button className="btn sm" onClick={() => setAdding(true)}><Ico name="add" />Add Term</button>}
         </div>
         {terms.length === 0
-          ? <p className="muted">None. Add the usual ones in Master → Terms &amp; Conditions ({sub === 'sales' ? 'Sales' : 'Purchase'}){canEdit ? ', or add one for this PO.' : '.'}</p>
+          ? <p className="muted">None. Add the usual ones in Master → Terms &amp; Conditions{canEdit ? ', or add one for this PO.' : '.'}</p>
           : (
             <ol>
               {terms.map((t, i) => (

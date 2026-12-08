@@ -189,8 +189,7 @@ export function StoreProvider({ children }) {
         : sub === 'sales' && module === 'gateout' ? ['gateout', 'clearance']
         : module === 'arrival' ? ['arrival', 'gatein']
         : sub === 'purchase' && module === 'orderapproval' ? ['orderapproval', 'indentapproval']
-        : sub === 'purchase' && module === 'order' ? ['order', 'indent']
-        : sub === 'sales' && module === 'po' ? ['po', 'order'] : [module]; // Vehicle Arrival: whoever could do Gate-In keeps access
+        : sub === 'purchase' && module === 'order' ? ['order', 'indent'] : [module]; // Vehicle Arrival: whoever could do Gate-In keeps access
       return keys.some((key) => state.myAccess?.[`${sub}.${key}`]?.includes(action));
     },
     [user, state.myAccess]

@@ -1,4 +1,4 @@
-// PO as a PDF (A4) – the document that is sent to the vendor (Purchase) or customer (Sales).
+// Purchase Order as a PDF (A4) – the document that is sent to the vendor. (Sales has no PO.)
 // Layout: logo + company → title band → party / order details → our details, billing, shipping → items → totals
 // → Terms & Conditions (Master → Terms & Conditions, plus the ones added on this PO) → signatures.
 import { termsText, unitOf } from '../data.js';
@@ -31,12 +31,12 @@ export const interState = (co, v, theirGstin) => {
   if (/^\d\d$/.test(theirs)) return theirs !== ours;
   return !!v?.state && nm(v.state) !== nm(co.state || DEFAULT_COMPANY.state);
 };
-/** Master → Email & WhatsApp: { email, whatsapp, contactName } of 'sales' | 'purchase'. */
-export const contactOf = (settings, sub) => settings?.poContacts?.[sub] || {};
-/** Master → Terms & Conditions of 'sales' | 'purchase' (texts, in order). */
+/** Email + WhatsApp printed on the PO: those of the user who made it (from their profile, saved on the PO). */
+export const contactOfPo = (o) => ({ email: o.po?.byEmail || '', whatsapp: o.po?.byMobile || '' });
+/** Master → Terms & Conditions of 'purchase' (texts, in order). */
 export const masterTerms = (settings, sub) => (settings?.poTerms?.[sub] || []).map((x) => x.text).filter(Boolean);
 /** Terms printed on this PO: the PO's own list (copied from the Master when it was generated, plus added ones). */
-export const termsOfPo = (o, settings) => (Array.isArray(o.po?.terms) ? o.po.terms : masterTerms(settings, o.type));
+export const termsOfPo = (o, settings) => (Array.isArray(o.po?.terms) ? o.po.terms : masterTerms(settings, 'purchase'));
 
 // ── amount in words (Indian system) ──
 const ONES = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
@@ -90,13 +90,12 @@ const LINE = [200, 205, 215];
 export async function buildPoPdf(o, state) {
   const [{ jsPDF }, { autoTable }, logoData] = await Promise.all([import('jspdf'), import('jspdf-autotable'), logo()]);
   const settings = state.settings || {};
-  const sub = o.type === 'sales' ? 'sales' : 'purchase';
-  const buy = sub === 'purchase';
+  const sub = 'purchase';
   const co = companyOf(settings);
-  const ct = { ...contactOf(settings, sub) };
+  const ct = contactOfPo(o);
   ct.email = ct.email || co.email;
-  const partyName = buy ? (o.po?.supplier || o.vendor || '') : o.party;
-  const v = (state.vendors || []).find((x) => x.type === (buy ? 'Purchase' : 'Sales') && nm(x.name) === nm(partyName)) || {};
+  const partyName = o.po?.supplier || o.vendor || '';
+  const v = (state.vendors || []).find((x) => x.type === 'Purchase' && nm(x.name) === nm(partyName)) || {};
   // what was entered on the PO form wins over the Master / order values
   const po = o.po || {};
   const has = (k) => po[k] !== undefined && po[k] !== null;
@@ -130,7 +129,7 @@ export async function buildPoPdf(o, state) {
   doc.setFillColor(...BAND); doc.setDrawColor(...BLUE); doc.setLineWidth(1);
   doc.rect(M, y, CW, 26, 'F'); doc.line(M, y, W - M, y); doc.line(M, y + 26, W - M, y + 26);
   font(13, 'bold');
-  doc.text(buy ? 'PURCHASE ORDER' : 'SALES ORDER', W / 2, y + 17.5, { align: 'center' });
+  doc.text('PURCHASE ORDER', W / 2, y + 17.5, { align: 'center' });
   y += 38;
 
   // ── party / order details: two columns ──
@@ -149,19 +148,19 @@ export async function buildPoPdf(o, state) {
     return yy - top + 4;
   };
   const partyRows = [
-    ['Name', partyName], ['GSTIN', has('gstin') ? po.gstin : (!buy && o.billingInfo?.gst) || v.gst],
+    ['Name', partyName], ['GSTIN', has('gstin') ? po.gstin : v.gst],
     ['Phone', [v.mobile, v.contactName && `(${v.contactName})`].filter(Boolean).join(' ')], ['Email', has('email') ? po.email : v.email], ['Address', partyAddr],
   ];
   const orderRows = [
     ['PO Number', o.po?.no], ['PO Date', dmy(po.date || po.time || o.date)],
-    [buy ? 'Order No.' : 'Sales Order No.', o.no], ['Order Date', dmy(o.date)],
+    ['Order No.', o.no], ['Order Date', dmy(o.date)],
     ['Freight Terms', o.po?.freightTerms || o.freightTerms ? termsText(sub, o.po?.freightTerms || o.freightTerms) : '-'],
-    ...(buy ? [['Department', o.dept]] : [['Customer PO / Ref', o.custRef]]),
+    ['Department', o.dept],
     ['Delivery Date', (has('deliveryDate') ? po.deliveryDate : o.deliveryDate || o.requiredBy) ? dmy(has('deliveryDate') ? po.deliveryDate : o.deliveryDate || o.requiredBy) : '-'],
   ];
   // measure first (draw into a throwaway pass is not possible) – estimate heights by drawing, then the box
   const top = y;
-  const h1 = kvRows(M, top, half, buy ? 'SUPPLIER DETAILS' : 'CUSTOMER DETAILS', partyRows);
+  const h1 = kvRows(M, top, half, 'SUPPLIER DETAILS', partyRows);
   const h2 = kvRows(M + half, top, half, 'ORDER DETAILS', orderRows);
   const hh = Math.max(h1, h2);
   box(M, top, half, hh); box(M + half, top, half, hh);
@@ -169,8 +168,8 @@ export async function buildPoPdf(o, state) {
 
   // ── our details / billing / shipping ──
   const third = CW / 3;
-  const billTo = has('billTo') ? po.billTo : buy ? co.address : (o.billingInfo?.address || partyAddr);
-  const shipTo = has('shipTo') ? po.shipTo : buy ? co.address : (o.shipTo || billTo);
+  const billTo = has('billTo') ? po.billTo : co.address;
+  const shipTo = has('shipTo') ? po.shipTo : co.address;
   const cell = (x, title, lines) => {
     font(8, 'bold', BLUE); doc.text(title, x + 8, y + 14);
     let yy = y + 27;
@@ -182,8 +181,8 @@ export async function buildPoPdf(o, state) {
   };
   const h3 = Math.max(
     cell(M, 'OUR COMMERCIAL DETAILS', [['GSTIN', co.gstin || 'N/A'], ['PAN', co.pan || 'N/A']]),
-    cell(M + third, 'BILLING ADDRESS', [buy ? co.name : (o.billingInfo?.party || partyName), billTo]),
-    cell(M + third * 2, 'SHIPPING ADDRESS', [buy ? co.name : partyName, shipTo]),
+    cell(M + third, 'BILLING ADDRESS', [co.name, billTo]),
+    cell(M + third * 2, 'SHIPPING ADDRESS', [co.name, shipTo]),
     44,
   );
   [0, 1, 2].forEach((i) => box(M + third * i, y, third, h3));
@@ -289,28 +288,27 @@ export async function buildPoPdf(o, state) {
   return doc;
 }
 
-export const poFileName = (o) => `${o.type === 'sales' ? 'SalesOrder' : 'PO'}-${String(o.po?.no || o.no || '').replace(/[^\w.-]+/g, '_')}.pdf`;
+export const poFileName = (o) => `PO-${String(o.po?.no || o.no || '').replace(/[^\w.-]+/g, '_')}.pdf`;
 
 // ═══ Own PO format (Master → PO Format): an HTML template made once by AI from the uploaded PO, filled here for every PO ═══
 
-/** The uploaded format of 'sales' | 'purchase' ({ html, file, time, by }), or null = the built-in format above. */
+/** The uploaded Purchase PO format ({ html, file, time, by }), or null = the built-in format above. */
 export const formatOf = (settings, sub) => (settings?.poFormat?.[sub]?.html ? settings.poFormat[sub] : null);
 
 /** Every value a template can use ({{name}}), as display text. Lists: items, terms; flags: intra_state / inter_state. */
 export async function poData(o, state) {
   const settings = state.settings || {};
-  const sub = o.type === 'sales' ? 'sales' : 'purchase';
-  const buy = sub === 'purchase';
+  const sub = 'purchase';
   const co = companyOf(settings);
-  const ct = contactOf(settings, sub);
+  const ct = contactOfPo(o);
   const po = o.po || {};
   const has = (k) => po[k] !== undefined && po[k] !== null;
-  const partyName = buy ? (po.supplier || o.vendor || '') : o.party;
-  const v = (state.vendors || []).find((x) => x.type === (buy ? 'Purchase' : 'Sales') && nm(x.name) === nm(partyName)) || {};
+  const partyName = po.supplier || o.vendor || '';
+  const v = (state.vendors || []).find((x) => x.type === 'Purchase' && nm(x.name) === nm(partyName)) || {};
   const partyAddr = has('address') ? po.address : [v.address, v.district, v.state].filter(Boolean).join(', ');
-  const partyGst = has('gstin') ? po.gstin : (!buy && o.billingInfo?.gst) || v.gst || '';
-  const billTo = has('billTo') ? po.billTo : buy ? co.address : (o.billingInfo?.address || partyAddr);
-  const shipTo = has('shipTo') ? po.shipTo : buy ? co.address : (o.shipTo || billTo);
+  const partyGst = (has('gstin') ? po.gstin : v.gst) || '';
+  const billTo = has('billTo') ? po.billTo : co.address;
+  const shipTo = has('shipTo') ? po.shipTo : co.address;
   const lines = linesOf(o, state);
   const subtotal = lines.reduce((s, l) => s + l.amount, 0);
   const tax = lines.reduce((s, l) => s + (l.amount * l.gstPct) / 100, 0);
@@ -322,10 +320,10 @@ export async function poData(o, state) {
   return {
     company_name: co.name, company_address: co.address, company_gstin: co.gstin, company_pan: co.pan,
     company_email: ct.email || co.email || '', company_whatsapp: ct.whatsapp || '', logo: (await logo()) || '',
-    title: buy ? 'PURCHASE ORDER' : 'SALES ORDER',
+    title: 'PURCHASE ORDER',
     po_no: po.no || '', po_date: dmy(po.date || po.time || o.date), order_no: o.no || '', order_date: dmy(o.date),
     delivery_date: delivery ? dmy(delivery) : '', freight_terms: ft ? termsText(sub, ft) : '',
-    payment_terms: (has('paymentTerms') ? po.paymentTerms : o.paymentTerms) || '', department: o.dept || '', customer_ref: o.custRef || '',
+    payment_terms: (has('paymentTerms') ? po.paymentTerms : o.paymentTerms) || '', department: o.dept || '', customer_ref: '',
     party_name: partyName, party_address: partyAddr, party_gstin: partyGst, party_phone: v.mobile || '', party_email: (has('email') ? po.email : v.email) || '',
     party_contact: v.contactName || '', bill_to: billTo, ship_to: shipTo,
     items: lines.map((l, i) => ({
@@ -367,10 +365,10 @@ export async function safeDoc(html) {
 
 /** Sample values for the Master → PO Format preview. */
 export const SAMPLE_PO = (sub, settings) => ({
-  type: sub, no: sub === 'sales' ? 'SO/26/001' : 'ORD-0001', date: new Date().toISOString(), dept: 'Purchase', custRef: 'CUST-PO-17', by: 'Prepared By',
-  paymentTerms: '30 days credit', freightTerms: 'for', verified: { by: 'Approved By' }, party: 'Sample Customer Pvt Ltd',
+  type: 'purchase', no: 'ORD-0001', date: new Date().toISOString(), dept: 'Purchase', by: 'Prepared By',
+  paymentTerms: '30 days credit', freightTerms: 'for', verified: { by: 'Approved By' },
   items: [{ desc: 'MS Tube', size: '25x25', grade: '1.6 mm', qty: 10, uom: 'MT', rate: 58000, gstPct: 18 }, { desc: 'HR Coil', size: '2 mm', qty: 5, uom: 'MT', rate: 52000, gstPct: 18 }],
-  po: { no: sub === 'sales' ? 'SPO/26-27/0001' : 'PO/26-27/0001', supplier: 'Sample Supplier Pvt Ltd', address: 'Industrial Area, Raipur, Chhattisgarh', gstin: '22AAAAA0000A1Z5', email: 'party@example.com', terms: masterTerms(settings, sub).length ? masterTerms(settings, sub) : ['Goods once sold cannot be returned', 'Payment as per agreement'] },
+  po: { no: 'PO/26-27/0001', byEmail: 'user@company.com', byMobile: '9876543210', supplier: 'Sample Supplier Pvt Ltd', address: 'Industrial Area, Raipur, Chhattisgarh', gstin: '22AAAAA0000A1Z5', email: 'party@example.com', terms: masterTerms(settings, sub).length ? masterTerms(settings, sub) : ['Goods once sold cannot be returned', 'Payment as per agreement'] },
 });
 
 /** Draw an HTML document onto A4 pages (794 px wide) and return a jsPDF document. */
@@ -410,7 +408,7 @@ export async function poHtml(o, state, html) {
 
 /** PDF as a Blob + file name (for preview, download, sharing). Uses the uploaded PO format when there is one. */
 export async function poPdfBlob(o, state) {
-  const fmt = formatOf(state.settings, o.type === 'sales' ? 'sales' : 'purchase');
+  const fmt = formatOf(state.settings, 'purchase');
   const doc = fmt ? await htmlToPdf(await poHtml(o, state, fmt.html)) : await buildPoPdf(o, state);
   return { blob: doc.output('blob'), filename: poFileName(o) };
 }

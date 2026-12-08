@@ -16,7 +16,7 @@ import TatSettings from './pages/TatSettings.jsx';
 import AiScanSettings from './pages/AiScanSettings.jsx';
 import Ico from './components/Icon.jsx';
 import ItemMaster from './pages/ItemMaster.jsx';
-import { ContactsPage, DepartmentsPage, PaymentTermsPage, PoFormatPage, ShiftsPage, TermsPage, UomPage, VendorsPage } from './pages/MasterPages.jsx';
+import { DepartmentsPage, PaymentTermsPage, PoFormatPage, ShiftsPage, TermsPage, UomPage, VendorsPage } from './pages/MasterPages.jsx';
 import StockPage from './pages/Stock.jsx';
 import InventoryDashboard from './pages/InventoryDashboard.jsx';
 import SalesDashboard from './pages/SalesDashboard.jsx';
@@ -33,12 +33,12 @@ const PAGES = {
 };
 
 const ORDER = {
-  sales: ['order', 'po', 'orderapproval', 'arrival', 'inventory', 'gatein', 'weighin', 'loading', 'weighout', 'billing', 'gatepass', 'gateout'],
+  sales: ['order', 'orderapproval', 'arrival', 'inventory', 'gatein', 'weighin', 'loading', 'weighout', 'billing', 'gatepass', 'gateout'],
   purchase: ['order', 'po', 'orderapproval', 'arrival', 'inventory', 'gatein', 'weighin', 'loading', 'weighout', 'grn', 'accounts', 'gateout'],
 };
 // Pages folded under one collapsible heading inside a subsystem (down arrow opens them).
 const SUB_GROUPS = {
-  sales: [{ title: 'Order', keys: ['order', 'po', 'orderapproval'] }],
+  sales: [{ title: 'Order', keys: ['order', 'orderapproval'] }],
   purchase: [{ title: 'Order', keys: ['order', 'po', 'orderapproval'] }],
 };
 
@@ -62,8 +62,8 @@ function pageFor(pathname) {
   if (pathname === '/inventory' || pathname.startsWith('/inventory/')) return { page: 'inventory' };
   if (pathname === '/master/tat') return { page: 'tat' };
   // Company Shifts live in the app settings (sent with every page) – the light Profile request is enough
-  // Terms & Conditions and Email & WhatsApp are kept in the app settings too
-  if (['/master/shifts', '/master/ai-scan', '/master/terms', '/master/email-whatsapp', '/master/po-format'].includes(pathname)) return { page: 'profile' };
+  // Terms & Conditions and PO Format are kept in the app settings too
+  if (['/master/shifts', '/master/ai-scan', '/master/terms', '/master/po-format'].includes(pathname)) return { page: 'profile' };
   const menu = MENU_PAGES.find((m) => m.group === 'Master' && m.path === pathname);
   if (menu) return { page: `master:${menu.key}` };
   if (pathname.startsWith('/profile/permissions')) return { page: 'permissions' };
@@ -77,10 +77,9 @@ function pageFor(pathname) {
   // Accounts & Finance reads the same trucks as the GRN page (a truck with a GRN), so it loads that data
   // Accounts & Finance reads the same trucks as GRN. The Advice page needs the orders / POs waiting for an advice (the database's
   // 'inventory' page is the Stock page and has none), so it loads the PO page (Purchase) / Order page (Sales) – both also carry the advices.
-  // Purchase: Purchase Order / Create PO / Order Verification all read the PO page's orders; Sales Create PO reads the Order page's.
+  // Purchase: Purchase Order / Create PO / Order Verification all read the PO page's orders (Create PO is Purchase only).
   const page = module === 'accounts' ? 'grn' : module === 'inventory' ? (m[1] === 'purchase' ? 'po' : 'order')
     : m[1] === 'purchase' && ['order', 'po', 'orderapproval'].includes(module) ? 'po'
-    : m[1] === 'sales' && module === 'po' ? 'order'
     : module === 'arrival' ? (m[1] === 'purchase' ? 'po' : 'order') : module; // Vehicle Arrival needs the vendors (transporters), orders and advices these pages carry
   return module ? { page, sub: m[1] } : { page: null };
 }
@@ -214,7 +213,6 @@ export default function App() {
           <Route path="/master/payment-terms" element={<MenuGuard k="paymentTerms"><Profile><PaymentTermsPage /></Profile></MenuGuard>} />
           <Route path="/master/po-format" element={<MenuGuard k="poFormat"><Profile><PoFormatPage /></Profile></MenuGuard>} />
           <Route path="/master/terms" element={<MenuGuard k="poTerms"><Profile><TermsPage /></Profile></MenuGuard>} />
-          <Route path="/master/email-whatsapp" element={<MenuGuard k="poContacts"><Profile><ContactsPage /></Profile></MenuGuard>} />
           <Route path="/master/uom" element={<MenuGuard k="uom"><Profile><UomPage /></Profile></MenuGuard>} />
           <Route path="/master/shifts" element={<MenuGuard k="shifts"><Profile><ShiftsPage /></Profile></MenuGuard>} />
           <Route path="/master/departments" element={<MenuGuard k="departments"><Profile><DepartmentsPage /></Profile></MenuGuard>} />

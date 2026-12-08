@@ -5,7 +5,8 @@ import { supabase } from './supabase.js';
 
 const call = async (body) => {
   if (!supabase) throw new Error('Supabase is not configured');
-  const { data, error } = await supabase.functions.invoke('scan-photo', { body });
+  // Deployed in Supabase under the name 'smart-action' (the code is supabase/functions/scan-photo/index.ts)
+  const { data, error } = await supabase.functions.invoke('smart-action', { body });
   if (error) {
     // the function answers { error } with a 4xx / 5xx – pull its message out
     let msg = error.message;
