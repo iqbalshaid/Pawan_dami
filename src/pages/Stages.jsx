@@ -287,6 +287,8 @@ function ArrivalForm({ sub, onClose }) {
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
   const transporters = (state.vendors || []).filter((v) => v.type === 'Transport');
   const pickTransporter = (name) => set('transporter', name);
+  // party: the customer (Sales) / supplier (Purchase) from Master → Vendors; any other name can be typed
+  const parties = (state.vendors || []).filter((v) => v.type === (buy ? 'Purchase' : 'Sales')).map((v) => v.name).filter(Boolean).sort((a, b) => a.localeCompare(b));
   const readBilty = async (photo) => {
     setF((s) => ({ ...s, biltyPhoto: photo, biltyNo: photo ? s.biltyNo : '' }));
     if (!photo) return;
@@ -312,14 +314,14 @@ function ArrivalForm({ sub, onClose }) {
   };
   const setItem = (i, k, v) => setItems((l) => l.map((it, x) => (x === i ? { ...it, [k]: v } : it)));
   const goodItems = items.filter((i) => i.desc.trim());
-  const ok = f.transporter.trim() && f.vehicle.trim() && f.driver.trim() && (!buy || (f.biltyNo.trim() && (manualBilty || f.biltyPhoto) && f.billPhoto && goodItems.length > 0 && goodItems.every((i) => Number(i.qty) > 0)));
+  const ok = f.party.trim() && f.transporter.trim() && f.vehicle.trim() && f.driver.trim() && (!buy || (f.biltyNo.trim() && (manualBilty || f.biltyPhoto) && f.billPhoto && goodItems.length > 0 && goodItems.every((i) => Number(i.qty) > 0)));
   const save = () => {
     const advItems = buy
       ? goodItems.map((i) => ({ desc: i.desc.trim(), size: i.size.trim(), thickness: i.thickness.trim(), grade: '', reqQty: Number(i.qty), planQty: Number(i.qty) }))
       : [{ desc: '', size: '', grade: '', reqQty: 0, planQty: 0 }];
     const v = transporters.find((t) => t.name === f.transporter);
     createAdvice(sub, {
-      purpose: buy ? 'unloading' : 'loading', party: f.party, acName: '', orderRef: f.orderRef, rate: '', reqQty: 0,
+      purpose: buy ? 'unloading' : 'loading', party: f.party.trim(), acName: '', orderRef: f.orderRef, rate: '', reqQty: 0,
       billingInfo: { party: '', address: '', gst: '', instr: '' },
       transport: { name: f.transporter.trim(), vehicle: f.vehicle.trim().toUpperCase(), driver: f.driver.trim(), mobile: f.mobile.trim(), ...(v ? { contact: v.contactName || '' } : {}) },
       items: advItems, remarks: { special: '', customer: '', packing: '', handling: '' }, freight: 0, freightTerms: buy ? 'for' : 'ex',
@@ -333,6 +335,7 @@ function ArrivalForm({ sub, onClose }) {
       footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!ok} onClick={save}>Save Arrival</button></>}>
       <h4>Transport Details</h4>
       <div className="form-grid">
+        <Field label={`${buy ? 'Vendor' : 'Party'} Name *`} span={2}><Combo value={f.party} onChange={(v) => set('party', v)} options={parties} placeholder={buy ? 'Select vendor' : 'Select party'} /></Field>
         <Field label="Transporter Name *"><Combo value={f.transporter} onChange={pickTransporter} options={transporters.map((t) => t.name)} placeholder="Select transporter" /></Field>
         <Field label="Vehicle Number *"><input value={f.vehicle} onChange={(e) => set('vehicle', e.target.value.toUpperCase())} placeholder="CG04 AB 1234" /></Field>
         <Field label="Driver Name *"><input value={f.driver} onChange={(e) => set('driver', e.target.value)} /></Field>
@@ -398,12 +401,13 @@ export function ArrivalPage({ sub }) {
       <div className="card">
         {rows.length === 0 ? <Empty text="No vehicle has arrived yet." /> : (
           <table className="tbl">
-            <thead><tr><th>Arrived</th><th>Truck</th><th>Transporter</th><th>Driver</th><th>Mobile</th>{sub === 'purchase' && <th>Bilty / LR</th>}<th>Advice</th><th>Status</th></tr></thead>
+            <thead><tr><th>Arrived</th><th>Truck</th><th>{sub === 'purchase' ? 'Vendor' : 'Party'}</th><th>Transporter</th><th>Driver</th><th>Mobile</th>{sub === 'purchase' && <th>Bilty / LR</th>}<th>Advice</th><th>Status</th></tr></thead>
             <tbody>
               {rows.map((a) => (
                 <tr key={a.id}>
                   <td>{fmtDT(a.arrival.time)}<div className="muted">{a.arrival.by}</div></td>
                   <td><span className="truck sm">{a.transport.vehicle}</span></td>
+                  <td>{a.party || '—'}</td>
                   <td>{a.transport.name}</td><td>{a.transport.driver}</td><td>{a.transport.mobile || '—'}</td>
                   {sub === 'purchase' && <td>{a.arrival.biltyNo || '—'}</td>}
                   <td>{a.arrival && !a.adviceDone ? <span className="badge amber">Advice pending</span> : <b>{a.no}</b>}</td>
