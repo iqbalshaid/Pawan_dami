@@ -7,7 +7,7 @@ import Combo from '../components/Combo.jsx';
 import PartyCard from '../components/PartyCard.jsx';
 import SendDoc, { SendIcons } from '../components/SendDoc.jsx';
 import { TermModal, UomModal, VendorModal } from './MasterPages.jsx';
-import { companyOf, masterTerms, poPdfBlob, productOf, saveBlob, termsOfPo } from '../lib/poPdf.js';
+import { companyOf, poPdfBlob, productOf, saveBlob, termsOfPo } from '../lib/poPdf.js';
 import { waNumber } from '../components/SendDoc.jsx';
 import { ItemModal } from './ItemMaster.jsx';
 import { autoRocketColumns, parseAutoRocket } from '../lib/autorocket.js';
@@ -1002,7 +1002,7 @@ const Sec = ({ icon, title, sub: s, right, children }) => (
 
 /**
  * Generate PO / Edit PO form. Everything is filled from the order (party details from Master → Vendors, terms from
- * Master → Terms & Conditions, rate / GST from Master → Products) and can be changed before saving.
+ * the PO format, rate / GST from Master → Products) and can be changed before saving.
  * onSave(patch, andSend) – patch = { items, po } plus the order fields it changes.
  */
 function PoForm({ o, onClose, onSave, onPreview }) {
@@ -1028,7 +1028,7 @@ function PoForm({ o, onClose, onSave, onPreview }) {
       deliveryDate: pick('deliveryDate', o.deliveryDate || o.requiredBy),
       billTo: pick('billTo', co.address),
       shipTo: pick('shipTo', co.address),
-      terms: Array.isArray(p.terms) ? p.terms : masterTerms(state.settings, 'purchase'),
+      terms: Array.isArray(p.terms) ? p.terms : [], // extra terms of this PO only – the format prints the company's own terms
       items: o.items.map((i) => {
         const m = productOf(state.items, i);
         return { ...i, rate: i.rate || (o.items.length === 1 && p.rate) || m?.rate || '', gstPct: i.gstPct ?? m?.gstPct ?? '' };
@@ -1118,9 +1118,9 @@ function PoForm({ o, onClose, onSave, onPreview }) {
           </tbody>
         </table>
       </Sec>
-      <Sec icon="terms" title="Terms & Conditions" sub={`From Master → Terms & Conditions (${vtype}) – change or add for this PO`}
+      <Sec icon="terms" title="Extra Terms & Conditions" sub="Your PO format's own terms print automatically – add extra terms for this PO only"
         right={<button className="btn sm" onClick={() => set('terms', [...f.terms, ''])}><Ico name="add" />Add Term</button>}>
-        {f.terms.length === 0 && <p className="muted">No terms. Press “Add Term”, or set the usual ones in Master → Terms &amp; Conditions.</p>}
+        {f.terms.length === 0 && <p className="muted">No extra terms. The terms of your PO format (Master → PO Format) are printed as they are; press “Add Term” to add one for this PO.</p>}
         {f.terms.map((t, x) => (
           <div className="po-term" key={x}>
             <span>{x + 1}.</span>
@@ -1135,7 +1135,7 @@ function PoForm({ o, onClose, onSave, onPreview }) {
 
 /**
  * PO Preview: the PDF exactly as it is sent, with Download / Print / Send, and the PO's Terms & Conditions.
- * Until the PO is sent, terms can be added ("Add Term") or removed for this PO only – Master → Terms & Conditions stays as it is.
+ * Until the PO is sent, extra terms can be added ("Add Term") or removed for this PO only; the PO format's own terms always print.
  */
 function PoPreview({ o, canEdit, send, onClose }) {
   const { state, updateOrder } = useStore();
@@ -1163,11 +1163,11 @@ function PoPreview({ o, canEdit, send, onClose }) {
       {err && <div className="alert danger">{err}</div>}
       <div className="po-terms">
         <div className="po-terms-head">
-          <b>Terms &amp; Conditions on this PO</b>
+          <b>Extra Terms &amp; Conditions on this PO</b>
           {canEdit && <button className="btn sm" onClick={() => setAdding(true)}><Ico name="add" />Add Term</button>}
         </div>
         {terms.length === 0
-          ? <p className="muted">None. Add the usual ones in Master → Terms &amp; Conditions{canEdit ? ', or add one for this PO.' : '.'}</p>
+          ? <p className="muted">None – only the terms of your PO format are printed{canEdit ? '. Press “Add Term” to add one for this PO.' : '.'}</p>
           : (
             <ol>
               {terms.map((t, i) => (

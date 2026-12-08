@@ -16,7 +16,7 @@ import TatSettings from './pages/TatSettings.jsx';
 import AiScanSettings from './pages/AiScanSettings.jsx';
 import Ico from './components/Icon.jsx';
 import ItemMaster from './pages/ItemMaster.jsx';
-import { DepartmentsPage, PaymentTermsPage, PoFormatPage, ShiftsPage, TermsPage, UomPage, VendorsPage } from './pages/MasterPages.jsx';
+import { DepartmentsPage, PaymentTermsPage, PoFormatPage, ShiftsPage, UomPage, VendorsPage } from './pages/MasterPages.jsx';
 import StockPage from './pages/Stock.jsx';
 import InventoryDashboard from './pages/InventoryDashboard.jsx';
 import SalesDashboard from './pages/SalesDashboard.jsx';
@@ -62,8 +62,8 @@ function pageFor(pathname) {
   if (pathname === '/inventory' || pathname.startsWith('/inventory/')) return { page: 'inventory' };
   if (pathname === '/master/tat') return { page: 'tat' };
   // Company Shifts live in the app settings (sent with every page) – the light Profile request is enough
-  // Terms & Conditions and PO Format are kept in the app settings too
-  if (['/master/shifts', '/master/ai-scan', '/master/terms', '/master/po-format'].includes(pathname)) return { page: 'profile' };
+  // PO Format is kept in the app settings too
+  if (['/master/shifts', '/master/ai-scan', '/master/po-format'].includes(pathname)) return { page: 'profile' };
   const menu = MENU_PAGES.find((m) => m.group === 'Master' && m.path === pathname);
   if (menu) return { page: `master:${menu.key}` };
   if (pathname.startsWith('/profile/permissions')) return { page: 'permissions' };
@@ -212,7 +212,6 @@ export default function App() {
           <Route path="/master/vendors" element={<MenuGuard k="vendors"><Profile><VendorsPage /></Profile></MenuGuard>} />
           <Route path="/master/payment-terms" element={<MenuGuard k="paymentTerms"><Profile><PaymentTermsPage /></Profile></MenuGuard>} />
           <Route path="/master/po-format" element={<MenuGuard k="poFormat"><Profile><PoFormatPage /></Profile></MenuGuard>} />
-          <Route path="/master/terms" element={<MenuGuard k="poTerms"><Profile><TermsPage /></Profile></MenuGuard>} />
           <Route path="/master/uom" element={<MenuGuard k="uom"><Profile><UomPage /></Profile></MenuGuard>} />
           <Route path="/master/shifts" element={<MenuGuard k="shifts"><Profile><ShiftsPage /></Profile></MenuGuard>} />
           <Route path="/master/departments" element={<MenuGuard k="departments"><Profile><DepartmentsPage /></Profile></MenuGuard>} />

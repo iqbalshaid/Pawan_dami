@@ -447,49 +447,7 @@ export function ShiftModal({ shift, list, onClose, onSave }) {
   );
 }
 
-/* ═══════════ Terms & Conditions: printed on the Purchase PO PDF (Sales has no PO).
-   Kept in the app settings (settings.poTerms = { purchase: [{ id, text }] }). When a PO is generated it takes a
-   copy of its list (more terms can be added on that PO with "Add Term"), so editing here never changes a PO already made. ═══════════ */
-
-export function TermsPage() {
-  const { state, saveSettings } = useStore();
-  const sub = 'purchase';
-  const [edit, setEdit] = useState(null); // 'new' | term id
-  const all = state.settings?.poTerms || {};
-  const list = all[sub] || [];
-  const saveList = (next) => saveSettings({ poTerms: { ...all, [sub]: next } });
-  const save = (text, old) => saveList(old ? list.map((x) => (x.id === old.id ? { ...x, text } : x)) : [...list, { id: `tc${Date.now()}`, text }]);
-  const move = (i, d) => { const next = list.slice(); [next[i], next[i + d]] = [next[i + d], next[i]]; saveList(next); };
-  const rows = list.map((x, i) => ({ ...x, i }));
-  return (
-    <>
-      <PageHead
-        title="Master · Terms & Conditions"
-        sub="Terms printed on the Purchase PO PDF. A new PO takes this list; more terms can be added on the PO itself with “Add Term”."
-        right={<button className="btn primary" onClick={() => setEdit('new')}><Ico name="add" />Add Term</button>}
-      />
-      <div className="card">
-        <DataTable
-          rows={rows} empty={`No ${sub} terms yet.`}
-          columns={[
-            ['No.', (x) => <b>{x.i + 1}</b>],
-            ['Term / Condition', (x) => x.text],
-            ['Order', (x) => (
-              <span className="send-icons">
-                <button className="btn sm icon-only" disabled={x.i === 0} title="Move up" onClick={() => move(x.i, -1)}>↑</button>
-                <button className="btn sm icon-only" disabled={x.i === list.length - 1} title="Move down" onClick={() => move(x.i, 1)}>↓</button>
-              </span>
-            )],
-            actionsColumn((x) => setEdit(x.id), (x) => confirm(`Delete term ${x.i + 1}? POs already made keep their copy.`) && saveList(list.filter((t) => t.id !== x.id))),
-          ]}
-        />
-      </div>
-      {edit && <TermModal term={edit === 'new' ? null : list.find((x) => x.id === edit)} label="Purchase" onClose={() => setEdit(null)} onSave={save} />}
-    </>
-  );
-}
-
-/** Add / edit one term. Also used on the PO ("Add Term" for that PO only). */
+/** Add one extra term on a PO ("Add Term", for that PO only). */
 export function TermModal({ term, label, onClose, onSave, title }) {
   const [text, setText] = useState(term?.text || '');
   const save = () => { onSave(text.trim().replace(/\s+/g, ' '), term); onClose(); };

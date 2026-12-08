@@ -1,6 +1,6 @@
 // Purchase Order as a PDF (A4) – the document that is sent to the vendor. (Sales has no PO.)
 // Layout: logo + company → title band → party / order details → our details, billing, shipping → items → totals
-// → Terms & Conditions (Master → Terms & Conditions, plus the ones added on this PO) → signatures.
+// → extra Terms & Conditions added on this PO → signatures. (An uploaded PO format carries the company's own terms itself.)
 import { termsText, unitOf } from '../data.js';
 
 // jsPDF's built-in fonts are Latin-1 only
@@ -33,10 +33,8 @@ export const interState = (co, v, theirGstin) => {
 };
 /** Email + WhatsApp printed on the PO: those of the user who made it (from their profile, saved on the PO). */
 export const contactOfPo = (o) => ({ email: o.po?.byEmail || '', whatsapp: o.po?.byMobile || '' });
-/** Master → Terms & Conditions of 'purchase' (texts, in order). */
-export const masterTerms = (settings, sub) => (settings?.poTerms?.[sub] || []).map((x) => x.text).filter(Boolean);
-/** Terms printed on this PO: the PO's own list (copied from the Master when it was generated, plus added ones). */
-export const termsOfPo = (o, settings) => (Array.isArray(o.po?.terms) ? o.po.terms : masterTerms(settings, 'purchase'));
+/** Extra terms added on this PO ("Add Term"); the company's standard terms are part of the uploaded PO format. */
+export const termsOfPo = (o) => (Array.isArray(o.po?.terms) ? o.po.terms : []);
 
 // ── amount in words (Indian system) ──
 const ONES = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
@@ -368,7 +366,7 @@ export const SAMPLE_PO = (sub, settings) => ({
   type: 'purchase', no: 'ORD-0001', date: new Date().toISOString(), dept: 'Purchase', by: 'Prepared By',
   paymentTerms: '30 days credit', freightTerms: 'for', verified: { by: 'Approved By' },
   items: [{ desc: 'MS Tube', size: '25x25', grade: '1.6 mm', qty: 10, uom: 'MT', rate: 58000, gstPct: 18 }, { desc: 'HR Coil', size: '2 mm', qty: 5, uom: 'MT', rate: 52000, gstPct: 18 }],
-  po: { no: 'PO/26-27/0001', byEmail: 'user@company.com', byMobile: '9876543210', supplier: 'Sample Supplier Pvt Ltd', address: 'Industrial Area, Raipur, Chhattisgarh', gstin: '22AAAAA0000A1Z5', email: 'party@example.com', terms: masterTerms(settings, sub).length ? masterTerms(settings, sub) : ['Goods once sold cannot be returned', 'Payment as per agreement'] },
+  po: { no: 'PO/26-27/0001', byEmail: 'user@company.com', byMobile: '9876543210', supplier: 'Sample Supplier Pvt Ltd', address: 'Industrial Area, Raipur, Chhattisgarh', gstin: '22AAAAA0000A1Z5', email: 'party@example.com', terms: ['Sample extra term added on this PO'] },
 });
 
 /** Draw an HTML document onto A4 pages (794 px wide) and return a jsPDF document. */

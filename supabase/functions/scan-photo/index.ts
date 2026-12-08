@@ -79,7 +79,7 @@ Deno.serve(async (req) => {
         '  Item rows: repeat ONE table row between {{#items}} and {{/items}}, e.g. <tbody>{{#items}}<tr><td>{{sn}}</td>...</tr>{{/items}}</tbody>. Row fields: {{sn}} {{product}} {{size}} {{hsn}} {{qty}} {{unit}} {{rate}} {{gst_pct}} {{amount}}',
         '  Totals: {{subtotal}} {{cgst}} {{sgst}} {{igst}} {{tax_total}} {{round_off}} {{grand_total}} {{amount_words}} {{total_qty}}',
         '  Put the CGST and SGST rows inside {{#intra_state}}...{{/intra_state}} and the IGST row inside {{#inter_state}}...{{/inter_state}}.',
-        '  Terms & conditions: {{#terms}}<li>{{term}}</li>{{/terms}} (use {{n}} for the number if the sample numbers them by hand).',
+        "  Terms & conditions: these are the company's own standard terms – copy the sample's terms text EXACTLY as fixed text (do not turn them into placeholders). Right after the last one, add {{#terms}}<div>• {{term}}</div>{{/terms}} (styled like the terms) for extra terms added on one PO only.",
         '  Signatures: {{prepared_by}} {{approved_by}}',
         '- Keep the fixed wording of the sample that is not data (labels like "GSTIN:", "Terms & Conditions", footer notes).',
         '- A field of the sample that is not in the list above: keep its label and leave the value empty.',

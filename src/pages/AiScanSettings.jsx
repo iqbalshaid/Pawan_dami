@@ -16,7 +16,7 @@ export default function AiScanSettings() {
   useEffect(() => {
     aiScanStatus().then(setHas).catch((e) => {
       setHas(false);
-      setMsg({ tone: 'warn', text: `Could not check the key (${e.message}). Make sure the "scan-photo" function is deployed and supabase/ai_scan.sql was run.` });
+      setMsg({ tone: 'warn', text: `Could not check the key (${e.message}). Make sure the "smart-action" Edge Function (code: supabase/functions/scan-photo) is deployed and supabase/ai_scan.sql was run.` });
     });
   }, []);
 
@@ -57,6 +57,7 @@ export default function AiScanSettings() {
             <button className="btn primary" disabled={busy || !key.trim()} onClick={() => run(() => aiScanSaveKey(key.trim()), 'API key saved.')}>
               {has ? 'Replace Key' : 'Save Key'}
             </button>{' '}
+            {busy && <small role="status"> Saving…</small>}
             {has && (
               <button className="btn" disabled={busy} onClick={() => confirm('Remove the API key? Photo scanning will stop.') && run(aiScanClearKey, 'API key removed.')}>
                 Remove Key
@@ -64,7 +65,7 @@ export default function AiScanSettings() {
             )}
           </>
         )}
-        
+        {msg.text && <div className={`alert ${msg.tone}`} role="status" style={{ marginTop: 12 }}>{msg.text}</div>}
       </div>
     </>
   );

@@ -48,7 +48,6 @@ export const MENU_PAGES = [
   { key: 'products', label: 'Products', group: 'Master', path: '/master/products', icon: 'products' },
   { key: 'vendors', label: 'Vendors', group: 'Master', path: '/master/vendors', icon: 'vendors' },
   { key: 'paymentTerms', label: 'Payment Terms', group: 'Master', path: '/master/payment-terms', icon: 'payterms' },
-  { key: 'poTerms', label: 'Terms & Conditions', group: 'Master', path: '/master/terms', icon: 'terms' },
   { key: 'poFormat', label: 'PO Format', group: 'Master', path: '/master/po-format', icon: 'pdf' },
   { key: 'uom', label: 'UOM', group: 'Master', path: '/master/uom', icon: 'uom' },
   { key: 'departments', label: 'Departments', group: 'Master', path: '/master/departments', icon: 'departments' },
