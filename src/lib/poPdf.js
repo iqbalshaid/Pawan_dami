@@ -361,7 +361,9 @@ export async function poData(o, state) {
     company_email: own.email || co.email || '', company_whatsapp: own.whatsapp, company_phone: own.whatsapp, company_mobile: own.whatsapp,
     logo: (await logoOf(settings)) || '',
     sign_team: dept || 'Purchase', // the department chosen on the PO (signature blocks), e.g. "Dispatch & Logistics"
-    our_contact: has('contact') ? po.contact : [po.by || o.by, ct.whatsapp].filter(Boolean).join(' - '),
+    // our contact person: only the mobile number is printed (the PO form picks "Name - mobile")
+    our_contact: phoneOnly(has('contact') ? po.contact : ct.whatsapp),
+    our_contact_name: String((has('contact') ? po.contact : po.by || o.by) || '').replace(/\s*-\s*\+?\d[\d\s-]{5,}$/, ''),
     title: 'PURCHASE ORDER',
     po_no: po.no || '', po_date: dmy(po.date || po.time || o.date), order_no: o.no || '', order_date: dmy(o.date),
     indent_no: (has('indentNo') ? po.indentNo : o.no) || '', indent_date: dmy(has('indentDate') ? po.indentDate : o.date),
@@ -450,11 +452,25 @@ async function htmlToPdf(docHtml) {
 
 /** HTML of a PO in an uploaded format (for previews). */
 export async function poHtml(o, state, html) {
-  let filled = fillTemplate(html, await poData(o, state));
+  let filled = fillTemplate(repairTemplate(html), await poData(o, state));
   // Master → PO Format → "Change text on the format": fixed words the AI copied wrongly, replaced in the filled PO
   for (const { from, to } of textFixesOf(state.settings)) filled = filled.split(esc(from)).join(esc(to));
   return safeDoc(filled + designCss(state.settings?.poDesign));
 }
+/** "Name - +91-98765 43210" → "+91-98765 43210" (text without a number stays as it is). */
+const phoneOnly = (v) => { const m = /\+?\d[\d\s-]{5,}\d/.exec(String(v || '')); return m ? m[0].trim() : String(v || ''); };
+
+/**
+ * Formats saved before the department placeholder existed copied the sample's team in front of the company name
+ * ("Stores.{{company_name}}"): print the PO's department there instead. Also drops the sample company's leftover
+ * "and Power" that the first BlackRock upload kept after our name.
+ */
+export function repairTemplate(html) {
+  return String(html)
+    .replace(/>(\s*)[A-Za-z][A-Za-z &]{1,30}?\.\s*(\{\{\s*company_name\s*\}\})/g, '>$1{{sign_team}}.$2')
+    .replace(/(\{\{\s*company_name\s*\}\})((?:\s|&nbsp;|<br\s*\/?>)*)and\s+Power\b/gi, '$1');
+}
+
 /** [{ from, to }] text replacements of the uploaded format (blank "from" rows dropped). */
 export const textFixesOf = (settings) => (settings?.poFormat?.purchase?.fixes || []).filter((x) => String(x.from || '').trim());
 
