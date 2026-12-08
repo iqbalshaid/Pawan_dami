@@ -937,5 +937,8 @@ input:focus, select:focus, textarea:focus { outline: 3px solid rgba(29, 78, 216,
 .po-term { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .po-term > span { width: 22px; text-align: right; color: #6b7280; }
 .po-term input { flex: 1; }
+.terms-edit { display: flex; flex-direction: column; gap: 14px; align-items: flex-start; }
+.terms-group { width: 100%; border: 1px solid #e5e7eb; border-radius: 8px; padding: 10px 12px; background: #fafbfc; }
+.terms-group .terms-heading { font-weight: 600; }
 @media (max-width: 900px) { .po-grid4 { grid-template-columns: 1fr 1fr; } .po-grid3 { grid-template-columns: 1fr; } }
 @media (max-width: 560px) { .po-grid4 { grid-template-columns: 1fr; } }

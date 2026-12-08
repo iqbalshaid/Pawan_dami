@@ -17,6 +17,7 @@ import useSafeDelete from '../components/useSafeDelete.js';
 import Select from '../components/Select.jsx';
 import { SAMPLE_PO, poHtml, poPdfBlob } from '../lib/poPdf.js';
 import { aiPoTemplate } from '../lib/aiScan.js';
+import TermsEditor, { cleanTerms } from '../components/TermsEditor.jsx';
 
 const dash = (v) => v || '—';
 
@@ -474,25 +475,37 @@ export function PoFormatPage() {
   const sub = 'purchase';
   const all = state.settings?.poFormat || {};
   const cur = all[sub]?.html ? all[sub] : null;
-  const [draft, setDraft] = useState(null); // { html, file } – made by AI, not saved yet
+  const [draft, setDraft] = useState(null); // { html, terms, file } – made by AI, not saved yet
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [view, setView] = useState({ html: '', pdf: '' }); // preview: filled template, or the built-in PDF
   const html = draft?.html || cur?.html || '';
+  // the format's standard Terms & Conditions, edited here (saved with the format)
+  const savedTerms = Array.isArray(cur?.terms) ? cur.terms : [];
+  const [terms, setTerms] = useState(savedTerms);
+  useEffect(() => { if (!draft) setTerms(savedTerms); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [cur?.time, draft]);
+  const termsChanged = JSON.stringify(cleanTerms(terms)) !== JSON.stringify(cleanTerms(savedTerms));
+  // an older format has its terms written into the template – it cannot show edited terms
+  const termsInTemplate = html.includes('{{#term_groups}}');
 
   useEffect(() => {
     let live = true, url;
-    (async () => {
+    const t = setTimeout(() => (async () => {
       const sample = SAMPLE_PO(sub, state.settings);
-      if (html) { const h = await poHtml(sample, state, html); if (live) setView({ html: h, pdf: '' }); return; }
+      if (html) {
+        const st = { ...state, settings: { ...state.settings, poFormat: { ...all, [sub]: { ...(cur || {}), html, terms: cleanTerms(terms) } } } };
+        const h = await poHtml(sample, st, html);
+        if (live) setView({ html: h, pdf: '' });
+        return;
+      }
       // no own format → show the built-in one
       const { blob } = await poPdfBlob(sample, { ...state, settings: { ...state.settings, poFormat: {} } });
       url = URL.createObjectURL(blob);
       if (live) setView({ html: '', pdf: url });
-    })().catch((e) => live && setErr(e.message));
-    return () => { live = false; if (url) URL.revokeObjectURL(url); };
+    })().catch((e) => live && setErr(e.message)), 300);
+    return () => { live = false; clearTimeout(t); if (url) URL.revokeObjectURL(url); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [html, sub, state.settings]);
+  }, [html, sub, state.settings, terms]);
 
   const upload = async (file) => {
     if (!file) return;
@@ -501,12 +514,15 @@ export function PoFormatPage() {
     if (!/^(application\/pdf|image\/(jpeg|png|webp))$/.test(file.type)) return setErr('Upload a PDF, JPG or PNG of your PO.');
     setBusy(true);
     try {
-      setDraft({ html: await aiPoTemplate(await readDataUrl(file), sub), file: file.name });
+      const r = await aiPoTemplate(await readDataUrl(file), sub);
+      setDraft({ ...r, file: file.name });
+      setTerms(r.terms);
     } catch (e) {
       setErr(e.noKey ? 'No API key saved. Add the AI API key in Master → AI Photo Scan first.' : e.message);
     } finally { setBusy(false); }
   };
-  const save = () => { saveSettings({ poFormat: { ...all, [sub]: { html: draft.html, file: draft.file, time: new Date().toISOString(), by: user.name } } }); setDraft(null); };
+  const save = () => { saveSettings({ poFormat: { ...all, [sub]: { html: draft.html, terms: cleanTerms(terms), file: draft.file, time: new Date().toISOString(), by: user.name } } }); setDraft(null); };
+  const saveTerms = () => saveSettings({ poFormat: { ...all, [sub]: { ...cur, terms: cleanTerms(terms), time: new Date().toISOString(), by: user.name } } });
   const remove = () => confirm(`Remove your ${sub} PO format? POs will use the built-in format again.`) && saveSettings({ poFormat: { ...all, [sub]: null } });
   const label = 'Purchase';
   return (
@@ -540,6 +556,25 @@ export function PoFormatPage() {
         </div>
         {busy && <div className="alert info">Reading your PO and making the template – this can take up to a minute.</div>}
         {err && <div className="alert danger">{err}</div>}
+        {html && (
+          <div className="po-sec" style={{ margin: '12px 0' }}>
+            <div className="toolbar" style={{ alignItems: 'center', gap: 10 }}>
+              <div style={{ flex: 1 }}>
+                <b>Terms &amp; Conditions</b>
+                <div className="muted">Printed on every PO. Change, add or remove terms here; on each PO they can also be changed for that PO only.</div>
+              </div>
+              {!draft && termsInTemplate && (
+                <>
+                  {termsChanged && <button className="btn" onClick={() => setTerms(savedTerms)}>Undo changes</button>}
+                  <button className="btn primary" disabled={!termsChanged} onClick={saveTerms}><Ico name="approve" />Save Terms</button>
+                </>
+              )}
+            </div>
+            {termsInTemplate
+              ? <TermsEditor value={terms} onChange={setTerms} />
+              : <div className="alert warn">This format was made by an older version and has its terms written into it, so they cannot be edited. Upload the PO file again (“{draft ? 'Try another file' : `Upload ${label} PO format`}”) to get editable terms.</div>}
+          </div>
+        )}
         <p className="muted" style={{ margin: '8px 0' }}>Preview with sample data:</p>
         {view.html
           ? <iframe className="po-frame" sandbox="" srcDoc={view.html} title="PO format preview" />

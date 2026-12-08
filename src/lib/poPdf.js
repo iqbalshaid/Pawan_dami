@@ -35,6 +35,15 @@ export const interState = (co, v, theirGstin) => {
 export const contactOfPo = (o) => ({ email: o.po?.byEmail || '', whatsapp: o.po?.byMobile || '' });
 /** Extra terms added on this PO ("Add Term"); the company's standard terms are part of the uploaded PO format. */
 export const termsOfPo = (o) => (Array.isArray(o.po?.terms) ? o.po.terms : []);
+/**
+ * Standard Terms & Conditions of this PO: [{ heading, lines }]. A PO keeps its own copy once it is saved (edited in the
+ * PO form); before that the terms of the PO format (Master → PO Format) are used.
+ */
+export const stdTermsOfPo = (o, settings) => {
+  if (Array.isArray(o.po?.stdTerms)) return o.po.stdTerms;
+  const t = settings?.poFormat?.purchase?.terms;
+  return Array.isArray(t) ? t : [];
+};
 
 // ── amount in words (Indian system) ──
 const ONES = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
@@ -293,7 +302,7 @@ export const poFileName = (o) => `PO-${String(o.po?.no || o.no || '').replace(/[
 /** The uploaded Purchase PO format ({ html, file, time, by }), or null = the built-in format above. */
 export const formatOf = (settings, sub) => (settings?.poFormat?.[sub]?.html ? settings.poFormat[sub] : null);
 
-/** Every value a template can use ({{name}}), as display text. Lists: items, terms; flags: intra_state / inter_state. */
+/** Every value a template can use ({{name}}), as display text. Lists: items, terms, term_groups (→ lines); flags: intra_state / inter_state. */
 export async function poData(o, state) {
   const settings = state.settings || {};
   const sub = 'purchase';
@@ -320,6 +329,7 @@ export async function poData(o, state) {
     company_email: ct.email || co.email || '', company_whatsapp: ct.whatsapp || '', logo: (await logo()) || '',
     title: 'PURCHASE ORDER',
     po_no: po.no || '', po_date: dmy(po.date || po.time || o.date), order_no: o.no || '', order_date: dmy(o.date),
+    indent_no: o.no || '', indent_date: dmy(o.date), rfq_no: '', quotation_no: '', quotation_date: '',
     delivery_date: delivery ? dmy(delivery) : '', freight_terms: ft ? termsText(sub, ft) : '',
     payment_terms: (has('paymentTerms') ? po.paymentTerms : o.paymentTerms) || '', department: o.dept || '', customer_ref: '',
     party_name: partyName, party_address: partyAddr, party_gstin: partyGst, party_phone: v.mobile || '', party_email: (has('email') ? po.email : v.email) || '',
@@ -327,12 +337,15 @@ export async function poData(o, state) {
     items: lines.map((l, i) => ({
       sn: i + 1, product: l.desc, size: [l.size, l.grade].filter(Boolean).join(' / '), hsn: l.hsn, qty: l.qty, unit: l.unit,
       rate: l.rate ? money(l.rate) : '', gst_pct: l.rate ? `${l.gstPct}%` : '', amount: l.rate ? money(l.amount) : '',
+      disc: l.rate ? '0.00%' : '', net_rate: l.rate ? money(l.rate) : '',
+      cgst_pct: l.rate && !inter ? `${l.gstPct / 2}%` : '', sgst_pct: l.rate && !inter ? `${l.gstPct / 2}%` : '', igst_pct: l.rate && inter ? `${l.gstPct}%` : '',
     })),
     total_qty: Math.round(lines.reduce((s, l) => s + l.qty, 0) * 1000) / 1000,
     subtotal: amt(subtotal, subtotal), cgst: amt(tax / 2, subtotal && !inter), sgst: amt(tax / 2, subtotal && !inter), igst: amt(tax, subtotal && inter),
     tax_total: amt(tax, subtotal), round_off: amt(grand - (subtotal + tax), subtotal), grand_total: amt(grand, subtotal), amount_words: subtotal ? inWords(grand) : '',
     intra_state: !inter, inter_state: inter,
     terms: termsOfPo(o, settings).map((term, i) => ({ n: i + 1, term })),
+    term_groups: stdTermsOfPo(o, settings).map((g) => ({ heading: g.heading || '', lines: (g.lines || []).map((text, i) => ({ n: i + 1, text })) })),
     prepared_by: po.by || o.by || '', approved_by: o.verified?.by || '',
   };
 }

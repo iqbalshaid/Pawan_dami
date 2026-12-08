@@ -7,7 +7,8 @@ import Combo from '../components/Combo.jsx';
 import PartyCard from '../components/PartyCard.jsx';
 import SendDoc, { SendIcons } from '../components/SendDoc.jsx';
 import { TermModal, UomModal, VendorModal } from './MasterPages.jsx';
-import { companyOf, poPdfBlob, productOf, saveBlob, termsOfPo } from '../lib/poPdf.js';
+import { companyOf, formatOf, poPdfBlob, productOf, saveBlob, stdTermsOfPo, termsOfPo } from '../lib/poPdf.js';
+import TermsEditor, { cleanTerms } from '../components/TermsEditor.jsx';
 import { waNumber } from '../components/SendDoc.jsx';
 import { ItemModal } from './ItemMaster.jsx';
 import { autoRocketColumns, parseAutoRocket } from '../lib/autorocket.js';
@@ -1028,7 +1029,8 @@ function PoForm({ o, onClose, onSave, onPreview }) {
       deliveryDate: pick('deliveryDate', o.deliveryDate || o.requiredBy),
       billTo: pick('billTo', co.address),
       shipTo: pick('shipTo', co.address),
-      terms: Array.isArray(p.terms) ? p.terms : [], // extra terms of this PO only – the format prints the company's own terms
+      terms: Array.isArray(p.terms) ? p.terms : [], // extra terms of this PO only
+      stdTerms: stdTermsOfPo(o, state.settings).map((g) => ({ heading: g.heading || '', lines: [...(g.lines || [])] })), // the format's terms, editable for this PO
       items: o.items.map((i) => {
         const m = productOf(state.items, i);
         return { ...i, rate: i.rate || (o.items.length === 1 && p.rate) || m?.rate || '', gstPct: i.gstPct ?? m?.gstPct ?? '' };
@@ -1045,6 +1047,10 @@ function PoForm({ o, onClose, onSave, onPreview }) {
     setF((s) => ({ ...s, supplier: name, ...(v ? { address: addrOf(v), gstin: v.gst || '', email: v.email || '' } : {}) }));
   };
   const co = companyOf(state.settings);
+  // the uploaded PO format prints its Terms & Conditions from data (they can be changed per PO); the built-in one has none
+  const fmt = formatOf(state.settings, 'purchase');
+  const hasStdTerms = !!fmt?.html?.includes('{{#term_groups}}');
+  const fmtTerms = cleanTerms(fmt?.terms);
   const dupNo = (state.orders || []).some((x) => x.id !== o.id && x.po?.no && x.po.no.trim().toLowerCase() === f.no.trim().toLowerCase());
   const badEmail = f.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim());
   const valid = f.no.trim() && !dupNo && f.supplier.trim() && f.date && !badEmail && f.items.every((i) => Number(i.qty) > 0);
@@ -1061,6 +1067,8 @@ function PoForm({ o, onClose, onSave, onPreview }) {
         ...p, no: f.no.trim(), date: f.date, supplier: f.supplier.trim(), address: f.address.trim(), gstin: f.gstin.trim().toUpperCase(), email: f.email.trim(),
         deliveryDate: f.deliveryDate, billTo: f.billTo.trim(), shipTo: f.shipTo.trim(),
         terms: f.terms.map((t) => t.trim()).filter(Boolean), rate: Number(f.items[0]?.rate) || 0,
+        // keep this PO's own copy of the standard terms only when they differ from the format (else the format's are used)
+        stdTerms: hasStdTerms && (Array.isArray(p.stdTerms) || JSON.stringify(cleanTerms(f.stdTerms)) !== JSON.stringify(fmtTerms)) ? cleanTerms(f.stdTerms) : undefined,
         freightTerms: p.freightTerms || o.freightTerms || 'for', acName: p.acName || '', by: p.by || undefined, time: p.time || nowISO(),
       },
     };
@@ -1118,7 +1126,13 @@ function PoForm({ o, onClose, onSave, onPreview }) {
           </tbody>
         </table>
       </Sec>
-      <Sec icon="terms" title="Extra Terms & Conditions" sub="Your PO format's own terms print automatically – add extra terms for this PO only"
+      {hasStdTerms && (
+        <Sec icon="terms" title="Terms & Conditions" sub="From your PO format (Master → PO Format) – a change here is for this PO only"
+          right={JSON.stringify(cleanTerms(f.stdTerms)) !== JSON.stringify(fmtTerms) && <button className="btn sm" onClick={() => set('stdTerms', fmtTerms)}><Ico name="sync" />Use the format's terms</button>}>
+          <TermsEditor value={f.stdTerms} onChange={(v) => set('stdTerms', v)} />
+        </Sec>
+      )}
+      <Sec icon="terms" title="Extra Terms & Conditions" sub={hasStdTerms ? 'More terms for this PO only, printed after the terms above' : "Your PO format's own terms print automatically – add extra terms for this PO only"}
         right={<button className="btn sm" onClick={() => set('terms', [...f.terms, ''])}><Ico name="add" />Add Term</button>}>
         {f.terms.length === 0 && <p className="muted">No extra terms. The terms of your PO format (Master → PO Format) are printed as they are; press “Add Term” to add one for this PO.</p>}
         {f.terms.map((t, x) => (

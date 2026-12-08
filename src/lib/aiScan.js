@@ -31,5 +31,11 @@ export const aiReadBilty = async (image) => (await call({ action: 'bilty', image
 /** Items on a supplier bill / invoice photo: [{ desc, size, thickness, qty }] (empty list when nothing readable). */
 export const aiReadBill = async (image) => (await call({ action: 'bill', image })).items || [];
 
-/** Master → PO Format: the uploaded PO (PDF / image data URL) → HTML template with {{placeholders}}. Admin only. */
-export const aiPoTemplate = async (file, sub) => (await call({ action: 'po_template', file, sub })).html;
+/**
+ * Master → PO Format: the uploaded PO (PDF / image data URL) → { html: template with {{placeholders}}, terms: the PO's
+ * Terms & Conditions as [{ heading, lines }] (editable) }. Admin only.
+ */
+export const aiPoTemplate = async (file, sub) => {
+  const r = await call({ action: 'po_template', file, sub });
+  return { html: r.html, terms: Array.isArray(r.terms) ? r.terms : [] };
+};

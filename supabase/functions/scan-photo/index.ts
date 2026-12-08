@@ -162,30 +162,51 @@ Deno.serve(async (req) => {
       const prompt = [
         `This is a sample ${kind} of a company. Recreate its LAYOUT and STYLE as one HTML template that our software fills for every new order.`,
         '',
-        'Rules:',
-        '- Output ONLY the HTML: one <style> element followed by the body markup. No <script>, no event handlers, no external fonts, images or links.',
-        '- Page: A4 portrait. Put everything in one wrapper div of exactly 794px width (box-sizing:border-box; padding about 32px), white background, font-family Arial, Helvetica, sans-serif.',
-        '- Copy the look closely: section order, boxes, borders, table columns, headings, colours, font sizes, alignment.',
-        "- Replace EVERY piece of order-specific or company-specific data with these placeholders (double curly braces). Never keep the sample's real names, numbers, addresses, items or amounts.",
-        '  Company: {{company_name}} {{company_address}} {{company_gstin}} {{company_pan}} {{company_email}} {{company_whatsapp}}',
-        '  Logo: <img src="{{logo}}" style="max-height:70px;max-width:200px"> where the sample has a logo.',
-        '  Document: {{title}} (e.g. PURCHASE ORDER) {{po_no}} {{po_date}} {{order_no}} {{order_date}} {{delivery_date}} {{freight_terms}} {{payment_terms}} {{department}} {{customer_ref}}',
-        '  Party (supplier / customer): {{party_name}} {{party_address}} {{party_gstin}} {{party_phone}} {{party_email}} {{party_contact}}',
-        '  Addresses: {{bill_to}} {{ship_to}}',
-        '  Item rows: repeat ONE table row between {{#items}} and {{/items}}, e.g. <tbody>{{#items}}<tr><td>{{sn}}</td>...</tr>{{/items}}</tbody>. Row fields: {{sn}} {{product}} {{size}} {{hsn}} {{qty}} {{unit}} {{rate}} {{gst_pct}} {{amount}}',
+        'Your goal is a FAITHFUL COPY: printed side by side, the filled template and the sample must look the same. Study the sample carefully before writing.',
+        '',
+        'Output exactly two fenced blocks and nothing else:',
+        '1) ```html … ``` – the template: one <style> element followed by the body markup. No <script>, no event handlers, no external fonts, images or links.',
+        '2) ```json … ``` – the terms & conditions of the sample as data: {"terms":[{"heading":"<heading as printed>","lines":["<term 1 text without its number>","<term 2>"]}]}. One object per terms heading (e.g. "Commercial T & C", "General T & C"); a list without a heading gets heading "". Copy the wording exactly. Use {"terms":[]} if the sample has no terms.',
+        '',
+        'Layout rules:',
+        '- Page: A4 portrait. Everything inside one wrapper div of exactly 794px width (box-sizing:border-box; padding 24px to 32px), white background, font-family Arial, Helvetica, sans-serif, base font-size 12px to 13px.',
+        '- Rebuild the structure exactly. Where the sample is a bordered box split into cells (header band, 2 or 3 columns side by side, item grid, totals box), build it with <table style="width:100%;border-collapse:collapse"> and the same rows, columns, colspans and relative column widths, with the same borders (1px solid #000 where the sample has black lines).',
+        '- Same alignment as the sample: e.g. a logo on the left with the company name and address centred beside it; centred title band; right-aligned amounts.',
+        '- Same typography: which texts are bold, underlined, larger; letter-spacing of spaced titles (e.g. "P U R C H A S E  O R D E R" → letter-spacing:6px on PURCHASE ORDER).',
+        '- Item table: the SAME columns in the SAME order and with the same header texts as the sample, even if a column has no data here (leave its cell empty).',
+        '- Totals box in the same place and size as the sample (e.g. amount in words on the left, subtotal / tax / total rows on the right).',
+        '- Keep the fixed wording of the sample that is not data (labels like "GSTIN:", "Supplier:", "Billing & Delivery Address:", footer notes, signature labels).',
+        '',
+        "Data: replace EVERY piece of order-specific or company-specific data with these placeholders (double curly braces). Never keep the sample's real names, numbers, addresses, phone numbers, items or amounts.",
+        '  Company (ours, the buyer): {{company_name}} {{company_address}} {{company_gstin}} {{company_pan}} {{company_email}} {{company_whatsapp}}',
+        '  Logo: <img src="{{logo}}" style="max-height:80px;max-width:200px"> in the place of the sample logo.',
+        '  Document: {{title}} (PURCHASE ORDER) {{po_no}} {{po_date}} {{order_no}} {{order_date}} {{indent_no}} {{indent_date}} {{rfq_no}} {{quotation_no}} {{quotation_date}} {{delivery_date}} {{freight_terms}} {{payment_terms}} {{department}} {{customer_ref}}',
+        '  Supplier: {{party_name}} {{party_address}} {{party_gstin}} {{party_phone}} {{party_email}} {{party_contact}}',
+        '  Our billing / delivery address: {{bill_to}} {{ship_to}} (when the sample has one combined "Billing & Delivery Address", use {{bill_to}}).',
+        '  Item rows: repeat ONE table row between {{#items}} and {{/items}}, e.g. <tbody>{{#items}}<tr><td>{{sn}}</td>...</tr>{{/items}}</tbody>. Row fields: {{sn}} {{product}} {{size}} {{hsn}} {{qty}} {{unit}} {{rate}} {{disc}} {{cgst_pct}} {{sgst_pct}} {{igst_pct}} {{gst_pct}} {{net_rate}} {{amount}}',
         '  Totals: {{subtotal}} {{cgst}} {{sgst}} {{igst}} {{tax_total}} {{round_off}} {{grand_total}} {{amount_words}} {{total_qty}}',
-        '  Put the CGST and SGST rows inside {{#intra_state}}...{{/intra_state}} and the IGST row inside {{#inter_state}}...{{/inter_state}}.',
-        "  Terms & conditions: these are the company's own standard terms – copy the sample's terms text EXACTLY as fixed text (do not turn them into placeholders). Right after the last one, add {{#terms}}<div>• {{term}}</div>{{/terms}} (styled like the terms) for extra terms added on one PO only.",
+        '  Put the CGST and SGST total rows inside {{#intra_state}}...{{/intra_state}} and an IGST row inside {{#inter_state}}...{{/inter_state}}.',
+        '  Terms & conditions: do NOT write the terms text in the HTML. In the place of the terms, styled exactly like the sample (heading style, numbering, font size), write:',
+        '    {{#term_groups}}<div class="tc-h">{{heading}}</div>{{#lines}}<div class="tc">{{n}}. {{text}}</div>{{/lines}}{{/term_groups}}{{#terms}}<div class="tc">• {{term}}</div>{{/terms}}',
+        '    (term_groups = the terms from your json block, editable later; terms = extra terms added on one PO).',
         '  Signatures: {{prepared_by}} {{approved_by}}',
-        '- Keep the fixed wording of the sample that is not data (labels like "GSTIN:", "Terms & Conditions", footer notes).',
-        '- A field of the sample that is not in the list above: keep its label and leave the value empty.',
+        '- A field of the sample that has no placeholder above: keep its label and leave the value empty.',
       ].join('\n');
       const { text: raw, cut } = await askAi(key, model, f[1], f[2], prompt, 16000);
-      const fenced = /```(?:html)?\s*([\s\S]*?)```/.exec(raw);
-      const html = (fenced ? fenced[1] : raw).trim();
       if (cut) return fail('The format is too long for one template – try a simpler PO (one page)');
+      const jsonBlock = /```json\s*([\s\S]*?)```/.exec(raw);
+      const htmlBlock = /```(?:html)?\s*(<[\s\S]*?)```/.exec(raw.replace(jsonBlock?.[0] || '', ''));
+      const html = (htmlBlock ? htmlBlock[1] : raw.replace(jsonBlock?.[0] || '', '')).trim();
       if (!/{{\s*po_no\s*}}/.test(html) || !/{{#items}}/.test(html)) return fail('The AI could not make a template from this file – try a clearer PDF / photo of the PO');
-      return reply({ html });
+      let terms: { heading: string; lines: string[] }[] = [];
+      try {
+        const j = JSON.parse(jsonBlock?.[1] || '{}');
+        terms = (Array.isArray(j.terms) ? j.terms : []).slice(0, 10).map((g: { heading?: unknown; lines?: unknown }) => ({
+          heading: String(g.heading || '').trim().slice(0, 120),
+          lines: (Array.isArray(g.lines) ? g.lines : []).slice(0, 40).map((t: unknown) => String(t).trim().replace(/^\d+[.)]\s*/, '').slice(0, 500)).filter(Boolean),
+        })).filter((g: { heading: string; lines: string[] }) => g.heading || g.lines.length);
+      } catch { /* no terms block – the template may hold them as fixed text */ }
+      return reply({ html, terms });
     }
 
     // ── read a photo ──
