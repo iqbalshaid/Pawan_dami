@@ -1210,7 +1210,9 @@ function PoPreview({ o, canEdit, send, onClose }) {
   React.useEffect(() => {
     let live = true, made;
     poPdfBlob(o, state).then(({ blob }) => { if (!live) return; made = URL.createObjectURL(blob); setUrl(made); setErr(''); })
-      .catch((e) => live && setErr(`Could not make the PDF: ${e.message}`));
+      .catch((e) => live && setErr(/dynamically imported module|Importing a module script failed|Loading chunk/i.test(e.message)
+        ? 'The app was updated – press F5 (reload the page) once, then open the preview again.'
+        : `Could not make the PDF: ${e.message}`));
     return () => { live = false; if (made) URL.revokeObjectURL(made); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [o, state.settings, state.vendors, state.items]);
