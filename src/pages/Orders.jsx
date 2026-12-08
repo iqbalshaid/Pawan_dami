@@ -1067,7 +1067,18 @@ function PoForm({ o, onClose, onSave, onPreview }) {
   const badEmail = f.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim());
   const badGst = f.ourGstin.trim() && f.ourGstin.trim().length !== 15;
   const badPan = f.ourPan.trim() && f.ourPan.trim().length !== 10;
-  const valid = f.no.trim() && !dupNo && f.supplier.trim() && f.date && !badEmail && !badGst && !badPan && f.items.every((i) => Number(i.qty) > 0);
+  // why Preview / Save / Send are off – shown above the buttons
+  const problems = [
+    !f.no.trim() && 'Enter the PO Number',
+    dupNo && `PO Number “${f.no.trim()}” is already used on another PO – change it`,
+    !f.date && 'Enter the PO Date',
+    !f.supplier.trim() && `Select the ${who} Name`,
+    badEmail && `${who} Email is not valid`,
+    badGst && `Our GSTIN must be 15 characters (now ${f.ourGstin.trim().length})`,
+    badPan && `Our PAN No. must be 10 characters (now ${f.ourPan.trim().length})`,
+    ...f.items.map((i, x) => !(Number(i.qty) > 0) && `Item ${x + 1} (${i.desc || 'item'}): enter a quantity more than 0`),
+  ].filter(Boolean);
+  const valid = problems.length === 0;
   const lineAmt = (i) => (Number(i.qty) || 0) * (Number(i.rate) || 0) * (1 - Math.min(100, Number(i.disc) || 0) / 100);
   const amount = f.items.reduce((s, i) => s + lineAmt(i), 0);
   const tax = f.items.reduce((s, i) => s + (lineAmt(i) * (Number(i.gstPct) || 0)) / 100, 0);
@@ -1094,6 +1105,12 @@ function PoForm({ o, onClose, onSave, onPreview }) {
   return (
     <Modal title={o.po ? `Edit PO – ${o.po.no}` : `Generate PO – ${o.no || 'Order'}`} wide className="po-form" onClose={onClose}
       footer={<>
+        {!valid && (
+          <div className="alert warn po-problems" role="status">
+            <b>To Preview / Save / Send, fix:</b>
+            <ul>{problems.map((p) => <li key={p}>{p}</li>)}</ul>
+          </div>
+        )}
         <button className="btn" onClick={() => setF(init())} title="Fill everything again from the order"><Ico name="sync" />Reset</button>
         <span style={{ flex: 1 }} />
         <button className="btn" disabled={!valid} onClick={() => onPreview({ ...o, ...patch() })}><Ico name="print" />Preview</button>
