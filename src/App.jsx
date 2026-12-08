@@ -74,13 +74,10 @@ function pageFor(pathname) {
   if (pathname === '/purchase/dashboard') return { page: 'po', sub: 'purchase' };
   const m = pathname.match(/^\/(sales|purchase)\/([^/]+)/);
   const module = m && moduleOfSlug(m[1], m[2]);
-  // Accounts & Finance reads the same trucks as the GRN page (a truck with a GRN), so it loads that data
-  // Accounts & Finance reads the same trucks as GRN. The Advice page needs the orders / POs waiting for an advice (the database's
-  // 'inventory' page is the Stock page and has none), so it loads the PO page (Purchase) / Order page (Sales) – both also carry the advices.
-  // Purchase: Purchase Order / Create PO / Order Verification all read the PO page's orders (Create PO is Purchase only).
-  const page = module === 'accounts' ? 'grn' : module === 'inventory' ? (m[1] === 'purchase' ? 'po' : 'order')
-    : m[1] === 'purchase' && ['order', 'po', 'orderapproval'].includes(module) ? 'po'
-    : module === 'arrival' ? (m[1] === 'purchase' ? 'po' : 'order') : module; // Vehicle Arrival needs the vendors (transporters), orders and advices these pages carry
+  // Every screen asks for its own page, so the database checks that screen's own permission (supabase/fix_page_access.sql).
+  // The Loading / Unloading Advice screen is 'advice' (the database's 'inventory' page is the Stock page). Until the database
+  // is updated, the store falls back to the old page names (see legacyPage in store.jsx).
+  const page = module === 'inventory' ? 'advice' : module;
   return module ? { page, sub: m[1] } : { page: null };
 }
 

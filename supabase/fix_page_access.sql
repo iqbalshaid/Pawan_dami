@@ -1,0 +1,173 @@
+-- Fix: every Sales / Purchase screen opens with its OWN permission.
+-- Before, Vehicle Arrival / Loading-Unloading Advice / Accounts / Purchase Order / Order Verification loaded the data of
+-- another screen (Sales Order, Create PO, GRN) and so needed that screen's permission too ("No access to this page").
+-- Also: a user with Vehicle Arrival permission may now record an arriving truck (before: needed Advice permission).
+--
+-- Run once: Supabase → SQL Editor → New query → paste this whole file → Run. Safe to run again.
+-- The app works before and after it is run (it falls back to the old page names until this is done).
+
+CREATE OR REPLACE FUNCTION public.page_data(p_page text, p_sub text DEFAULT NULL::text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare
+  res jsonb;
+  subs text[] := array(select s from unnest(array['sales', 'purchase']) s where public.can_sub(s, array['view']));
+  masters text[] := '{}';
+  m text;
+  money boolean;
+  c text;
+  k text;
+begin
+  if not public.is_active_user() then raise exception 'Not logged in'; end if;
+  res := jsonb_build_object('settings', coalesce((select value from public.app_settings where key = 'settings'), '{}'::jsonb));
+
+  if p_page = 'dashboard' then
+    if not public.has_menu('dashboard') then raise exception 'No access to Dashboard'; end if;
+    res := res || jsonb_build_object('advices', coalesce((select jsonb_agg(x) from (
+             select jsonb_array_elements(public.records_json('advices', s, false)) x from unnest(subs) s) t), '[]'::jsonb));
+
+  elsif p_page = 'inventory' then
+    if not public.has_menu('inventory') then raise exception 'No access to Inventory'; end if;
+    res := res || jsonb_build_object('stockAdvices', public.stock_lines());
+    masters := array['items', 'groupHeads', 'vendors', 'uoms'];
+
+  elsif p_page = 'tat' then
+    if not public.has_menu('tat') then raise exception 'No access to TAT Settings'; end if;
+    res := res || jsonb_build_object('advices', coalesce((select jsonb_agg(x) from (
+             select jsonb_array_elements(public.records_json('advices', s, false)) x from unnest(subs) s) t), '[]'::jsonb));
+
+  elsif p_page like 'master:%' then
+    m := substr(p_page, 8);
+    if not public.has_menu(m) then raise exception 'No access to %', m; end if;
+    masters := array['items', 'uoms', 'vendors', 'paymentTerms', 'groupHeads', 'departments'];
+    -- only what the "still used?" checks need: parties and item lines – no stages, prices or people
+    res := res || jsonb_build_object(
+      'advices', coalesce((select jsonb_agg(jsonb_build_object('id', id, 'type', data -> 'type', 'party', data -> 'party', 'items', public.lines_of(data)))
+                           from public.app_records where collection = 'advices'), '[]'::jsonb),
+      'orders', coalesce((select jsonb_agg(jsonb_build_object('id', id, 'type', data -> 'type', 'party', data -> 'party',
+                           'po', jsonb_build_object('supplier', data -> 'po' -> 'supplier'), 'items', public.lines_of(data)))
+                          from public.app_records where collection = 'orders'), '[]'::jsonb),
+      'userDir', coalesce((select jsonb_agg(jsonb_build_object('id', id, 'name', data ->> 'name', 'dept', data ->> 'dept'))
+                           from public.profiles where active), '[]'::jsonb));
+
+  elsif p_page = 'profile' then
+    masters := array['departments'];
+    if public.is_admin() then   -- Activity of each user (Create User page)
+      res := res || jsonb_build_object('advices', public.records_json('advices', null, false));
+    end if;
+
+  elsif p_page = 'permissions' then
+    if not public.is_admin() then raise exception 'Only an admin can manage permissions'; end if;
+    masters := array['departments'];
+
+  else
+    -- a Sales / Purchase page, checked against the permission of that same screen. 'advice' = the Loading / Unloading
+    -- Advice screen (permission key 'inventory' – the page name 'inventory' is the Stock page above).
+    k := case p_page when 'advice' then 'inventory' else p_page end;
+    if p_sub not in ('sales', 'purchase') or not public.can_do(p_sub || '.' || k, 'view') then
+      raise exception 'No access to this page';
+    end if;
+    money := p_page in ('billing', 'docverify', 'bilty', 'inventory', 'advice', 'order', 'orderapproval', 'indent', 'indentapproval', 'po');
+    res := res || jsonb_build_object('advices', public.records_json('advices', p_sub, money));
+    if p_page in ('order', 'orderapproval', 'indent', 'indentapproval', 'po', 'inventory', 'advice') then
+      res := res || jsonb_build_object('orders', public.records_json('orders', p_sub, money));
+    end if;
+    masters := case
+      when p_page in ('order', 'orderapproval') and p_sub = 'purchase' then array['items', 'vendors', 'departments', 'paymentTerms']
+      when p_page in ('order', 'orderapproval') then array['items', 'vendors', 'paymentTerms']
+      when p_page in ('indent', 'indentapproval', 'po') then array['items', 'vendors', 'departments']
+      when p_page in ('inventory', 'advice') then array['items', 'vendors', 'paymentTerms', 'departments']
+      when p_page = 'arrival' then array['items', 'vendors']   -- Vehicle Arrival: transporters and parties
+      else array['items'] end;   -- stage pages: the item picker of Loading / Unloading
+    res := res || jsonb_build_object('pageV2', true);   -- tells the app this database knows the screen page names
+  end if;
+
+  foreach c in array masters loop
+    res := res || jsonb_build_object(c, public.records_json(c));
+  end loop;
+  return res;
+end $function$;
+
+CREATE OR REPLACE FUNCTION public.check_record()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare
+  t text := new.data ->> 'type';
+  st_new text := coalesce(new.data ->> 'status', '');
+  st_old text := case when tg_op = 'UPDATE' then coalesce(old.data ->> 'status', '') else null end;
+  pre text;
+  n int;
+begin
+  new.updated_at := now();
+  -- running number for a new advice (SLS-0001 / PUR-0001) or order (SO/26/001 / IND/26/001); locked so two users never get the same
+  if tg_op = 'INSERT' and new.collection in ('advices', 'orders') and coalesce(new.data ->> 'no', '') = ''
+     and not exists (select 1 from public.app_records r where r.collection = new.collection and r.id = new.id) then
+    perform pg_advisory_xact_lock(hashtext('no:' || new.collection || ':' || coalesce(t, '')));
+    if new.collection = 'advices' then
+      pre := case when t = 'purchase' then 'PUR-' else 'SLS-' end;
+      select coalesce(max(case when data ->> 'no' ~ ('^' || pre || '\d+$') then substr(data ->> 'no', length(pre) + 1)::int end), 0) + 1 into n
+      from public.app_records where collection = 'advices' and data ->> 'type' = t;
+      new.data := new.data || jsonb_build_object('no', pre || lpad(n::text, 4, '0'));
+    else
+      pre := case when t = 'purchase' then 'IND/' else 'SO/' end || to_char(now(), 'YY') || '/';
+      select coalesce(max(case when data ->> 'no' like pre || '%' and substr(data ->> 'no', length(pre) + 1) ~ '^\d+$'
+                           then substr(data ->> 'no', length(pre) + 1)::int end), 0) + 1 into n
+      from public.app_records where collection = 'orders';
+      new.data := new.data || jsonb_build_object('no', pre || lpad(n::text, 3, '0'));
+    end if;
+  end if;
+  if auth.uid() is null or public.is_admin() then return new; end if;   -- service role / admins
+  -- An upsert of an existing row fires this INSERT trigger first; the real check runs in the UPDATE trigger that follows.
+  if tg_op = 'INSERT' and exists (select 1 from public.app_records r where r.collection = new.collection and r.id = new.id) then
+    return new;
+  end if;
+
+  if tg_op = 'UPDATE' and (old.data ->> 'type') is distinct from t then
+    raise exception 'The Sales / Purchase type of a record cannot be changed';
+  end if;
+
+  if new.collection = 'advices' then
+    if tg_op = 'INSERT' then
+      -- a new truck: made by the Loading / Unloading Advice step, or recorded at the gate by Vehicle Arrival
+      if not (public.can_do(t || '.inventory', 'create') or (new.data ? 'arrival' and public.can_do(t || '.arrival', 'action'))) then
+        raise exception 'No permission to create a % advice', t;
+      end if;
+    elsif (old.data ->> 'stage') is distinct from (new.data ->> 'stage') then
+      if not public.can_do(t || '.' || public.module_at(old.data ->> 'stage', t), 'action') then
+        raise exception 'No permission for the % step', public.module_at(old.data ->> 'stage', t);
+      end if;
+    end if;
+
+  elsif new.collection = 'orders' then
+    if t = 'sales' then
+      if tg_op = 'INSERT' then
+        if not public.can_do('sales.order', 'create') or st_new <> 'pending' then raise exception 'No permission to create this Sales Order'; end if;
+      elsif st_new is distinct from st_old then
+        if st_new = 'pending' and not public.can_do('sales.order', 'create') then raise exception 'No permission to edit this Sales Order'; end if;
+        if st_new in ('approved', 'rejected') and not public.can_do('sales.orderapproval', 'action') then raise exception 'No permission to approve Sales Orders'; end if;
+      end if;
+    else
+      if tg_op = 'INSERT' or st_new is distinct from st_old then
+        if st_new = 'pending' and not public.can_do('purchase.indent', 'create') then raise exception 'No permission to raise / edit indents'; end if;
+        if st_new = 'approved' and new.data ? 'urgent' then          -- urgent: approval skipped by the Purchase Incharge
+          if not public.can_do('purchase.indent', 'action') then raise exception 'No permission for an urgent indent without approval'; end if;
+        elsif st_new in ('approved', 'rejected') and not public.can_do('purchase.indentapproval', 'action') then
+          raise exception 'No permission to approve indents';
+        end if;
+        if st_new = 'po' and not public.can_do('purchase.po', 'action') then raise exception 'No permission to create a PO'; end if;
+      end if;
+      -- Owner / Admin review of an urgent indent
+      if tg_op = 'UPDATE' and (new.data -> 'urgent' -> 'review') is distinct from (old.data -> 'urgent' -> 'review')
+         and not public.can_do('purchase.indentapproval', 'action') then
+        raise exception 'No permission to review urgent indents';
+      end if;
+    end if;
+  end if;
+  return new;
+end $function$;

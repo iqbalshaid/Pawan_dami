@@ -24,6 +24,19 @@ const extraFrom = (page, data, prev = {}) => {
   if (page === 'grn') out.purchase.accounts = (data.advices || []).filter((a) => a.type === 'purchase' && a.grn && !a.accounts && ['CLEARED', 'OUT'].includes(a.stage)).length;
   return out;
 };
+/**
+ * Screens that load the data of another screen in databases without supabase/fix_page_access.sql (those answer without
+ * `pageV2`, or refuse the new page name): the old page name to ask for instead. With the fix each screen opens with
+ * its own permission; without it, it needs the permission of the screen named here (as before).
+ */
+const legacyPage = (page, sub) => ({
+  arrival: sub === 'purchase' ? 'po' : 'order',
+  advice: sub === 'purchase' ? 'po' : 'order',
+  order: sub === 'purchase' ? 'po' : null,
+  orderapproval: sub === 'purchase' ? 'po' : null,
+}[page] || null);
+/** The badge counts a page's data carries are those of this older page name. */
+const countsPage = (page, sub) => (page === 'advice' ? (sub === 'purchase' ? 'po' : 'order') : page === 'accounts' ? 'grn' : page);
 const mergeCounts = (base, extra = {}) => ({ ...base, ...Object.fromEntries(Object.keys(extra).map((k) => [k, { ...(base[k] || {}), ...extra[k] }])) });
 const EMPTY_PAGE = () => Object.fromEntries(PAGE_KEYS.map((c) => [c, c === 'stockAdvices' || c === 'userDir' ? null : []]));
 const EMPTY = () => ({
@@ -86,8 +99,10 @@ export function StoreProvider({ children }) {
 
   const extraCounts = useCallback(async () => {
     try {
-      for (const [pg, sub] of [['po', 'purchase'], ['order', 'sales'], ['grn', 'purchase']]) {
-        const { data } = await supabase.rpc('page_data', { p_page: pg, p_sub: sub });
+      // a user without Create PO / Sales Order / GRN access gets the same counts from the Advice / Accounts screens
+      for (const [pg, sub, alt] of [['po', 'purchase', 'advice'], ['order', 'sales', 'advice'], ['grn', 'purchase', 'accounts']]) {
+        let { data } = await supabase.rpc('page_data', { p_page: pg, p_sub: sub });
+        if (!data) ({ data } = await supabase.rpc('page_data', { p_page: alt, p_sub: sub }));
         if (data) setState((s) => { const extra = extraFrom(pg, data, s.extraCounts); return { ...s, extraCounts: extra, counts: mergeCounts(s.baseCounts || {}, extra) }; });
       }
     } catch { /* badge only */ }
@@ -124,7 +139,13 @@ export function StoreProvider({ children }) {
     const n = pageReq.current.n + 1;
     pageReq.current = { key, page: pageName, sub, n };
     if (!quiet) setPage({ key, ready: false });
-    const { data, error } = await supabase.rpc('page_data', { p_page: pageName, p_sub: sub });
+    let { data, error } = await supabase.rpc('page_data', { p_page: pageName, p_sub: sub });
+    const legacy = legacyPage(pageName, sub);
+    if (legacy && (error || !data?.pageV2) && pageReq.current.n === n) {
+      // database not updated yet: ask for the old page; keep the first answer if only that one worked
+      const old = await supabase.rpc('page_data', { p_page: legacy, p_sub: sub });
+      if (!old.error || error) ({ data, error } = old);
+    }
     if (pageReq.current.n !== n) return; // the user has already moved to another page
     if (error) setSyncError(`Could not load this page: ${error.message}`);
     else {
@@ -133,7 +154,7 @@ export function StoreProvider({ children }) {
         ...s, ...EMPTY_PAGE(),
         ...Object.fromEntries(PAGE_KEYS.filter((k) => pageData[k] !== undefined).map((k) => [k, pageData[k]])),
         settings: withTat(pageData.settings),
-        ...(['po', 'order', 'grn'].includes(pageName) ? (() => { const extra = extraFrom(pageName, pageData, s.extraCounts); return { extraCounts: extra, counts: mergeCounts(s.baseCounts || {}, extra) }; })() : {}),
+        ...(['po', 'order', 'grn'].includes(countsPage(pageName, sub)) ? (() => { const extra = extraFrom(countsPage(pageName, sub), pageData, s.extraCounts); return { extraCounts: extra, counts: mergeCounts(s.baseCounts || {}, extra) }; })() : {}),
       }));
     }
     setPage({ key, ready: true });
