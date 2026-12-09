@@ -123,10 +123,16 @@ export default function App() {
   // which page_data the open route needs
   const want = pageFor(pathname);
   const wantKey = `${want.page}|${want.sub || ''}`;
+  const dashOk = canMenu('dashboard');
   React.useEffect(() => {
+    // a user without the Dashboard menu is sent on to their first page (MenuGuard) – never ask the server for the Dashboard
+    if (user && want.page === 'dashboard' && !dashOk) return;
     if (user && want.page) loadPage(want.page, want.sub);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wantKey, user?.id]);
+  }, [wantKey, user?.id, dashOk]);
+  // an old "could not load" message must not stay on the next page
+  React.useEffect(() => { clearSyncError(); // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathname]);
   const [menu, setMenu] = useState(false); // phone/tablet: sidebar is a slide-in drawer
   React.useEffect(() => setMenu(false), [pathname]);
   if (!supabaseReady) return <SetupNeeded />;

@@ -10,7 +10,7 @@ export default function PartyCard({ name, type, style }) {
   const n = String(name || '').trim().toLowerCase();
   if (!n) return null;
   const v = (state.vendors || []).find((x) => (!type || x.type === type) && x.name.trim().toLowerCase() === n);
-  if (!v) return <div className="so-cust muted" style={{ display: 'block', ...style }}>Not in Master – no saved details.</div>;
+  if (!v) return <div className="so-cust muted" style={{ display: 'block', ...style }}><b style={{ color: 'var(--text, #222)' }}>{String(name).trim()}</b><br />Not in Master – no saved details (name entered manually).</div>;
   return (
     <div className="so-cust" style={{ gridColumn: '1 / -1', ...style }}>
       {[['Contact Person', v.contactName], ['Mobile Number', v.mobile], ['GST Number', v.gst], ['Email', v.email]].map(([k, x]) => (
