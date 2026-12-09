@@ -66,7 +66,7 @@ export default function StagePage({ sub, module, title, subtitle, tabs, minimalS
         {rows.length === 0 ? (
           <Empty text="No trucks." />
         ) : (
-          <table className="tbl stage-tbl">
+          <div className="tbl-scroll"><table className="tbl stage-tbl">
             <colgroup>
               <col className="stage-col-action" />
               <col className="stage-col-advice" />
@@ -106,7 +106,7 @@ export default function StagePage({ sub, module, title, subtitle, tabs, minimalS
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         )}
         {pager}
       </div>

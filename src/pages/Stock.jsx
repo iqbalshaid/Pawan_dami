@@ -105,6 +105,7 @@ export default function StockPage({ kind = 'purchase' }) {
   const [colsOpen, setColsOpen] = useState(false);
   const [hidden, setHidden] = useState([]); // column labels switched off in "Columns"
   const [busy, setBusy] = useState(false);
+  const [view, setView] = useState('table'); // 'table' | 'summary' (Stock Summary like the Excel sheet)
   const [editing, setEditing] = useState(null); // product being edited (id)
   // every truck's quantities (no party / price) – sent with the Inventory page data (stock_lines)
   const moves = state.stockAdvices || [];
@@ -115,7 +116,7 @@ export default function StockPage({ kind = 'purchase' }) {
     .map((x) => ({ ...x, s: stock(x), band: bandOf(stock(x).inStock, x.maxStock) }));
   const rows = mine
     .filter((x) => !band || x.band === band)
-    .filter((x) => !q || [x.code, x.name, x.size].join(' ').toLowerCase().includes(q.toLowerCase()));
+    .filter((x) => !q || [x.code, x.name, x.size, x.grade].join(' ').toLowerCase().includes(q.toLowerCase()));
   const { shown, pager } = usePaged(rows);
   const totalValue = mine.reduce((t, x) => t + Math.max(0, x.s.inStock) * (Number(x.rate) || 0), 0);
 
@@ -126,6 +127,7 @@ export default function StockPage({ kind = 'purchase' }) {
     ['SKU', (x) => <b>{x.code}</b>, (x) => x.code],
     ['Item Name', (x) => <>{x.name}<div className="muted">{headName(x.groupHead) || ''}</div></>, (x) => x.name],
     ['Size', (x) => x.size || '—', (x) => x.size],
+    ...(purchase ? [] : [['Type', (x) => x.grade || '—', (x) => x.grade]]),
     ['Unit', (x) => x.uom, (x) => x.uom],
     ['Opening Qty', (x) => n(x.openingStock), (x) => x.openingStock || 0],
     purchase ? ['Received (GRN)', (x) => n(x.s.received), (x) => x.s.received] : ['Dispatched', (x) => n(x.s.dispatched), (x) => x.s.dispatched],
@@ -202,19 +204,23 @@ export default function StockPage({ kind = 'purchase' }) {
           </Select>
           <ExportButtons title={`Inventory – ${noun}`} filename={`inventory-${kind}`} rows={rows} columns={ALL.filter((c) => c[2]).map((c) => [c[0], c[2]])} />
           {canImport && <ImportButtons onFormat={downloadFormat} onFile={importFile} />}
-          <button type="button" className="btn" onClick={() => setColsOpen(true)}>Columns ({cols.length}/{ALL.length})</button>
+          <div className="seg" style={{ display: 'inline-flex' }}>
+            <button type="button" className={view === 'table' ? 'on' : ''} onClick={() => setView('table')}>Table</button>
+            <button type="button" className={view === 'summary' ? 'on' : ''} onClick={() => setView('summary')}>Stock Summary</button>
+          </div>
+          {view === 'table' && <button type="button" className="btn" onClick={() => setColsOpen(true)}>Columns ({cols.length}/{ALL.length})</button>}
           <button type="button" className="btn" disabled={busy} onClick={recalc}>{busy ? 'Recalculating…' : 'Recalculate & Verify'}</button>
         </div>
         <div className="inv-total"><span>Stock Total</span><b>{inr0(totalValue)}</b></div>
-        {rows.length === 0 ? <Empty text={`No ${noun.toLowerCase()} found. Add ${purchase ? 'purchase' : 'sales'} products in Master → Products.`} /> : (
-          <table className="tbl">
+        {view === 'summary' && rows.length > 0 ? <StockSummary rows={rows} headName={headName} noun={noun} /> : rows.length === 0 ? <Empty text={`No ${noun.toLowerCase()} found. Add ${purchase ? 'purchase' : 'sales'} products in Master → Products.`} /> : (
+          <div className="tbl-scroll"><table className="tbl">
             <thead><tr>{cols.map((c) => <th key={c[0]}>{c[0]}</th>)}</tr></thead>
             <tbody>
               {shown.map((x) => <tr key={x.id}>{cols.map((c) => <td key={c[0]}>{c[1](x)}</td>)}</tr>)}
             </tbody>
-          </table>
+          </table></div>
         )}
-        {pager}
+        {view === 'table' && pager}
       </div>
       {editing && (() => {
         const x = mine.find((m) => m.id === editing);
@@ -254,5 +260,74 @@ function StockEditModal({ item, moves, onClose, onSave }) {
         <Field label="Store / Yard Location"><input value={f.location} onChange={(e) => set('location', e.target.value)} /></Field>
       </div>
     </Modal>
+  );
+}
+
+/** Stock Summary – like the Excel stock sheet: Group → Product → Size, one column per Type (Regular / J/L), TOTAL at the bottom. Qty = In Stock. */
+function StockSummary({ rows, headName, noun }) {
+  const today = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: '2-digit' }).replace(/ /g, '-');
+  const hasType = rows.some((x) => x.grade);
+  const types = [...new Set(rows.map((x) => x.grade || ''))].sort((a, b) => (a === '' ? 1 : b === '' ? -1 : a === 'Regular' ? -1 : b === 'Regular' ? 1 : a.localeCompare(b))); // Regular first, like the sheet
+  const label = (t) => (t === '' ? (hasType ? 'No type' : 'Stock') : t);
+  const map = new Map();
+  rows.forEach((x) => {
+    const k = [headName(x.groupHead) || '—', x.name, x.size || '—'].join(' | ');
+    const e = map.get(k) || { head: headName(x.groupHead) || '—', name: x.name, size: x.size || '—', by: {} };
+    e.by[x.grade || ''] = (e.by[x.grade || ''] || 0) + (x.s.inStock || 0);
+    map.set(k, e);
+  });
+  const nat = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true });
+  const list = [...map.values()].sort((a, b) => nat(a.head, b.head) || nat(a.name, b.name) || nat(a.size, b.size));
+  // how many rows from i share the same Group (head) / Product (name inside the same group)
+  const rowSpan = (key, i) => {
+    let n = 1;
+    while (i + n < list.length && list[i + n].head === list[i].head && (key === 'head' || list[i + n].name === list[i].name)) n += 1;
+    return n;
+  };
+  const num = (v) => (v ? Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 3 }) : '-');
+  const tot = (t) => list.reduce((a, e) => a + (e.by[t] || 0), 0);
+  const rowTot = (e) => types.reduce((a, t) => a + (e.by[t] || 0), 0);
+  const cell = { border: '1px solid #222', padding: '4px 10px' };
+  const csv = () => downloadCsv('stock-summary.csv', ['Group', 'Product', 'Size', ...types.map(label), 'Total'], [
+    ...list.map((e) => [e.head, e.name, e.size, ...types.map((t) => e.by[t] || ''), rowTot(e) || '']),
+    ['TOTAL', '', '', ...types.map((t) => tot(t) || ''), types.reduce((a, t) => a + tot(t), 0) || ''],
+  ]);
+  return (
+    <div style={{ overflowX: 'auto', margin: '12px 0' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+        <b>{noun} – Stock Summary (MT)</b>
+        <span><b>Date {today}</b> <button type="button" className="btn sm" style={{ marginLeft: 8 }} onClick={csv}>Download CSV</button> <button type="button" className="btn sm" onClick={() => window.print()}>Print</button></span>
+      </div>
+      <table style={{ borderCollapse: 'collapse', width: '100%', border: '2px solid #222', fontSize: 14 }}>
+        <thead>
+          <tr style={{ background: '#f3e3e3' }}>
+            <th style={cell}>Group</th><th style={cell}>Product</th><th style={cell}>Size / Thickness</th>
+            {types.map((t) => <th key={t} style={{ ...cell, textAlign: 'right' }}>{label(t)}</th>)}
+            {types.length > 1 && <th style={{ ...cell, textAlign: 'right' }}>Total</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {list.map((e, i) => {
+            const hs = rowSpan('head', i); const ns = rowSpan('name', i);
+            const isFirstHead = i === 0 || list[i - 1].head !== e.head;
+            const isFirstName = i === 0 || list[i - 1].name !== e.name || list[i - 1].head !== e.head;
+            return (
+              <tr key={i}>
+                {isFirstHead && <td rowSpan={hs} style={{ ...cell, fontWeight: 700, textAlign: 'center', background: '#f2f2f2' }}>{e.head}</td>}
+                {isFirstName && <td rowSpan={ns} style={{ ...cell, fontWeight: 700, textAlign: 'center', background: '#f2f2f2' }}>{e.name}</td>}
+                <td style={cell}>{e.size}</td>
+                {types.map((t) => <td key={t} style={{ ...cell, textAlign: 'right', fontWeight: 600 }}>{num(e.by[t])}</td>)}
+                {types.length > 1 && <td style={{ ...cell, textAlign: 'right', fontWeight: 700 }}>{num(rowTot(e))}</td>}
+              </tr>
+            );
+          })}
+          <tr style={{ background: '#f2f2f2', fontWeight: 700 }}>
+            <td style={{ ...cell, textAlign: 'right' }} colSpan={3}>TOTAL</td>
+            {types.map((t) => <td key={t} style={{ ...cell, textAlign: 'right' }}>{num(tot(t))}</td>)}
+            {types.length > 1 && <td style={{ ...cell, textAlign: 'right' }}>{num(types.reduce((a, t) => a + tot(t), 0))}</td>}
+          </tr>
+        </tbody>
+      </table>
+    </div>
   );
 }

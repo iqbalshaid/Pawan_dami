@@ -22,6 +22,7 @@ export default function DataTable({ rows, columns, empty, rowStyle, mini }) {
   if (!rows.length && empty) return <Empty text={empty} />;
   return (
     <>
+    <div className="tbl-scroll">
     <table className={`tbl${mini ? ' mini' : ''}`}>
       <thead><tr>{cols.map(([h], i) => <th key={i}>{h}</th>)}</tr></thead>
       <tbody>
@@ -32,6 +33,7 @@ export default function DataTable({ rows, columns, empty, rowStyle, mini }) {
         ))}
       </tbody>
     </table>
+    </div>
     {pager}
     </>
   );

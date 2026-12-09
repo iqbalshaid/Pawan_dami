@@ -20,7 +20,7 @@ import Select from '../components/Select.jsx';
 const CSV_COLS = [
   ['Name', 'name'], ['SKU', 'code'], ['Unit', 'uom'], ['Price', 'rate'], ['Item/Service', 'kind'], ['Item Type', 'category'],
   ['Group Head', 'groupHead'], ['Opening Qty', 'openingStock'], ['MOQ', 'moq'], ['Safety Stock', 'minStock'], ['Max Level', 'maxStock'],
-  ['Size', 'size'], ['HSN', 'hsn'], ['GST %', 'gstPct'], ['Location', 'location'],
+  ['Size', 'size'], ['Type', 'grade'], ['HSN', 'hsn'], ['GST %', 'gstPct'], ['Location', 'location'],
 ];
 // Sales products start as Finished Goods, Purchase products as Raw Material.
 const newItem = (use) => ({ ...blankItem(), use, category: use === 'purchase' ? 'Raw Material' : 'Finished Goods' });
@@ -42,6 +42,7 @@ export default function ItemMaster() {
   const [use, setUse] = useState('sales'); // tab: 'sales' | 'purchase'
   const [type, setType] = useState(''); // Item Type filter ('' = all)
   const purchase = use === 'purchase';
+  const csvCols = purchase ? CSV_COLS.filter((c) => c[0] !== 'Type') : CSV_COLS; // Raw Material has no Type
   const [edit, setEdit] = useState(null); // null | 'new' | item id
   const [picking, setPicking] = useState(false); // popup: Sales or Purchase?
   const [newUse, setNewUse] = useState(''); // its answer, used by the Add form
@@ -60,7 +61,8 @@ export default function ItemMaster() {
   const importCsv = async (file) => {
     const { added, errors } = importRows(parseCsv(await readFileText(file)), items, (r, pool) => {
       const f = newItem(use);
-      CSV_COLS.forEach(([h, k]) => { if (r[h] != null && r[h] !== '') f[k] = r[h]; });
+      csvCols.forEach(([h, k]) => { if (r[h] != null && r[h] !== '') f[k] = r[h]; });
+      if (f.grade) f.grade = PRODUCT_TYPES.find((t) => lc(t) === lc(f.grade)) || f.grade;
       f.kind = lc(f.kind).startsWith('serv') ? 'service' : 'item';
       f.category = ITEM_CATEGORIES.find((c) => lc(c) === lc(f.category)) || 'Other';
       f.groupHead = state.groupHeads?.find((g) => lc(g.name) === lc(f.groupHead))?.id || '';
@@ -85,15 +87,17 @@ export default function ItemMaster() {
           <>
             <button className="btn" onClick={() => setHeads(true)}><Ico name="group" />Group Heads</button>
             <ImportButtons
-              format={{ filename: `${use}-products-format.csv`, headers: CSV_COLS.map((c) => c[0]), required: ['Name'], sample: [purchase
-                ? ['HR Coil', '', 'MT', '52000', 'Item', 'Raw Material', 'HR Coil', '150', '25', '300', '600', '2.5 mm x 1250 mm', 'IS 10748', '7208', '18', 'RM Bay 1']
-                : ['MS Square Tube', '', 'MT', '61500', 'Item', 'Finished Goods', 'MS Tubes', '50', '', '15', '80', '40x40x2.0 mm', 'YST-210', '7306', '18', 'FG Yard A']] }}
+              format={{ filename: `${use}-products-format.csv`, headers: csvCols.map((c) => c[0]), required: ['Name'], sample: purchase
+                ? [['HR Coil', '', 'MT', '52000', 'Item', 'Raw Material', 'HR Coil', '150', '25', '300', '600', '2.5 mm x 1250 mm', '7208', '18', 'RM Bay 1']]
+                // same size, two types = two rows (Type: Regular or J/L)
+                : [['MS Pipe 48OD', '', 'MT', '61500', 'Item', 'Finished Goods', 'MS Pipes', '50', '', '15', '80', '1.20', 'Regular', '7306', '18', 'FG Yard A'],
+                   ['MS Pipe 48OD', '', 'MT', '61500', 'Item', 'Finished Goods', 'MS Pipes', '50', '', '15', '80', '1.20', 'J/L', '7306', '18', 'FG Yard A']] }}
               onFile={importCsv}
             />
             <ExportButtons
               title={`Products – ${purchase ? 'Purchase' : 'Sales'}`} filename={`products-${use}`} rows={rows}
               columns={[
-                ['SKU', (x) => x.code], ['Name', (x) => x.name], ['Size', (x) => x.size], ['Item Type', (x) => x.category],
+                ['SKU', (x) => x.code], ['Name', (x) => x.name], ['Size', (x) => x.size], ...(purchase ? [] : [['Type', (x) => x.grade]]), ['Item Type', (x) => x.category],
                 ['Group Head', (x) => headName(x.groupHead) || ''], ['Unit', (x) => x.uom], ['Price', (x) => x.rate], ['HSN', (x) => x.hsn], ['GST %', (x) => x.gstPct],
                 ['Opening Qty', (x) => x.openingStock], ['MOQ', (x) => x.moq], ['Safety Stock', (x) => x.minStock], ['Max Level', (x) => x.maxStock],
                 ['Location', (x) => x.location], ['Active', (x) => (x.active ? 'Yes' : 'No')],

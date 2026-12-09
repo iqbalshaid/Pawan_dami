@@ -586,9 +586,16 @@ td.tone-red, span.tone-red { color: #b91c1c; font-weight: 600; }
 .acc-logout:hover { background: #b91c1c; border-color: #b91c1c; }
 
 /* pagination (10 rows per page) */
-.pager { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 10px 4px 2px; font-size: 13px; color: var(--muted); flex-wrap: wrap; }
-.pager b { color: var(--ink); font-weight: 600; }
-.pager span { margin-right: auto; }
+.tbl-scroll { overflow-x: auto; max-width: 100%; } /* the table scrolls sideways inside this; the page numbers (pager) stay below it, always in view */
+.pager { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 10px 4px 2px; font-size: 13px; color: var(--muted); flex-wrap: wrap; }
+.pager-info { display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.pager-size { display: inline-flex; align-items: center; gap: 6px; }
+.pager-size .ssel, .pager-size select { min-width: 72px; }
+.pager-nav { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.pager-num { min-width: 34px; justify-content: center; }
+.pager-num.on { background: var(--blue); border-color: var(--blue); color: #fff; font-weight: 700; }
+.pager-gap { padding: 0 4px; }
+@media (max-width: 700px) { .pager { justify-content: center; } .pager-info { justify-content: center; width: 100%; } .pager-nav { justify-content: center; } }
 
 /* Account Center left menu: stays inside the screen height and scrolls */
 .acc-side { max-height: calc(100vh - 24px); overflow-y: auto; }

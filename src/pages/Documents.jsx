@@ -48,7 +48,7 @@ export function BiltyPage({ sub }) {
       />
       <div className="card">
         {rows.length === 0 ? <Empty text="No bilty records." /> : (
-          <table className="tbl">
+          <div className="tbl-scroll"><table className="tbl">
             <thead><tr><th>Action</th><th>LR No.</th><th>Date</th><th>Transporter</th><th>Truck</th><th>Freight</th></tr></thead>
             <tbody>
               {shown.map((x) => (
@@ -60,7 +60,7 @@ export function BiltyPage({ sub }) {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         )}
         {pager}
       </div>

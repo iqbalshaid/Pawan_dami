@@ -71,7 +71,7 @@ export function InventoryPage({ sub }) {
       <div className="card">
         <div className="toolbar"><input placeholder="Search advice / party / truck / transporter…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
         {tab === 'pending' ? (arrived.length === 0 ? <Empty text="No arrived vehicle is waiting for an advice. Record the arrival in Vehicle Arrival first." /> : (
-          <table className="tbl">
+          <div className="tbl-scroll"><table className="tbl">
             <thead><tr><th>Action</th><th>Arrived</th><th>Truck</th><th>Transporter</th><th>Driver</th><th>Mobile</th>{sub === 'purchase' && <th>Bilty / LR</th>}{sub === 'purchase' && <th>Material (from bill)</th>}</tr></thead>
             <tbody>
               {shown.map((a) => (
@@ -85,9 +85,9 @@ export function InventoryPage({ sub }) {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         )) : rows.length === 0 ? <Empty text="No records found." /> : (
-          <table className="tbl">
+          <div className="tbl-scroll"><table className="tbl">
             <thead><tr><th>Action</th><th>Advice</th><th>{L.party}</th><th>Material</th><th>Size</th><th>Plan Qty</th><th>Truck</th><th>Transporter</th>{sub === 'purchase' && <th>Bilty / LR</th>}<th>Status</th></tr></thead>
             <tbody>
               {shown.map((a) => (
@@ -107,7 +107,7 @@ export function InventoryPage({ sub }) {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         )}
         {pager}
       </div>
