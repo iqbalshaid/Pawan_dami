@@ -20,10 +20,19 @@ import Select from '../components/Select.jsx';
 const CSV_COLS = [
   ['Name', 'name'], ['SKU', 'code'], ['Unit', 'uom'], ['Price', 'rate'], ['Item/Service', 'kind'], ['Item Type', 'category'],
   ['Group Head', 'groupHead'], ['Opening Qty', 'openingStock'], ['MOQ', 'moq'], ['Safety Stock', 'minStock'], ['Max Level', 'maxStock'],
-  ['Suppliers', 'vendorIds'], ['Size', 'size'], ['HSN', 'hsn'], ['GST %', 'gstPct'], ['Location', 'location'],
+  ['Size', 'size'], ['HSN', 'hsn'], ['GST %', 'gstPct'], ['Location', 'location'],
 ];
 // Sales products start as Finished Goods, Purchase products as Raw Material.
 const newItem = (use) => ({ ...blankItem(), use, category: use === 'purchase' ? 'Raw Material' : 'Finished Goods' });
+// Product Type choices (shown as a dropdown)
+const PRODUCT_TYPES = ['Regular', 'J/L'];
+const TypeSelect = ({ value, onChange }) => (
+  <Select value={value} onChange={(e) => onChange(e.target.value)} aria-label="Type">
+    <option value="">— No type —</option>
+    {PRODUCT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+    {value && !PRODUCT_TYPES.includes(value) && <option value={value}>{value}</option>}
+  </Select>
+);
 const num = (v) => (v === '' || v == null ? '' : Number(v));
 
 /** Master → Products: Sales products (what we sell) and Purchase products (what we buy) as tabs, with reorder levels. */
@@ -40,7 +49,6 @@ export default function ItemMaster() {
   const [msg, setMsg] = useState(null); // { tone, text } after import / blocked delete
 
   const items = state.items || [];
-  const vendorName = (id) => state.vendors?.find((v) => v.id === id)?.name;
   const headName = (id) => state.groupHeads?.find((g) => g.id === id)?.name;
   const rows = items
     .filter((x) => x.use === use)
@@ -56,7 +64,6 @@ export default function ItemMaster() {
       f.kind = lc(f.kind).startsWith('serv') ? 'service' : 'item';
       f.category = ITEM_CATEGORIES.find((c) => lc(c) === lc(f.category)) || 'Other';
       f.groupHead = state.groupHeads?.find((g) => lc(g.name) === lc(f.groupHead))?.id || '';
-      f.vendorIds = purchase ? String(r.Suppliers || '').split(';').map((n) => state.vendors?.find((v) => v.type === 'Purchase' && lc(v.name) === lc(n))?.id).filter(Boolean) : [];
       f.uom = state.uoms?.find((u) => lc(u.abbr) === lc(f.uom) || lc(u.name) === lc(f.uom))?.abbr || f.uom;
       ['rate', 'openingStock', 'moq', 'minStock', 'maxStock'].forEach((k) => (f[k] = num(f[k])));
       f.gstPct = Number(f.gstPct) || 0;
@@ -79,8 +86,8 @@ export default function ItemMaster() {
             <button className="btn" onClick={() => setHeads(true)}><Ico name="group" />Group Heads</button>
             <ImportButtons
               format={{ filename: `${use}-products-format.csv`, headers: CSV_COLS.map((c) => c[0]), required: ['Name'], sample: [purchase
-                ? ['HR Coil', '', 'MT', '52000', 'Item', 'Raw Material', 'HR Coil', '150', '25', '300', '600', 'Godawari Ispat Ltd', '2.5 mm x 1250 mm', 'IS 10748', '7208', '18', 'RM Bay 1']
-                : ['MS Square Tube', '', 'MT', '61500', 'Item', 'Finished Goods', 'MS Tubes', '50', '', '15', '80', '', '40x40x2.0 mm', 'YST-210', '7306', '18', 'FG Yard A']] }}
+                ? ['HR Coil', '', 'MT', '52000', 'Item', 'Raw Material', 'HR Coil', '150', '25', '300', '600', '2.5 mm x 1250 mm', 'IS 10748', '7208', '18', 'RM Bay 1']
+                : ['MS Square Tube', '', 'MT', '61500', 'Item', 'Finished Goods', 'MS Tubes', '50', '', '15', '80', '40x40x2.0 mm', 'YST-210', '7306', '18', 'FG Yard A']] }}
               onFile={importCsv}
             />
             <ExportButtons
@@ -89,7 +96,6 @@ export default function ItemMaster() {
                 ['SKU', (x) => x.code], ['Name', (x) => x.name], ['Size', (x) => x.size], ['Item Type', (x) => x.category],
                 ['Group Head', (x) => headName(x.groupHead) || ''], ['Unit', (x) => x.uom], ['Price', (x) => x.rate], ['HSN', (x) => x.hsn], ['GST %', (x) => x.gstPct],
                 ['Opening Qty', (x) => x.openingStock], ['MOQ', (x) => x.moq], ['Safety Stock', (x) => x.minStock], ['Max Level', (x) => x.maxStock],
-                ...(purchase ? [['Suppliers', (x) => (x.vendorIds || []).map(vendorName).filter(Boolean).join('; ')]] : []),
                 ['Location', (x) => x.location], ['Active', (x) => (x.active ? 'Yes' : 'No')],
               ]}
             />
@@ -120,13 +126,13 @@ export default function ItemMaster() {
             ['SKU', (x) => <><b>{x.code}</b>{x.kind === 'service' && <div className="muted">Service</div>}</>],
             ['Name', (x) => x.name],
             ['Size', (x) => x.size || '—'],
+            !purchase && ['Type', (x) => x.grade || '—'],
             ['Item Type', (x) => x.category],
             ['Group Head', (x) => headName(x.groupHead) || '—'],
             ['Unit', (x) => x.uom],
             ['Price (₹)', (x) => (x.rate ? Number(x.rate).toLocaleString('en-IN') : '—')],
             ['Opening Qty', (x) => x.openingStock || 0],
             ['MOQ', (x) => x.moq || '—'], ['Safety Stock', (x) => x.minStock || '—'], ['Max Level', (x) => x.maxStock || '—'],
-            purchase && ['Suppliers', (x) => (x.vendorIds || []).map(vendorName).filter(Boolean).join(', ') || '—', 'clip'],
             ['Active', (x) => <input type="checkbox" checked={!!x.active} onChange={(e) => updateRow('items', x.id, { active: e.target.checked })} />],
             actionsColumn((x) => setEdit(x.id), (x) => remove(x, `product ${x.code} – ${x.name}`, 'Make it inactive instead.')),
           ]}
@@ -156,15 +162,28 @@ export function ItemModal({ use, item, onClose, onSaved }) {
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
   const err = itemErrors(f, items, item?.id);
   const autoSku = nextSku(items, f.category);
-  const vendors = (state.vendors || []).filter((v) => v.type === 'Purchase');
-  const toggleVendor = (id) => set('vendorIds', f.vendorIds.includes(id) ? f.vendorIds.filter((x) => x !== id) : [...f.vendorIds, id]);
+  // New product: one name can have many sizes (and a type such as Regular / J/L) – one product row is saved per size
+  const [sizes, setSizes] = useState([{ size: '', grade: '' }]);
+  const setSize = (i, k, v) => setSizes((s) => s.map((r, x) => (x === i ? { ...r, [k]: v } : r)));
   const save = () => {
-    const data = {
-      ...f, use, vendorIds: purchase ? f.vendorIds : [], code: (f.code.trim() || autoSku).toUpperCase(), name: f.name.trim(), size: f.size.trim(), grade: f.grade.trim(),
+    const base = {
+      ...f, use, name: f.name.trim(),
       gstPct: Number(f.gstPct) || 0, rate: num(f.rate), openingStock: num(f.openingStock), moq: num(f.moq), minStock: num(f.minStock), maxStock: num(f.maxStock),
     };
-    item ? updateRow('items', item.id, data) : addRows('items', [data]);
-    onSaved?.(data);
+    if (item) {
+      const data = { ...base, code: (f.code.trim() || autoSku).toUpperCase(), size: f.size.trim(), grade: f.grade.trim() };
+      updateRow('items', item.id, data);
+      onSaved?.(data);
+    } else {
+      const lines = sizes.map((r) => ({ size: r.size.trim(), grade: purchase ? '' : r.grade.trim() })).filter((r) => r.size || r.grade);
+      const made = [];
+      (lines.length ? lines : [{ size: '', grade: '' }]).forEach((r, i) => {
+        const code = (i === 0 && f.code.trim()) ? f.code.trim().toUpperCase() : nextSku([...items, ...made], f.category);
+        made.push({ ...base, ...r, code });
+      });
+      addRows('items', made);
+      onSaved?.(made[0]);
+    }
     onClose();
   };
   const { input: I, select: S } = formFields(f, set, err);
@@ -177,8 +196,28 @@ export function ItemModal({ use, item, onClose, onSaved }) {
         {I('Name * (2–100 characters)', 'name', { placeholder: 'e.g. MS Square Tube', maxLength: 100 })}
         {S('Item / Service', 'kind', [['item', 'Item'], ['service', 'Service']])}
         {S('Item Type', 'category', ITEM_CATEGORIES.map((c) => [c, c]))}
-        {I('Size / Specification', 'size', { placeholder: 'e.g. 40x40x2.0 mm' })}
+        {item && I('Size / Specification', 'size', { placeholder: 'e.g. 40x40x2.0 mm' })}
+        {item && !purchase && <Field label="Type"><TypeSelect value={f.grade} onChange={(v) => set('grade', v)} /></Field>}
       </div>
+      {!item && (
+        <>
+          <h4>Sizes of this product</h4>
+          <p className="muted" style={{ marginTop: 0 }}>Add every size of this product (e.g. MS Pipe 48OD: 1.20 Regular, 1.20 J/L, 1.60 Regular…). On orders, the user picks the product and then only these sizes are offered.</p>
+          <table className="tbl mini">
+            <thead><tr><th>Size / Specification</th>{!purchase && <th>Type (optional)</th>}<th /></tr></thead>
+            <tbody>
+              {sizes.map((r, i) => (
+                <tr key={i}>
+                  <td><input value={r.size} onChange={(e) => setSize(i, 'size', e.target.value)} placeholder="e.g. 1.20" /></td>
+                  {!purchase && <td><TypeSelect value={r.grade} onChange={(v) => setSize(i, 'grade', v)} /></td>}
+                  <td>{sizes.length > 1 && <button type="button" className="icon-btn" onClick={() => setSizes((s) => s.filter((_, x) => x !== i))}>✕</button>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <button type="button" className="btn sm" onClick={() => setSizes((s) => [...s, { size: s[s.length - 1]?.size || '', grade: s[s.length - 1]?.grade || '' }])}><Ico name="add" />Add size</button>
+        </>
+      )}
       <h4>2. Unit, Price & Tax</h4>
       <div className="form-grid">
         <Field label="Unit *" hint={err.uom || 'Units come from Master → UOM'}>
@@ -207,18 +246,6 @@ export function ItemModal({ use, item, onClose, onSaved }) {
           </Select>
         </Field>
       </div>
-      {purchase && (
-        <>
-          <h4>4. Purchase vendors (who we buy this from)</h4>
-          {vendors.length === 0 ? <p className="muted">No purchase vendors yet – add them in Master → Vendors (Purchase tab).</p> : (
-            <div className="checks">
-              {vendors.map((v) => (
-                <label key={v.id}><input type="checkbox" checked={f.vendorIds.includes(v.id)} onChange={() => toggleVendor(v.id)} /> {v.name}</label>
-              ))}
-            </div>
-          )}
-        </>
-      )}
     </Modal>
     {addUom && <UomModal uom={null} list={state.uoms || []} onClose={() => setAddUom(false)} onSave={(d) => { addRows('uoms', [d]); set('uom', d.abbr); }} />}
     </>

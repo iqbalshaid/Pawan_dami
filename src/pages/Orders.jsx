@@ -60,22 +60,43 @@ function ItemTable({ items, cols, onChange, use, hideAdd }) {
     const m = products.find((x) => x.id === id);
     if (m) onChange(items.map((it, x) => (x === i ? { ...it, desc: m.name, size: m.size, grade: m.grade, uom: m.uom, ...(hasRate && !it.rate && m.rate ? { rate: m.rate } : {}) } : it)));
   };
+  // The product list shows each name once; the Size list then offers only the sizes of the chosen product.
+  const productNames = [...new Set(products.map((m) => m.name))];
+  const variantsOf = (name) => products.filter((m) => m.name === name);
+  const pickName = (i, name) => {
+    const v = variantsOf(name);
+    if (v.length === 1) return pick(i, v[0].id);
+    onChange(items.map((it, x) => (x === i ? { ...it, desc: name, size: '', grade: '', uom: v[0]?.uom || it.uom } : it)));
+    return undefined;
+  };
   return (
     <>
       <table className="tbl mini">
-        <thead><tr><th>Product *</th>{cols.map(([k, label]) => <th key={k}>{label}</th>)}<th>Unit</th><th /></tr></thead>
+        <thead><tr><th>Product *</th>{cols.map(([k, label]) => <th key={k}>{label}</th>)}{use === 'sales' && <th>Type</th>}<th>Unit</th><th /></tr></thead>
         <tbody>
           {items.map((it, i) => (
             <tr key={i}>
               <td>
-                <Select value={products.find((m) => lineIsItem(it, m))?.id || ''} onChange={(e) => pick(i, e.target.value)}>
+                <Select value={productNames.includes(it.desc) ? it.desc : ''} onChange={(e) => pickName(i, e.target.value)}>
                   <option value="">{products.length ? '— Pick product —' : '— No products —'}</option>
-                  {products.map((m) => <option key={m.id} value={m.id}>{m.code} – {m.name} {m.size}</option>)}
+                  {productNames.map((n) => <option key={n} value={n}>{n}</option>)}
                 </Select>
               </td>
-              {cols.map(([k, , type]) => (
-                <td key={k}><input type={type || 'text'} value={it[k]} onChange={(e) => setItem(i, k, e.target.value)} /></td>
-              ))}
+              {cols.map(([k, , type]) => {
+                const v = k === 'size' ? variantsOf(it.desc) : [];
+                if (v.length > 0) {
+                  return (
+                    <td key={k}>
+                      <Select value={v.find((m) => lineIsItem(it, m))?.id || ''} onChange={(e) => pick(i, e.target.value)}>
+                        <option value="">— Pick size —</option>
+                        {v.map((m) => <option key={m.id} value={m.id}>{[m.size, m.grade].filter(Boolean).join(' · ') || '—'}</option>)}
+                      </Select>
+                    </td>
+                  );
+                }
+                return <td key={k}><input type={type || 'text'} value={it[k]} onChange={(e) => setItem(i, k, e.target.value)} /></td>;
+              })}
+              {use === 'sales' && <td><b>{it.grade || '—'}</b></td>}
               <td><b>{products.find((m) => lineIsItem(it, m))?.uom || it.uom || '—'}</b></td>
               <td>{items.length > 1 && <button className="icon-btn" onClick={() => onChange(items.filter((_, x) => x !== i))}>✕</button>}</td>
             </tr>

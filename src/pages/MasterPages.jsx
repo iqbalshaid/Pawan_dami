@@ -246,7 +246,6 @@ export function VendorsPage() {
             ['Contact', (v) => <>{dash(v.contactName)}{v.contacts?.length > 0 && <div className="muted">+{v.contacts.length} more</div>}</>],
             ['Mobile', (v) => dash(v.mobile)], ['GST', (v) => dash(v.gst)],
             ['Email', (v) => dash(v.email)], ['State', (v) => dash(v.state)], ['District', (v) => dash(v.district)], ['TDS', (v) => v.tds],
-            type === 'Purchase' && ['Products', (v) => dash((state.items || []).filter((x) => x.vendorIds?.includes(v.id)).length)],
             actionsColumn((v) => setEdit(v.id), (v) => remove(v, `${label.toLowerCase()} ${v.name}`)),
           ]}
         />

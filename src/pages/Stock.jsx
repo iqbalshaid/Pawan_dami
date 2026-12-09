@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
 import { useStore } from '../store.jsx';
 import { ITEM_CATEGORIES, blankItem, itemErrors, nextSku, stockOf } from '../data.js';
-import { Empty, PageHead } from '../components/ui.jsx';
+import { Empty, Field, Modal, PageHead } from '../components/ui.jsx';
+import ModalFooter from '../components/ModalFooter.jsx';
 import { lc } from '../components/format.js';
 import { ColumnPicker, ExportButtons, ImportButtons, ImportMsg } from '../components/DataIO.jsx';
 import { downloadCsv, parseCsv, readFileText } from '../components/csv.js';
 import { usePaged } from '../components/Pager.jsx';
 import Select from '../components/Select.jsx';
+import { RowActions } from '../components/DataTable.jsx';
 
 // Inventory import format. "Current Stock" = physical stock today; the product's Opening Qty is worked back
 // from it (Current Stock − received + dispatched) so In Stock on this page shows exactly that number.
@@ -103,11 +105,11 @@ export default function StockPage({ kind = 'purchase' }) {
   const [colsOpen, setColsOpen] = useState(false);
   const [hidden, setHidden] = useState([]); // column labels switched off in "Columns"
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(null); // product being edited (id)
   // every truck's quantities (no party / price) – sent with the Inventory page data (stock_lines)
   const moves = state.stockAdvices || [];
   const stock = (x) => stockOf(x, moves);
   const headName = (id) => state.groupHeads?.find((g) => g.id === id)?.name;
-  const vendorNames = (x) => (x.vendorIds || []).map((id) => state.vendors?.find((v) => v.id === id)?.name).filter(Boolean);
   const mine = (state.items || [])
     .filter((x) => x.active && x.kind !== 'service' && x.use === kind)
     .map((x) => ({ ...x, s: stock(x), band: bandOf(stock(x).inStock, x.maxStock) }));
@@ -119,6 +121,8 @@ export default function StockPage({ kind = 'purchase' }) {
 
   // every column once: [label, cell, optional sort-free export value]
   const ALL = [
+    // Action = the first column, like every other table (Edit icon); shown / hidden in "Columns", never exported
+    ...(canImport ? [['Action', (x) => <RowActions onEdit={() => setEditing(x.id)} />, null]] : []),
     ['SKU', (x) => <b>{x.code}</b>, (x) => x.code],
     ['Item Name', (x) => <>{x.name}<div className="muted">{headName(x.groupHead) || ''}</div></>, (x) => x.name],
     ['Size', (x) => x.size || '—', (x) => x.size],
@@ -133,7 +137,6 @@ export default function StockPage({ kind = 'purchase' }) {
     ['Max Level', (x) => (x.maxStock ? n(x.maxStock) : '—'), (x) => x.maxStock || ''],
     ...(purchase ? [
       ['Suggested Purchase', (x) => (x.s.toBuy ? <b>{n(x.s.toBuy)} {x.uom}</b> : '—'), (x) => x.s.toBuy || ''],
-      ['Suppliers', (x) => <span className="clip">{vendorNames(x).join(', ') || '—'}</span>, (x) => vendorNames(x).join('; ')],
     ] : []),
     ['Stock Value', (x) => inr0(Math.max(0, x.s.inStock) * (Number(x.rate) || 0)), (x) => Math.round(Math.max(0, x.s.inStock) * (Number(x.rate) || 0))],
     ['Band', (x) => (x.band ? <span className={`badge ${BANDS.find((b) => b.key === x.band).tone}`}>{BANDS.find((b) => b.key === x.band).label.replace(' Stock', '')}</span> : <span className="muted">No max level</span>), (x) => BANDS.find((b) => b.key === x.band)?.label || ''],
@@ -197,7 +200,7 @@ export default function StockPage({ kind = 'purchase' }) {
             <option value="">All Bands</option>
             {BANDS.map((b) => <option key={b.key} value={b.key}>{b.label}</option>)}
           </Select>
-          <ExportButtons title={`Inventory – ${noun}`} filename={`inventory-${kind}`} rows={rows} columns={ALL.map((c) => [c[0], c[2]])} />
+          <ExportButtons title={`Inventory – ${noun}`} filename={`inventory-${kind}`} rows={rows} columns={ALL.filter((c) => c[2]).map((c) => [c[0], c[2]])} />
           {canImport && <ImportButtons onFormat={downloadFormat} onFile={importFile} />}
           <button type="button" className="btn" onClick={() => setColsOpen(true)}>Columns ({cols.length}/{ALL.length})</button>
           <button type="button" className="btn" disabled={busy} onClick={recalc}>{busy ? 'Recalculating…' : 'Recalculate & Verify'}</button>
@@ -213,11 +216,43 @@ export default function StockPage({ kind = 'purchase' }) {
         )}
         {pager}
       </div>
+      {editing && (() => {
+        const x = mine.find((m) => m.id === editing);
+        return x ? <StockEditModal item={x} moves={moves} onClose={() => setEditing(null)} onSave={(patch) => { updateRow('items', x.id, patch); setEditing(null); setMsg({ tone: 'ok', text: `${x.code} – ${x.name} updated.` }); }} /> : null;
+      })()}
       {colsOpen && (
         <ColumnPicker title="Columns – show / hide" initial={cols.map((c) => c[0])} hint="Tick the columns to show in the table below."
           columns={ALL.map((c) => c[0])} confirmLabel="Apply"
           onConfirm={(keep) => { setHidden(ALL.map((c) => c[0]).filter((l) => !keep.includes(l))); setColsOpen(false); }} onClose={() => setColsOpen(false)} />
       )}
     </>
+  );
+}
+
+/** Edit one product's stock figures from the Inventory page: Current Stock (the Opening Qty is worked back from it), price, levels, location. */
+function StockEditModal({ item, moves, onClose, onSave }) {
+  const cur = stockOf(item, moves).inStock;
+  const [f, setF] = useState({ cur: r3(cur), rate: item.rate ?? '', moq: item.moq ?? '', minStock: item.minStock ?? '', maxStock: item.maxStock ?? '', location: item.location || '' });
+  const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
+  const numOk = (v) => v === '' || (Number.isFinite(Number(v)) && Number(v) >= 0);
+  const bad = !['rate', 'moq', 'minStock', 'maxStock'].every((k) => numOk(f[k])) || f.cur === '' || !Number.isFinite(Number(f.cur))
+    || (Number(f.maxStock) && Number(f.minStock) > Number(f.maxStock));
+  const save = () => {
+    const moved = stockOf({ ...item, openingStock: 0 }, moves).inStock;
+    const num = (v) => (v === '' ? '' : Number(v));
+    onSave({ openingStock: r3(Number(f.cur) - moved), rate: num(f.rate), moq: num(f.moq), minStock: num(f.minStock), maxStock: num(f.maxStock), location: f.location.trim() });
+  };
+  const inp = (label, k, props = {}, hint) => <Field label={label} hint={hint}><input type="number" min="0" step="0.001" value={f[k]} onChange={(e) => set(k, e.target.value)} {...props} /></Field>;
+  return (
+    <Modal title={`Edit – ${item.code} · ${item.name}${item.size ? ' ' + item.size : ''}`} onClose={onClose} footer={<ModalFooter onClose={onClose} onSave={save} disabled={bad} label="Save" />}>
+      <div className="form-grid">
+        {inp(`Current Stock (${item.uom})`, 'cur', { min: undefined }, 'The stock you have now; Opening Qty is adjusted to match (trucks already counted stay as they are).')}
+        {inp(`Price (₹ / ${item.uom})`, 'rate')}
+        {inp(`Safety Stock (${item.uom})`, 'minStock')}
+        {inp(`MOQ (${item.uom})`, 'moq')}
+        {inp(`Max Level (${item.uom})`, 'maxStock', {}, Number(f.maxStock) && Number(f.minStock) > Number(f.maxStock) ? 'Max level must be more than safety stock' : '')}
+        <Field label="Store / Yard Location"><input value={f.location} onChange={(e) => set('location', e.target.value)} /></Field>
+      </div>
+    </Modal>
   );
 }

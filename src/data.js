@@ -533,7 +533,6 @@ export function impactOf(kind, row, state) {
     add((state.orders || []).filter((o) => o.items.some((l) => lineIsItem(l, row))), 'order / indent(s)');
   }
   if (kind === 'vendors') {
-    add((state.items || []).filter((x) => x.vendorIds?.includes(row.id)), 'product(s)');
     add((state.orders || []).filter((o) => norm(o.po?.supplier) === norm(row.name) || norm(o.party) === norm(row.name)), 'order / PO(s)');
     add(state.advices.filter((a) => norm(a.party) === norm(row.name)), 'advice(s)');
   }

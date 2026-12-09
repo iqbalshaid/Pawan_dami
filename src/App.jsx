@@ -121,12 +121,11 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page?.ready, user?.role, user?.email, user?.mobile, state.settings?.companyContact]);
   // which page_data the open route needs
-  const want = pageFor(pathname);
-  const wantKey = `${want.page}|${want.sub || ''}`;
   const dashOk = canMenu('dashboard');
+  // no Dashboard menu: nothing to load on '/' – MenuGuard sends the user straight to the first page they may open
+  const want = pathname === '/' && !dashOk ? { page: null } : pageFor(pathname);
+  const wantKey = `${want.page}|${want.sub || ''}`;
   React.useEffect(() => {
-    // a user without the Dashboard menu is sent on to their first page (MenuGuard) – never ask the server for the Dashboard
-    if (user && want.page === 'dashboard' && !dashOk) return;
     if (user && want.page) loadPage(want.page, want.sub);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wantKey, user?.id, dashOk]);
