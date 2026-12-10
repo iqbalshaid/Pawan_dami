@@ -289,12 +289,12 @@ export default function Dashboard() {
     const m = stage === 'OUT' ? 'gateout' : moduleAt(stage, sub);
     return !!m && can(sub, m, 'view');
   };
-  const adv = state.advices.filter((a) => canSee(a.type, a.stage));
+  const adv = state.advices.filter((a) => canSee(a.type, a.stage) && !a.arrivalRejected);
   const visibleSubs = SUBSYSTEMS.filter((s) => stagesFor(s.key).some((k) => canSee(s.key, k)));
   const inside = adv.filter((a) => INSIDE.includes(a.stage));
   // trucks whose current step has crossed its TAT rule (Master → TAT Settings)
   const hasTat = tatRulesOf(state.settings).length > 0;
-  const tatLate = adv.filter((a) => a.stage !== 'OUT' && stepTat(a, state.settings, moduleAt(a.stage, a.type))?.late);
+  const tatLate = adv.filter((a) => a.stage !== 'OUT' && stepTat(a, state.settings, a.arrival && !a.adviceDone ? 'inventory' : moduleAt(a.stage, a.type))?.late);
   const done = adv.filter((a) => a.stage === 'OUT');
   const waiting = adv.filter((a) => a.stage === 'CREATED');
   const inProcessMT = adv.filter((a) => a.stage !== 'OUT').reduce((s, a) => s + plannedTotal(a), 0);

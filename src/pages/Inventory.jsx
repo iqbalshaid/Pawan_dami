@@ -2,14 +2,16 @@ import PartyCard from '../components/PartyCard.jsx';
 import React, { useState } from 'react';
 import Ico from '../components/Icon.jsx';
 import { useStore } from '../store.jsx';
-import { actOf, labelsFor, lineIsItem, pendingFrom, sourcesFor, termsText } from '../data.js';
-import { AdviceSummary, Badge, Empty, Field, Modal, PageHead, biltyOf, biltyPending, fmtDT, materialNames, materialSizes, plannedTotal, statusText } from '../components/ui.jsx';
+import { actOf, labelsFor, lineIsItem, minText, orderInfo, pendingFrom, sourcesFor, stepTat, tatRuleFor, tatStatusText, termsText } from '../data.js';
+import { PrintSlipButton } from '../components/PrintSlipButton.jsx';
+import { AdviceSummary, Badge, Empty, Field, Modal, OrderBox, PageHead, biltyOf, biltyPending, fmtDT, materialNames, materialSizes, plannedTotal, rateOfAdvice, rateText, statusText } from '../components/ui.jsx';
 import { ExportButtons } from '../components/DataIO.jsx';
 import ModalFooter from '../components/ModalFooter.jsx';
 import Tabs from '../components/Tabs.jsx';
 import Combo from '../components/Combo.jsx';
 import { usePaged } from '../components/Pager.jsx';
-import { fmtDate } from '../components/format.js';
+import { useListFilter } from '../components/ListFilter.jsx';
+import { fmtDate, fmtWeekDT } from '../components/format.js';
 import Select from '../components/Select.jsx';
 
 const emptyItem = { desc: '', size: '', grade: '', reqQty: '', planQty: '' };
@@ -33,18 +35,24 @@ export function InventoryPage({ sub }) {
   const L = labelsFor(sub);
   const [editing, setEditing] = useState(null);
   const [view, setView] = useState(null);
-  const [q, setQ] = useState('');
   const [tab, setTab] = useState('pending');
   const [finishing, setFinishing] = useState(null); // arrived vehicle the advice is being made for
   const [acting, setActing] = useState(null); // pending order (source) the Action form is open for
   const [peek, setPeek] = useState(null); // pending order shown in View
-  const arrived = state.advices.filter((a) => a.type === sub && a.arrival && !a.adviceDone)
-    .filter((a) => !q || [a.transport.vehicle, a.transport.name, a.transport.driver].join(' ').toLowerCase().includes(q.toLowerCase()));
-  const rows = state.advices.filter((a) => a.type === sub && !(a.arrival && !a.adviceDone)).filter((a) =>
-    !q || [a.no, a.party, a.transport.vehicle, a.transport.name].join(' ').toLowerCase().includes(q.toLowerCase())
-  );
+  const arrivedAll = state.advices.filter((a) => a.type === sub && a.arrival && !a.adviceDone && !a.arrivalRejected);
+  const rowsAll = state.advices.filter((a) => a.type === sub && !a.arrivalRejected && !(a.arrival && !a.adviceDone));
+  // search / party / date filter of the open tab
+  const { rows: listed, bar, reset } = useListFilter(tab === 'pending' ? arrivedAll : rowsAll, {
+    text: (a) => [a.no, a.party, a.orderRef, a.transport?.vehicle, a.transport?.name, a.transport?.driver, materialNames(a), a.arrival?.biltyNo].join(' '),
+    party: (a) => a.party, date: (a) => a.arrival?.time || a.date, partyLabel: `All ${L.party}s`, placeholder: 'Search advice / party / order / truck / transporter…',
+  });
+  const arrived = tab === 'pending' ? listed : arrivedAll;
+  const rows = tab === 'pending' ? rowsAll : listed;
+  // a TAT rule on the Advice page (Master → TAT Settings): time from the vehicle's arrival to its advice – red when late
+  const hasTat = !!tatRuleFor(state.settings, sub, 'inventory');
+  const tatOf = (a) => stepTat(a, state.settings, 'inventory');
   const sel = view && state.advices.find((a) => a.id === view);
-  const { shown, pager } = usePaged(tab === 'pending' ? arrived : rows);
+  const { shown, pager } = usePaged(listed);
 
   return (
     <>
@@ -56,7 +64,7 @@ export function InventoryPage({ sub }) {
             <ExportButtons
               title={`${sub === 'sales' ? 'Sales' : 'Purchase'} ${L.advice}`} filename={`${sub}-advices`} rows={rows}
               columns={[
-                ['Advice', (a) => a.no], ['Date', (a) => fmtDT(a.date)], [L.party, (a) => a.party], ['Order Ref', (a) => a.orderRef], ['Material', materialNames], ['Size', materialSizes],
+                ['Advice', (a) => a.no], ['Date', (a) => fmtDT(a.date)], [L.party, (a) => a.party], ['Order Ref', (a) => a.orderRef], ['Material', materialNames], ['Size', materialSizes], ['Rate (₹/MT)', (a) => rateText(rateOfAdvice(a, state))],
                 ['Plan Qty', plannedTotal], ['Truck', (a) => a.transport.vehicle], ['Transporter', (a) => a.transport.name],
                 ...(sub === 'purchase' ? [['Bilty / LR', (a) => biltyOf(a) || biltyPending(a)]] : []), ['Status', statusText],
               ]}
@@ -64,15 +72,15 @@ export function InventoryPage({ sub }) {
           </>
         }
       />
-      <Tabs value={tab} onChange={setTab} tabs={[
-        { key: 'pending', label: `${L.advice} Pending`, count: state.advices.filter((a) => a.type === sub && a.arrival && !a.adviceDone).length },
-        { key: 'advices', label: `${L.advice}s Created`, count: rows.length },
+      <Tabs value={tab} onChange={(k) => { setTab(k); reset(); }} tabs={[
+        { key: 'pending', label: `${L.advice} Pending`, count: state.advices.filter((a) => a.type === sub && a.arrival && !a.adviceDone && !a.arrivalRejected).length },
+        { key: 'advices', label: `${L.advice}s Created`, count: rowsAll.length },
       ]} />
       <div className="card">
-        <div className="toolbar"><input placeholder="Search advice / party / truck / transporter…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+        {bar}
         {tab === 'pending' ? (arrived.length === 0 ? <Empty text="No arrived vehicle is waiting for an advice. Record the arrival in Vehicle Arrival first." /> : (
           <div className="tbl-scroll"><table className="tbl">
-            <thead><tr><th>Action</th><th>Arrived</th><th>Truck</th><th>{sub === 'purchase' ? 'Vendor' : 'Party'}</th><th>Transporter</th>{sub === 'purchase' && <th>Bilty / LR</th>}{sub === 'purchase' && <th>Material (from bill)</th>}</tr></thead>
+            <thead><tr><th>Action</th><th>Arrived</th><th>Truck</th><th>{sub === 'purchase' ? 'Vendor' : 'Party'}</th><th>Transporter</th><th>Order</th>{sub === 'purchase' && <th>Bilty / LR</th>}{sub === 'purchase' && <th>Material (from bill)</th>}<th>Rate (₹/MT)</th>{hasTat && <th>TAT</th>}</tr></thead>
             <tbody>
               {shown.map((a) => (
                 <tr key={a.id}>
@@ -80,15 +88,18 @@ export function InventoryPage({ sub }) {
                   <td>{fmtDT(a.arrival.time)}<div className="muted">{a.arrival.by}</div></td>
                   <td><span className="truck sm">{a.transport.vehicle}</span></td>
                   <td>{a.party || '—'}</td><td>{a.transport.name}</td>
+                  <td>{a.orderRef || '—'}</td>
                   {sub === 'purchase' && <td>{a.arrival.biltyNo || '—'}</td>}
                   {sub === 'purchase' && <td className="clip">{materialNames(a) || '—'}</td>}
+                  <td>{rateText(rateOfAdvice(a, state))}</td>
+                  {hasTat && <td>{tatOf(a)?.late ? <span className="badge red">{tatStatusText(tatOf(a), fmtWeekDT)}</span> : tatStatusText(tatOf(a), fmtWeekDT)}</td>}
                 </tr>
               ))}
             </tbody>
           </table></div>
         )) : rows.length === 0 ? <Empty text="No records found." /> : (
           <div className="tbl-scroll"><table className="tbl">
-            <thead><tr><th>Action</th><th>Advice</th><th>{L.party}</th><th>Material</th><th>Size</th><th>Plan Qty</th><th>Truck</th><th>Transporter</th>{sub === 'purchase' && <th>Bilty / LR</th>}<th>Status</th></tr></thead>
+            <thead><tr><th>Action</th><th>Advice</th><th>{L.party}</th><th>Material</th><th>Size</th><th>Rate (₹/MT)</th><th>Plan Qty</th><th>Truck</th><th>Transporter</th>{sub === 'purchase' && <th>Bilty / LR</th>}<th>Status</th></tr></thead>
             <tbody>
               {shown.map((a) => (
                 <tr key={a.id}>
@@ -99,6 +110,7 @@ export function InventoryPage({ sub }) {
                   <td><b>{a.no}</b><div className="muted">{fmtDT(a.date)}</div></td>
                   <td>{a.party}</td>
                   <td className="clip">{materialNames(a)}</td><td className="clip">{materialSizes(a)}</td>
+                  <td>{rateText(rateOfAdvice(a, state))}</td>
                   <td>{plannedTotal(a)}</td>
                   <td><span className="truck sm">{a.transport.vehicle}</span></td>
                   <td>{a.transport.name}</td>
@@ -114,7 +126,8 @@ export function InventoryPage({ sub }) {
 
       {sel && (
         <Modal title={`${sel.no} – Details`} wide onClose={() => setView(null)}>
-          <AdviceSummary a={sel} />
+          <div style={{ textAlign: 'right', marginBottom: 6 }}><PrintSlipButton a={sel} title={sel.type === 'purchase' ? 'Unloading Advice' : 'Loading Advice'} rate /></div>
+          <AdviceSummary a={sel} rate orderBox />
         </Modal>
       )}
       {peek && (
@@ -133,8 +146,8 @@ export function InventoryPage({ sub }) {
             <div className="alert info">This order came from AutoRocket without material. Press <b>Action</b> and enter the items and qty for this truck. The order stays here for more trucks until it is closed (Sales Order → View → Close Order).</div>
           ) : (
             <table className="tbl mini">
-              <thead><tr><th>Product</th><th>Size</th><th>Ordered</th><th>Left to plan</th></tr></thead>
-              <tbody>{peek.items.map((i, n) => <tr key={n}><td>{i.desc}</td><td>{i.size}</td><td>{i.qty}</td><td>{i.left}</td></tr>)}</tbody>
+              <thead><tr><th>Product</th><th>Size</th><th>Ordered</th><th>Left to plan</th><th>Rate (₹/MT)</th></tr></thead>
+              <tbody>{peek.items.map((i, n) => <tr key={n}><td>{i.desc}</td><td>{i.size}</td><td>{i.qty}</td><td>{i.left}</td><td>{rateText(i.rate)}</td></tr>)}</tbody>
             </table>
           )}
           {can(sub, 'inventory', 'create') && <div style={{ marginTop: 12 }}><button className="btn primary" onClick={() => { setActing(peek); setPeek(null); }}><Ico name="action" />Action</button></div>}
@@ -238,6 +251,17 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
     return fromOrder(sub, o, blank(sub));
   });
   const act = L.act; // Sales = Loading, Purchase = Unloading
+  // Advice for an arrived truck made later than the TAT (Master → TAT Settings → Advice): the reason for the delay is required
+  const tat = finish ? stepTat(advice, state.settings, 'inventory') : null;
+  const late = !!tat?.late;
+  const [lateReason, setLateReason] = useState('');
+  // the arrival can be rejected instead – the truck then does not go to Gate In and leaves the Advice Pending list
+  const [rejecting, setRejecting] = useState(false);
+  const [rejectReason, setRejectReason] = useState('');
+  const rejectArrival = () => {
+    updateAdvice(advice.id, { arrivalRejected: { by: user.name, time: new Date().toISOString(), reason: rejectReason.trim() } });
+    onClose();
+  };
   // does the freight cost sit with us? (Sales FOR / Purchase EX)
   const weBear = sub === 'purchase' ? f.freightTerms === 'ex' : f.freightTerms === 'for';
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
@@ -288,7 +312,7 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
     if (!buy) return { ...s, party: name };
     return { ...s, party: name, vendorInfo: v ? { contact: v.contactName || '', mobile: v.mobile || '', email: v.email || '', address: v.address || '', gst: v.gst || '' } : s.vendorInfo };
   });
-  const valid = f.party && (!source || f.orderRef) && f.items.every((i) => i.desc && i.planQty && (buy || i.grade)); // Sales: the Type is needed so the stock of the right type goes down
+  const valid = f.party && (!source || f.orderRef) && f.items.every((i) => i.desc && i.planQty && (buy || i.grade)) && (!late || lateReason.trim()); // Sales: the Type is needed so the stock of the right type goes down
 
   const save = () => {
     const data = {
@@ -298,7 +322,7 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
       items: f.items.map((i) => ({ ...i, reqQty: Number(i.reqQty) || 0, planQty: Number(i.planQty) || 0, ...(i.rate !== undefined ? { rate: Number(i.rate) || 0 } : {}) })),
     };
     if (advice && finish) {
-      updateAdvice(advice.id, { ...data, adviceDone: true, adviceBy: user.name, adviceTime: new Date().toISOString() });
+      updateAdvice(advice.id, { ...data, adviceDone: true, adviceBy: user.name, adviceTime: new Date().toISOString(), ...(late ? { adviceLate: { reason: lateReason.trim(), lateMin: tat.lateMin } } : {}) });
       return onClose();
     }
     if (advice) {
@@ -314,7 +338,23 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
 
   return (
     <Modal title={finish ? `Create ${L.advice} – ${advice.transport.vehicle}` : advice ? `Edit ${L.advice} – ${advice.no}` : `Create ${manual ? 'Manual ' : ''}${L.advice}${source ? ` – ${source.ref}` : ''}`} wide onClose={onClose}
-      footer={<ModalFooter onClose={onClose} onSave={save} disabled={!valid} label={advice && !finish ? 'Save Changes' : 'Create Advice'} />}>
+      footer={rejecting
+        ? <><button className="btn" onClick={() => setRejecting(false)}>Back</button><button className="btn danger" disabled={!rejectReason.trim()} onClick={rejectArrival}>Reject Arrival</button></>
+        : <>{finish && <button className="btn danger" style={{ marginRight: 'auto' }} onClick={() => setRejecting(true)}>Reject Arrival</button>}<ModalFooter onClose={onClose} onSave={save} disabled={!valid} label={advice && !finish ? 'Save Changes' : 'Create Advice'} /></>}>
+      {rejecting && (
+        <div className="action-box">
+          <b>Reject this vehicle's arrival?</b>
+          <p className="muted" style={{ margin: '4px 0 8px' }}>No advice is made, the vehicle does not go to Gate In and it will not come inside. It moves to <b>Vehicle Arrival → Rejected</b>.</p>
+          <Field label="Reason for rejection *"><textarea rows={2} value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} placeholder="e.g. Wrong material / order already completed / vehicle not allowed" autoFocus /></Field>
+        </div>
+      )}
+      {!rejecting && late && (
+        <div className="action-box">
+          <div className="alert warn">This advice is late – the TAT was <b>{tat.rule.value} {tat.rule.unit}</b> after arrival and it is late by <b>{minText(tat.lateMin)}</b>.</div>
+          <Field label="Reason for the delay *"><textarea rows={2} value={lateReason} onChange={(e) => setLateReason(e.target.value)} placeholder="Why was the advice not made in time?" /></Field>
+        </div>
+      )}
+
       {f.transport.name && (
         <>
           <h4>Transporter Details</h4>
@@ -336,9 +376,10 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
             )}
         </div>
       )}
+      {finish && f.orderRef && <OrderBox info={orderInfo(state.orders, state.advices, { type: sub, orderRef: f.orderRef })} />}
       {finish && pickedOrder && (
         <>
-          <h4>Order Details</h4>
+          <h4>Order Items</h4>
           <div className="grid2">
             {buy && <div className="kv"><span>PO No.</span><b>{pickedOrder.ref}</b></div>}
             <div className="kv"><span>Order Date</span><b>{fmtDate(pickedOrder.o.date)}</b></div>

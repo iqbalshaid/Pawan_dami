@@ -1,10 +1,11 @@
 import { materialText, netText } from '../components/ui.jsx';
 import { fmtDT } from '../components/format.js';
+import { printPdf } from './printPdf.js';
 
 // jsPDF's built-in fonts are Latin-1 only
 const t = (v) => String(v ?? '—').replace(/₹/g, 'Rs. ').replace(/[–—]/g, '-').replace(/[^\x00-\xFF]/g, '') || '—';
 
-/** Download the gate pass of a sales truck as a PDF (Gate Pass No., truck, party, material, invoice, e-way bill). */
+/** Print the gate pass of a sales truck (PDF in the print dialog) (Gate Pass No., truck, party, material, invoice, e-way bill). */
 export async function downloadGatePass(a) {
   const [{ jsPDF }, { autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
@@ -50,5 +51,5 @@ export async function downloadGatePass(a) {
     doc.text(label, x, y + 12);
   });
 
-  doc.save(`GatePass-${t(a.dispatch?.gatePassNo || a.no).replace(/[^\w.-]+/g, '_')}.pdf`);
+  printPdf(doc); // opens the print dialog
 }

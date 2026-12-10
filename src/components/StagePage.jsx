@@ -3,10 +3,12 @@ import Ico from './Icon.jsx';
 import { useStore } from '../store.jsx';
 import { labelsFor, stepTat, tatRuleFor, tatStatusText } from '../data.js';
 import { fmtWeekDT } from './format.js';
-import { AdviceSummary, Badge, Empty, Modal, PageHead, fmtDT, materialNames, materialSizes, statusText } from './ui.jsx';
+import { PrintSlipButton } from './PrintSlipButton.jsx';
+import { AdviceSummary, Badge, Empty, Modal, PageHead, fmtDT, materialNames, materialSizes, rateOfAdvice, rateText, statusText } from './ui.jsx';
 import { ExportButtons } from './DataIO.jsx';
 import Tabs from './Tabs.jsx';
 import { usePaged } from './Pager.jsx';
+import { useListFilter } from './ListFilter.jsx';
 
 /**
  * Generic queue page. tabs: [{ key, label, stages:[...], filter?, title, Form, readOnly?, cols? }]
@@ -35,10 +37,19 @@ export default function StagePage({ sub, module, title, subtitle, tabs, minimalS
     value: (a) => tatStatusText(stepTat(a, state.settings, module), fmtWeekDT),
     danger: (a) => !!stepTat(a, state.settings, module)?.late,
   };
-  const cols = [...(tab.cols || []), ...(tatCol ? [tatCol] : [])];
+  // Invoice (Sales) and Accounts see the rate and the order (ordered / dispatched / pending) of every truck
+  const money = module === 'billing' || module === 'accounts';
+  // the weighments (first / final / net) are shown on every step after the final weighment
+  const showWeights = money || ['gatepass', 'grn'].includes(module);
+  const rateCol = money && { label: 'Rate (₹/MT)', value: (a) => rateText(rateOfAdvice(a, state)) };
+  const cols = [...(rateCol ? [rateCol] : []), ...(tab.cols || []), ...(tatCol ? [tatCol] : [])];
 
   const all = state.advices.filter((a) => a.type === sub);
-  const rows = all.filter((a) => match(tab, a));
+  // search / party / date filter of the open tab
+  const { rows, bar, reset } = useListFilter(all.filter((a) => match(tab, a)), {
+    text: (a) => [a.no, a.party, a.transport?.vehicle, a.transport?.name, a.transport?.driver, materialNames(a), a.orderRef, a.billing?.invoiceNo, a.dispatch?.gatePassNo, a.grn?.grnNo].join(' '),
+    party: (a) => a.party, date: (a) => a.arrival?.time || a.date, partyLabel: `All ${L.party}s`, placeholder: 'Search advice / truck / party / transporter / material…',
+  });
   const { shown, pager } = usePaged(rows);
   const selected = sel && state.advices.find((a) => a.id === sel.id);
   const close = () => setSel(null);
@@ -60,15 +71,16 @@ export default function StagePage({ sub, module, title, subtitle, tabs, minimalS
           />
         }
       />
-      <Tabs value={tabKey} onChange={setTabKey} tabs={tabs.map((t) => ({ key: t.key, label: t.label, count: all.filter((a) => match(t, a)).length }))} />
+      <Tabs value={tabKey} onChange={(k) => { setTabKey(k); reset(); }} tabs={tabs.map((t) => ({ key: t.key, label: t.label, count: all.filter((a) => match(t, a)).length }))} />
 
       <div className="card">
+        {bar}
         {rows.length === 0 ? (
           <Empty text="No trucks." />
         ) : (
           <div className="tbl-scroll"><table className="tbl stage-tbl">
             <colgroup>
-              <col className="stage-col-action" />
+              <col className={`stage-col-action${tab.rowActions || tab.Edit ? " wide" : ""}`} />
               <col className="stage-col-advice" />
               <col className="stage-col-truck" />
               <col className="stage-col-party" />
@@ -113,7 +125,8 @@ export default function StagePage({ sub, module, title, subtitle, tabs, minimalS
 
       {selected && (
         <Modal title={`${tab.title || tab.label} – ${selected.no}${sel.mode === 'view' ? ' (View)' : sel.mode === 'edit' ? ' (Edit)' : ''}`} wide onClose={close}>
-          <AdviceSummary a={selected} hideItems minimal={minimalSummary} />
+          <div className="no-print" style={{ textAlign: 'right', marginBottom: 6 }}><PrintSlipButton a={selected} title={tab.title || tab.label} rate={money} weights={showWeights} /></div>
+          <AdviceSummary a={selected} hideItems minimal={minimalSummary} rate={money} orderBox={money} weights={showWeights} />
           {sel.mode === 'edit' ? (
             tab.Edit && tab.editable?.(selected) && canAct ? (
               <div className="action-box">

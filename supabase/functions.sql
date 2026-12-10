@@ -455,9 +455,9 @@ begin
     if p_sub not in ('sales', 'purchase') or not public.can_do(p_sub || '.' || p_page, 'view') then
       raise exception 'No access to this page';
     end if;
-    money := p_page in ('billing', 'docverify', 'bilty', 'inventory', 'order', 'orderapproval', 'indent', 'indentapproval', 'po');
+    money := p_page in ('billing', 'docverify', 'bilty', 'inventory', 'order', 'orderapproval', 'indent', 'indentapproval', 'po', 'arrival', 'accounts');
     res := res || jsonb_build_object('advices', public.records_json('advices', p_sub, money));
-    if p_page in ('order', 'orderapproval', 'indent', 'indentapproval', 'po', 'inventory') then
+    if p_page in ('order', 'orderapproval', 'indent', 'indentapproval', 'po', 'inventory', 'arrival', 'billing', 'accounts') then
       res := res || jsonb_build_object('orders', public.records_json('orders', p_sub, money));
     end if;
     masters := case
@@ -572,7 +572,7 @@ begin
   foreach s in array array['sales', 'purchase'] loop
     if not public.can_sub(s, array['view']) then continue; end if;
     select coalesce(jsonb_object_agg(m, n), '{}'::jsonb) into c from (
-      select public.module_at(data ->> 'stage', s) m, count(*) n from public.app_records
+      select (case public.module_at(data ->> 'stage', s) when 'clearance' then 'gatepass' when 'docverify' then 'billing' else public.module_at(data ->> 'stage', s) end) m, count(*) n from public.app_records
       where collection = 'advices' and data ->> 'type' = s and data ->> 'stage' <> 'OUT' group by 1) x
     where m is not null;
     -- trucks that crossed the exit TAT while waiting at Gate-Out owe a re-weighment (Final Weighment page)

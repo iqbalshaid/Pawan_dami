@@ -73,9 +73,10 @@ begin
     if p_sub not in ('sales', 'purchase') or not public.can_do(p_sub || '.' || k, 'view') then
       raise exception 'No access to this page';
     end if;
-    money := p_page in ('billing', 'docverify', 'bilty', 'inventory', 'advice', 'order', 'orderapproval', 'indent', 'indentapproval', 'po');
+    money := p_page in ('billing', 'docverify', 'bilty', 'inventory', 'advice', 'order', 'orderapproval', 'indent', 'indentapproval', 'po', 'arrival', 'accounts');   -- arrival + accounts: the order's rate is shown there
     res := res || jsonb_build_object('advices', public.records_json('advices', p_sub, money));
-    if p_page in ('order', 'orderapproval', 'indent', 'indentapproval', 'po', 'inventory', 'advice') then
+    -- arrival (pick the order the truck comes for), billing / accounts (the order's ordered / dispatched / pending) also need the orders
+    if p_page in ('order', 'orderapproval', 'indent', 'indentapproval', 'po', 'inventory', 'advice', 'arrival', 'billing', 'accounts') then
       res := res || jsonb_build_object('orders', public.records_json('orders', p_sub, money));
     end if;
     masters := case
@@ -83,7 +84,7 @@ begin
       when p_page in ('order', 'orderapproval') then array['items', 'vendors', 'paymentTerms']
       when p_page in ('indent', 'indentapproval', 'po') then array['items', 'vendors', 'departments']
       when p_page in ('inventory', 'advice') then array['items', 'vendors', 'paymentTerms', 'departments']
-      when p_page = 'arrival' then array['items', 'vendors']   -- Vehicle Arrival: transporters and parties
+      when p_page = 'arrival' then array['items', 'vendors']   -- Vehicle Arrival: transporters, parties and the units of the items
       else array['items'] end;   -- stage pages: the item picker of Loading / Unloading
     res := res || jsonb_build_object('pageV2', true);   -- tells the app this database knows the screen page names
   end if;
@@ -236,7 +237,7 @@ begin
   foreach s in array array['sales', 'purchase'] loop
     if not public.can_sub(s, array['view']) then continue; end if;
     select coalesce(jsonb_object_agg(m, n), '{}'::jsonb) into c from (
-      select public.module_at(data ->> 'stage', s) m, count(*) n from public.app_records
+      select (case public.module_at(data ->> 'stage', s) when 'clearance' then 'gatepass' when 'docverify' then 'billing' else public.module_at(data ->> 'stage', s) end) m, count(*) n from public.app_records
       where collection = 'advices' and data ->> 'type' = s and data ->> 'stage' <> 'OUT'
         -- a truck that arrived but has no Loading / Unloading Advice yet is not waiting at Gate In (it waits on the Advice page)
         and not (data ->> 'stage' = 'CREATED' and data ? 'arrival' and coalesce(data ->> 'adviceDone', '') <> 'true')

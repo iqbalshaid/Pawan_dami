@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { STAGES, actOf, commonUnit, labelsFor, stageLabel, termsOf, termsText, unitOf } from '../data.js';
+import { STAGES, actOf, commonUnit, labelsFor, minText, orderInfo, stageLabel, termsOf, termsText, unitOf } from '../data.js';
 import { useStore } from '../store.jsx';
 
-import { fmtDT } from './format.js';
+import { fmtDT, fmtDate } from './format.js';
 
 export { fmtDT }; // lives in format.js; still importable from here
 export const toLocalInput = (iso) => {
@@ -123,8 +123,12 @@ export const fileToDataUrl = (file, max = 1280, quality = 0.72) =>
  * Photo field: "Take photo" opens the camera, "Choose photo" opens the gallery / files (a single input with capture= opens ONLY the camera
  * on a phone and does nothing useful on many tablets). A photo that cannot be read shows a message instead of failing silently.
  */
+// phone / tablet (touch screen) = has a camera to take a photo with; a desktop only chooses a file
+const hasTouch = () => typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches;
+
 export function PhotoInput({ value, onChange, max, quality }) {
   const [err, setErr] = useState('');
+  const touch = hasTouch();
   const pick = async (e) => {
     const f = e.target.files?.[0];
     e.target.value = ''; // the same photo can be picked again
@@ -145,10 +149,12 @@ export function PhotoInput({ value, onChange, max, quality }) {
         </div>
       ) : (
         <div className="photo-pick" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <label className="btn sm" style={{ cursor: 'pointer' }}>
-            📷 Take photo
-            <input type="file" accept="image/*" capture="environment" onChange={pick} style={{ display: 'none' }} />
-          </label>
+          {touch && (
+            <label className="btn sm" style={{ cursor: 'pointer' }}>
+              📷 Take photo
+              <input type="file" accept="image/*" capture="environment" onChange={pick} style={{ display: 'none' }} />
+            </label>
+          )}
           <label className="btn sm" style={{ cursor: 'pointer' }}>
             🖼 Choose photo
             <input type="file" accept="image/*" onChange={pick} style={{ display: 'none' }} />
@@ -167,14 +173,56 @@ const Row = ({ k, v }) => (
   </div>
 );
 
-/** Read-only detail of an advice – used inside all modals */
-export function AdviceSummary({ a, compact, hideItems, minimal }) {
+/** Rate (₹/MT) of an advice: its own rate, the rate on its items, or – for an arrived truck – the rate on its order. 0 when unknown. */
+export const rateOfAdvice = (a, state) =>
+  Number(a.rate) || Number(a.items.find((i) => Number(i.rate) > 0)?.rate) || Number(orderInfo(state.orders, state.advices, a)?.rate) || 0;
+export const rateText = (r) => (Number(r) > 0 ? Number(r).toLocaleString('en-IN') : '—');
+
+/** The order of a truck / order record: ordered, dispatched (Sales) or received (Purchase) so far, still pending and the rate. */
+export function OrderBox({ info, showRate = true }) {
+  const { state } = useStore();
+  if (!info) return null;
+  const buy = info.sub === 'purchase';
+  const unit = unitOf(state.items, info.o.items[0]) || 'MT';
+  const verb = buy ? 'received' : 'dispatched';
+  return (
+    <div className="order-box">
+      <h4>Order Details</h4>
+      <div className="alert info" style={{ marginBottom: 8 }}>
+        <b>{info.party}</b> ordered <b>{info.ordered} {unit}</b> on <b>{fmtDate(info.date)}</b> ({info.ref}) – <b>{info.done} {unit}</b> {verb} so far, <b>{info.pending} {unit}</b> pending.
+      </div>
+      <div className="grid2">
+        <Row k={buy ? 'PO No.' : 'Sales Order'} v={info.ref} />
+        <Row k="Order Date" v={fmtDate(info.date)} />
+        <Row k="Ordered Qty" v={`${info.ordered} ${unit}`} />
+        <Row k={buy ? 'Received so far' : 'Dispatched so far'} v={`${info.done} ${unit}`} />
+        <Row k="Pending Qty" v={`${info.pending} ${unit}`} />
+        {showRate && <Row k="Rate (₹/MT)" v={info.rate > 0 ? rateText(info.rate) : ''} />}
+      </div>
+      <h4>{buy ? 'Received' : 'Dispatched'} date-wise</h4>
+      {info.lines.length === 0 ? <div className="muted">Nothing {verb} yet – the whole {info.ordered} {unit} is pending.</div> : (
+        <table className="tbl mini">
+          <thead><tr><th>Date</th><th>Advice</th><th>Truck</th><th>{buy ? 'Received' : 'Dispatched'}</th><th>Pending after</th></tr></thead>
+          <tbody>
+            {info.lines.map((l, i) => <tr key={i}><td>{fmtDate(l.date)}</td><td>{l.no}</td><td>{l.vehicle || '—'}</td><td><b>{l.qty} {unit}</b></td><td>{l.pendingAfter} {unit}</td></tr>)}
+            <tr><td colSpan={3}><b>Total</b></td><td><b>{info.done} {unit}</b></td><td><b>{info.pending} {unit}</b></td></tr>
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
+/** Read-only detail of an advice – used inside all modals. `rate` = show the rate, `orderBox` = show its order (ordered / dispatched / pending). */
+export function AdviceSummary({ a, compact, hideItems, minimal, rate, orderBox, weights }) {
   const L = labelsFor(a.type);
   const act = actOf(a);
   const total = plannedTotal(a);
   const { state } = useStore();
   const u = (i) => unitOf(state.items, i);
   const tu = commonUnit(state.items, a.items); // unit for totals when every item shares one
+  const advRate = rate ? rateOfAdvice(a, state) : 0;
+  const info = orderBox ? orderInfo(state.orders, state.advices, a) : null;
   return (
     <div className="summary">
       <div className="sum-top">
@@ -186,27 +234,43 @@ export function AdviceSummary({ a, compact, hideItems, minimal }) {
         <Badge a={a} />
       </div>
 
-      {minimal ? <div className="grid2"><Row k={L.party} v={a.party} /><Row k="Order Ref" v={a.orderRef} /></div> : <div className="grid2">
+      {minimal ? <div className="grid2"><Row k={L.party} v={a.party} /><Row k="Order Ref" v={a.orderRef} />{rate && <Row k="Rate (₹/MT)" v={advRate ? rateText(advRate) : ''} />}</div> : <div className="grid2">
         <Row k={L.party} v={a.party} />
         <Row k="Order Ref" v={a.orderRef} />
         <Row k="Transporter" v={a.transport.name} />
         <Row k="Bilty / LR" v={a.gateIn?.biltyNo || (a.gateIn?.biltyPhoto ? 'Photo uploaded at Gate-In' : 'Recorded at Gate-In')} />
+        {rate && <Row k="Rate (₹/MT)" v={advRate ? rateText(advRate) : ''} />}
         <Row k="Required Qty" v={a.reqQty ? `${a.reqQty} ${tu}`.trim() : ''} />
         <Row k={`Planned ${act} Qty`} v={total ? `${total} ${tu}`.trim() : ''} />
-        <Row k="Freight Terms" v={`${termsText(a.type, termsOf(a))}$`} />
+        <Row k="Freight Terms" v={`${termsText(a.type, termsOf(a))}`} />
         <Row k="Billing Party" v={a.billingInfo?.party} />
         <Row k="GST No." v={a.billingInfo?.gst} />
       </div>}
 
+      {weights && (a.tare || a.final) && (
+        <>
+          <h4>Weighment</h4>
+          <div className="grid2">
+            <Row k={`First Weighment (${a.type === 'purchase' ? 'loaded vehicle' : 'empty vehicle'})`} v={a.tare ? wtLabel(a.tare) : 'Not done'} />
+            <Row k={`Final Weighment (${a.type === 'purchase' ? 'empty vehicle' : 'loaded vehicle'})`} v={a.final ? wtLabel(a.final) : 'Not done'} />
+            <Row k="Net Weight" v={a.tare && a.final ? netText(a) : 'Not done'} />
+          </div>
+        </>
+      )}
+
+      {a.adviceLate && <div className="alert warn">Advice was made late{a.adviceLate.lateMin ? ` by ${minText(a.adviceLate.lateMin)}` : ''} – reason: “{a.adviceLate.reason}”</div>}
+      {info && <OrderBox info={info} showRate={false} />}
+
       {!hideItems && <>
       <h4>Material to {act === 'Loading' ? 'load' : 'unload'}</h4>
       <table className="tbl mini">
-        <thead><tr><th>Item</th><th>Size</th><th>Unit</th><th>Req</th><th>Plan</th>{hasLoadQty(a) && <th>{act === 'Loading' ? 'Loaded' : 'Unloaded'}</th>}</tr></thead>
+        <thead><tr><th>Item</th><th>Size</th><th>Unit</th><th>Req</th><th>Plan</th>{hasLoadQty(a) && <th>{act === 'Loading' ? 'Loaded' : 'Unloaded'}</th>}{rate && <th>Rate (₹/MT)</th>}</tr></thead>
         <tbody>
           {a.items.map((i, x) => (
             <tr key={x}>
               <td>{i.desc}{i.extra && <span className="badge amber" style={{ marginLeft: 6 }}>Extra</span>}</td><td>{i.size}</td><td>{u(i)}</td><td>{i.reqQty}</td><td>{i.planQty}</td>
               {hasLoadQty(a) && <td className={Number(i.loadQty) !== Number(i.planQty) ? 'tone-amber' : ''}><b>{i.loadQty ?? i.planQty}</b></td>}
+              {rate && <td>{rateText(i.rate || advRate)}</td>}
             </tr>
           ))}
         </tbody>
@@ -237,7 +301,7 @@ export function Timeline({ a }) {
     { t: `Advice (${a.no}) created`, time: a.date, by: '', done: true },
     { t: `Verification – Gate-In${a.type === 'purchase' && a.gateIn?.biltyNo ? ` · Bilty ${a.gateIn.biltyNo}` : ''}`, time: a.gateIn?.time, by: a.gateIn?.by, done: !!a.gateIn },
     { t: `First Weighment (${a.type === 'purchase' ? 'loaded vehicle' : 'empty vehicle'}) – ${wtText(a.tare)}`, time: a.tare?.time, by: a.tare?.by, note: a.tare?.remark, img: a.tare?.photo, done: !!a.tare },
-    { t: `${act}${a.loading?.end ? ` – ${loadedTotal(a)}` : ''}`, time: a.loading?.end, by: a.loading?.endBy || a.loading?.by, note: a.loading?.changeNote || '', done: !!a.loading?.end },
+    { t: `${act}${a.loading?.end ? ` – ${loadedTotal(a)}` : ''}`, time: a.loading?.end, by: a.loading?.endBy || a.loading?.by, note: a.loading?.changeNote || '', img: a.loading?.photo, done: !!a.loading?.end },
     { t: `Final Weighment (${a.type === 'purchase' ? 'empty vehicle' : 'loaded vehicle'}) – ${wtText(a.final)}${net != null ? ` · Net ${kg(net)}` : ''}`, time: a.final?.time, by: a.final?.by, note: a.final?.remark, img: a.final?.photo, done: !!a.final },
     ...(a.type === 'purchase'
       ? [

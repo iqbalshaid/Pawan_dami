@@ -19,8 +19,8 @@ const PAGE_KEYS = [...COLLECTIONS, 'stockAdvices', 'userDir'];
 // Badge numbers the database does not give, worked out from a page's own data (no extra request when that page is open).
 const extraFrom = (page, data, prev = {}) => {
   const out = { purchase: { ...(prev?.purchase || {}) }, sales: { ...(prev?.sales || {}) } };
-  if (page === 'po') { out.purchase.inventory = (data.advices || []).filter((a) => a.type === 'purchase' && a.arrival && !a.adviceDone).length; Object.assign(out.purchase, orderCounts(data.orders, 'purchase')); }
-  if (page === 'order') { out.sales.inventory = (data.advices || []).filter((a) => a.type === 'sales' && a.arrival && !a.adviceDone).length; Object.assign(out.sales, orderCounts(data.orders, 'sales')); }
+  if (page === 'po') { out.purchase.inventory = (data.advices || []).filter((a) => a.type === 'purchase' && a.arrival && !a.adviceDone && !a.arrivalRejected).length; Object.assign(out.purchase, orderCounts(data.orders, 'purchase')); }
+  if (page === 'order') { out.sales.inventory = (data.advices || []).filter((a) => a.type === 'sales' && a.arrival && !a.adviceDone && !a.arrivalRejected).length; Object.assign(out.sales, orderCounts(data.orders, 'sales')); }
   if (page === 'grn') out.purchase.accounts = (data.advices || []).filter((a) => a.type === 'purchase' && a.grn && !a.accounts && ['CLEARED', 'OUT'].includes(a.stage)).length;
   return out;
 };

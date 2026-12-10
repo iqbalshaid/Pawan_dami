@@ -1,17 +1,20 @@
 import React, { useEffect, useState } from 'react';
 import { createWorker } from 'tesseract.js';
-import { aiBillDetails, aiReadBill, aiReadBilty, aiReadWeight } from '../lib/aiScan.js';
+import { aiReadBill, aiReadBilty, aiReadWeight } from '../lib/aiScan.js';
 import { downloadGatePass } from '../lib/gatePassPdf.js';
+import { downloadInvoice } from '../lib/invoicePdf.js';
 import Ico from '../components/Icon.jsx';
 import StagePage from '../components/StagePage.jsx';
 import PartyCard from '../components/PartyCard.jsx';
 import Combo from '../components/Combo.jsx';
+import Tabs from '../components/Tabs.jsx';
+import { useListFilter } from '../components/ListFilter.jsx';
 import { Badge, Empty, Modal, PageHead, fileToDataUrl } from '../components/ui.jsx';
 import { Field, PhotoInput, materialText, kg, loadedTotal, netOf, netText, plannedTotal, wtLabel } from '../components/ui.jsx';
 import History from '../components/History.jsx';
 import { doneBy, fmtDT, fmtDate, inr, nowISO } from '../components/format.js';
 import { useStore } from '../store.jsx';
-import { actOf, afterStage, commonUnit, unitOf, exitTat, labelsFor, minText, termsOf, termsText } from '../data.js';
+import { actOf, afterStage, commonUnit, lineIsItem, orderInfo, unitOf, exitTat, labelsFor, minText, openOrders, termsOf, termsText } from '../data.js';
 import Select from '../components/Select.jsx';
 
 // Sales truck comes empty and leaves loaded; Purchase truck comes loaded and leaves empty.
@@ -280,15 +283,23 @@ function ArrivalForm({ sub, onClose }) {
   const { state, createAdvice, user } = useStore();
   const buy = sub === 'purchase';
   const [f, setF] = useState(blankArrival);
-  const [items, setItems] = useState([{ desc: '', size: '', thickness: '', qty: '' }]);
+  const [items, setItems] = useState([{ desc: '', size: '', thickness: '', qty: '', rate: '' }]);
   const [scan, setScan] = useState({ bilty: false, bill: false, msg: '' });
   const [biltyMethod, setBiltyMethod] = useState('photo'); // 'photo' | 'manual'
   const manualBilty = biltyMethod === 'manual';
+  const [billMethod, setBillMethod] = useState('photo'); // supplier bill: 'photo' | 'manual'
+  const manualBill = billMethod === 'manual';
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
   const transporters = (state.vendors || []).filter((v) => v.type === 'Transport');
   const pickTransporter = (name) => set('transporter', name);
-  // party: the customer (Sales) / supplier (Purchase) from Master → Vendors; any other name can be typed
-  const parties = (state.vendors || []).filter((v) => v.type === (buy ? 'Purchase' : 'Sales')).map((v) => v.name).filter(Boolean).sort((a, b) => a.localeCompare(b));
+  // the vehicle comes for an order: only orders not yet fully dispatched (Sales) / received (Purchase) are listed – the party is the order's party
+  const orders = openOrders(sub, state.orders || [], state.advices);
+  const info = orders.find((x) => x.ref === f.orderRef);
+    const pickOrder = (ref) => {
+    const x = orders.find((y) => y.ref === ref);
+    setF((s) => ({ ...s, orderRef: ref, party: x ? x.party : '' }));
+    if (x && x.rate > 0) setItems((l) => l.map((it) => (Number(it.rate) > 0 ? it : { ...it, rate: String(x.rate) })));
+  };
   const readBilty = async (photo) => {
     setF((s) => ({ ...s, biltyPhoto: photo, biltyNo: photo ? s.biltyNo : '' }));
     if (!photo) return;
@@ -304,7 +315,7 @@ function ArrivalForm({ sub, onClose }) {
       const { items: list, invoiceNo } = await aiReadBill(photo);
       if (invoiceNo) setF((s) => ({ ...s, billNo: s.billNo || invoiceNo }));
       if (list.length) {
-        setItems(list.map((i) => ({ desc: i.desc, size: i.size, thickness: i.thickness, qty: i.qty ? String(i.qty) : '' })));
+        setItems(list.map((i) => ({ desc: i.desc, size: i.size, thickness: i.thickness, qty: i.qty ? String(i.qty) : '', rate: i.rate > 0 ? String(i.rate) : info?.rate > 0 ? String(info.rate) : '' })));
         setScan((x) => ({ ...x, bill: false, msg: `${list.length} item(s)${invoiceNo ? ' and the invoice no.' : ''} read from the bill – check them below.` }));
         return;
       }
@@ -315,36 +326,45 @@ function ArrivalForm({ sub, onClose }) {
   };
   const setItem = (i, k, v) => setItems((l) => l.map((it, x) => (x === i ? { ...it, [k]: v } : it)));
   const goodItems = items.filter((i) => i.desc.trim());
-  const ok = f.party.trim() && f.transporter.trim() && f.vehicle.trim() && f.driver.trim() && (!buy || (f.biltyNo.trim() && (manualBilty || f.biltyPhoto) && f.billPhoto && goodItems.length > 0 && goodItems.every((i) => Number(i.qty) > 0)));
+  const ok = f.orderRef && f.party.trim() && f.transporter.trim() && f.vehicle.trim() && f.driver.trim() && (!buy || (f.biltyNo.trim() && (manualBilty || f.biltyPhoto) && (manualBill ? f.billNo.trim() : f.billPhoto) && goodItems.length > 0 && goodItems.every((i) => Number(i.qty) > 0 && Number(i.rate) > 0)));
   // what is still missing – shown beside Save Arrival, so it is clear why the button is off
   const missing = [
-    !f.party.trim() && (buy ? 'Vendor name' : 'Party name'), !f.transporter.trim() && 'Transporter name', !f.vehicle.trim() && 'Vehicle number', !f.driver.trim() && 'Driver name',
+    !f.orderRef && (buy ? 'Purchase Order' : 'Sales Order'), !f.transporter.trim() && 'Transporter name', !f.vehicle.trim() && 'Vehicle number', !f.driver.trim() && 'Driver name',
     ...(buy ? [
-      !manualBilty && !f.biltyPhoto && 'Bilty / LR photo', !f.biltyNo.trim() && 'Bilty / LR number', !f.billPhoto && 'Supplier bill photo',
-      goodItems.length === 0 ? 'At least one item on the bill' : !goodItems.every((i) => Number(i.qty) > 0) && 'Qty of every item',
+      !manualBilty && !f.biltyPhoto && 'Bilty / LR photo', !f.biltyNo.trim() && 'Bilty / LR number', (manualBill ? !f.billNo.trim() && 'Bill / Invoice number' : !f.billPhoto && 'Supplier bill photo'),
+      goodItems.length === 0 ? 'At least one item on the bill' : !goodItems.every((i) => Number(i.qty) > 0) ? 'Qty of every item' : !goodItems.every((i) => Number(i.rate) > 0) && 'Rate (₹/MT) of every item',
     ] : []),
   ].filter(Boolean);
   const save = () => {
     const advItems = buy
-      ? goodItems.map((i) => ({ desc: i.desc.trim(), size: i.size.trim(), thickness: i.thickness.trim(), grade: '', reqQty: Number(i.qty), planQty: Number(i.qty) }))
+      ? goodItems.map((i) => ({ desc: i.desc.trim(), size: i.size.trim(), thickness: i.thickness.trim(), grade: '', reqQty: Number(i.qty), planQty: Number(i.qty), rate: Number(i.rate) }))
       : [{ desc: '', size: '', grade: '', reqQty: 0, planQty: 0 }];
     const v = transporters.find((t) => t.name === f.transporter);
     createAdvice(sub, {
-      purpose: buy ? 'unloading' : 'loading', party: f.party.trim(), acName: '', orderRef: f.orderRef, rate: '', reqQty: 0,
+      purpose: buy ? 'unloading' : 'loading', party: f.party.trim(), acName: '', orderRef: f.orderRef, rate: buy ? advItems[0]?.rate || '' : '', reqQty: 0,
       billingInfo: { party: '', address: '', gst: '', instr: '' },
       transport: { name: f.transporter.trim(), vehicle: f.vehicle.trim().toUpperCase(), driver: f.driver.trim(), mobile: f.mobile.trim(), ...(v ? { contact: v.contactName || '' } : {}) },
       items: advItems, remarks: { special: '', customer: '', packing: '', handling: '' }, freight: 0, freightTerms: buy ? 'for' : 'ex',
       manual: true, adviceDone: false,
-      arrival: { time: nowISO(), by: user.name, biltyNo: f.biltyNo.trim().toUpperCase(), biltyPhoto: manualBilty ? '' : f.biltyPhoto, billNo: f.billNo.trim(), billPhoto: f.billPhoto },
+      arrival: { time: nowISO(), by: user.name, biltyNo: f.biltyNo.trim().toUpperCase(), biltyPhoto: manualBilty ? '' : f.biltyPhoto, billNo: f.billNo.trim(), billPhoto: manualBill ? '' : f.billPhoto },
     });
     onClose();
   };
   return (
     <Modal title={`Record Vehicle Arrival – ${buy ? 'Purchase' : 'Sales'}`} wide onClose={onClose}
       footer={<>{missing.length > 0 && <small className="muted" style={{ marginRight: 'auto' }}>Still needed: {missing.join(' · ')}</small>}<button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!ok} onClick={save}>Save Arrival</button></>}>
+      <h4>Order</h4>
+      <div className="form-grid">
+        <Field label={buy ? 'Purchase Order *' : 'Sales Order *'} span={2} hint={orders.length ? 'Only orders that are not completely dispatched / received are listed – the party is taken from the order' : 'No open order – make the order first (an order that is fully dispatched / received is not listed)'}>
+          <Select value={f.orderRef} onChange={(e) => pickOrder(e.target.value)}>
+            <option value="">— Select order —</option>
+            {/* only the party name – the order no. is added just for a party that has more than one open order, so they can be told apart */}
+            {orders.map((x) => <option key={x.ref} value={x.ref}>{orders.filter((y) => y.party === x.party).length > 1 ? `${x.party} · ${x.ref}` : x.party}</option>)}
+          </Select>
+        </Field>
+      </div>
       <h4>Transport Details</h4>
       <div className="form-grid">
-        <Field label={`${buy ? 'Vendor' : 'Party'} Name *`} span={2}><Combo value={f.party} onChange={(v) => set('party', v)} options={parties} placeholder={buy ? 'Select vendor' : 'Select party'} /></Field>
         <Field label="Transporter Name *"><Combo value={f.transporter} onChange={pickTransporter} options={transporters.map((t) => t.name)} placeholder="Select transporter" /></Field>
         <Field label="Vehicle Number *"><input value={f.vehicle} onChange={(e) => set('vehicle', e.target.value.toUpperCase())} placeholder="CG04 AB 1234" /></Field>
         <Field label="Driver Name *"><input value={f.driver} onChange={(e) => set('driver', e.target.value)} /></Field>
@@ -352,7 +372,7 @@ function ArrivalForm({ sub, onClose }) {
       </div>
       {buy && (
         <>
-          <h4>Bilty / LR and Supplier Bill</h4>
+          <h4>Bilty / LR</h4>
           <div className="seg">
             <button type="button" className={!manualBilty ? 'on' : ''} onClick={() => setBiltyMethod('photo')}>📷 Photo upload</button>
             <button type="button" className={manualBilty ? 'on' : ''} onClick={() => setBiltyMethod('manual')}>✍ Manually</button>
@@ -365,28 +385,37 @@ function ArrivalForm({ sub, onClose }) {
               </Field>
             )}
             <Field label="Bilty / LR No. *" hint={manualBilty ? 'Enter the number written on the Bilty' : 'Read from the photo – correct it if needed'}><input value={f.biltyNo} onChange={(e) => set('biltyNo', e.target.value.toUpperCase())} /></Field>
-            <Field label="Supplier bill photo *">
-              <PhotoInput value={f.billPhoto} onChange={readBill} max={1800} quality={0.82} />
-              {scan.bill && <small role="status">Reading items from the bill…</small>}
-            </Field>
-            <Field label="Bill / Invoice No."><input value={f.billNo} onChange={(e) => set('billNo', e.target.value)} /></Field>
+          </div>
+          <h4>Supplier Bill</h4>
+          <div className="seg">
+            <button type="button" className={!manualBill ? 'on' : ''} onClick={() => setBillMethod('photo')}>📷 Photo upload</button>
+            <button type="button" className={manualBill ? 'on' : ''} onClick={() => setBillMethod('manual')}>✍ Manually</button>
+          </div>
+          <div className="form-grid">
+            {!manualBill && (
+              <Field label="Supplier bill photo *">
+                <PhotoInput value={f.billPhoto} onChange={readBill} max={1800} quality={0.82} />
+                {scan.bill && <small role="status">Reading items from the bill…</small>}
+              </Field>
+            )}
+            <Field label={manualBill ? 'Bill / Invoice No. *' : 'Bill / Invoice No.'} hint={manualBill ? 'Enter the number written on the bill' : undefined}><input value={f.billNo} onChange={(e) => set('billNo', e.target.value)} /></Field>
           </div>
           {scan.msg && <div className="alert info">{scan.msg}</div>}
           <h4>Items on the Bill</h4>
           <table className="tbl mini">
-            <thead><tr><th>Item *</th><th>Size</th><th>Thickness (mm)</th><th>Qty *</th><th /></tr></thead>
+            <thead><tr><th>Item *</th><th>Size</th><th>Thickness (mm)</th><th>Qty *</th><th>Rate (₹/MT) *</th><th /></tr></thead>
             <tbody>
               {items.map((it, i) => (
                 <tr key={i}>
-                  {['desc', 'size', 'thickness', 'qty'].map((k) => (
-                    <td key={k}><input type={k === 'qty' ? 'number' : 'text'} value={it[k]} onChange={(e) => setItem(i, k, e.target.value)} /></td>
+                  {['desc', 'size', 'thickness', 'qty', 'rate'].map((k) => (
+                    <td key={k}><input type={k === 'qty' || k === 'rate' ? 'number' : 'text'} value={it[k]} onChange={(e) => setItem(i, k, e.target.value)} /></td>
                   ))}
                   <td>{items.length > 1 && <button className="icon-btn" onClick={() => setItems((l) => l.filter((_, x) => x !== i))}>✕</button>}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          <button className="btn sm" onClick={() => setItems((l) => [...l, { desc: '', size: '', thickness: '', qty: '' }])}><Ico name="add" />Add item</button>
+          <button className="btn sm" onClick={() => setItems((l) => [...l, { desc: '', size: '', thickness: '', qty: '', rate: '' }])}><Ico name="add" />Add item</button>
         </>
       )}
       {!buy && <p className="muted">The material to load is taken from the Sales Order when the Loading Advice is made next.</p>}
@@ -397,7 +426,13 @@ function ArrivalForm({ sub, onClose }) {
 export function ArrivalPage({ sub }) {
   const { state, can } = useStore();
   const [adding, setAdding] = useState(false);
-  const rows = state.advices.filter((a) => a.type === sub && a.arrival);
+  const [tab, setTab] = useState('arrived'); // 'arrived' | 'rejected' (arrival rejected on the Advice page – the vehicle does not come in)
+  const mine = state.advices.filter((a) => a.type === sub && a.arrival);
+  const rejected = mine.filter((a) => a.arrivalRejected);
+  const { rows, bar, reset } = useListFilter(tab === 'rejected' ? rejected : mine.filter((a) => !a.arrivalRejected), {
+    text: (a) => [a.transport?.vehicle, a.party, a.orderRef, a.transport?.name, a.transport?.driver, a.transport?.mobile, a.arrival?.biltyNo, a.no].join(' '),
+    party: (a) => a.party, date: (a) => a.arrival?.time, partyLabel: sub === 'purchase' ? 'All Vendors' : 'All Parties', placeholder: 'Search truck / party / order / transporter / driver…',
+  });
   return (
     <>
       <PageHead
@@ -407,20 +442,30 @@ export function ArrivalPage({ sub }) {
           : 'The driver reaches the gate: the gate incharge enters the transport details. The Loading Advice is made next, from the Loading Advice page.'}
         right={can(sub, 'arrival', 'action') && <button className="btn primary" onClick={() => setAdding(true)}><Ico name="add" />Record Arrival</button>}
       />
+      <Tabs value={tab} onChange={(k) => { setTab(k); reset(); }} tabs={[
+        { key: 'arrived', label: 'Arrived', count: mine.length - rejected.length },
+        { key: 'rejected', label: 'Rejected Arrival', count: rejected.length },
+      ]} />
       <div className="card">
-        {rows.length === 0 ? <Empty text="No vehicle has arrived yet." /> : (
+        {bar}
+        {rows.length === 0 ? <Empty text={tab === 'rejected' ? 'No arrival has been rejected.' : 'No vehicle has arrived yet.'} /> : (
           <table className="tbl">
-            <thead><tr><th>Arrived</th><th>Truck</th><th>{sub === 'purchase' ? 'Vendor' : 'Party'}</th><th>Transporter</th><th>Driver</th><th>Mobile</th>{sub === 'purchase' && <th>Bilty / LR</th>}<th>Advice</th><th>Status</th></tr></thead>
+            <thead><tr><th>Arrived</th><th>Truck</th><th>{sub === 'purchase' ? 'Vendor' : 'Party'}</th><th>Order</th><th>Transporter</th><th>Driver</th><th>Mobile</th>{sub === 'purchase' && <th>Bilty / LR</th>}{tab === 'rejected' ? <><th>Rejected</th><th>Reason</th></> : <><th>Advice</th><th>Status</th></>}</tr></thead>
             <tbody>
               {rows.map((a) => (
                 <tr key={a.id}>
                   <td>{fmtDT(a.arrival.time)}<div className="muted">{a.arrival.by}</div></td>
                   <td><span className="truck sm">{a.transport.vehicle}</span></td>
                   <td>{a.party || '—'}</td>
+                  <td>{a.orderRef || '—'}</td>
                   <td>{a.transport.name}</td><td>{a.transport.driver}</td><td>{a.transport.mobile || '—'}</td>
                   {sub === 'purchase' && <td>{a.arrival.biltyNo || '—'}</td>}
-                  <td>{a.arrival && !a.adviceDone ? <span className="badge amber">Advice pending</span> : <b>{a.no}</b>}</td>
-                  <td><Badge a={a} /></td>
+                  {tab === 'rejected' ? (
+                    <><td>{fmtDT(a.arrivalRejected.time)}<div className="muted">{a.arrivalRejected.by}</div></td><td>{a.arrivalRejected.reason || '—'}</td></>
+                  ) : (
+                    <><td>{a.arrival && !a.adviceDone ? <span className="badge amber">Advice pending</span> : <b>{a.no}</b>}</td>
+                    <td><Badge a={a} /></td></>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -832,6 +877,27 @@ function LoadForm({ a, sub, done, edit }) {
   );
 }
 
+/** A photo that opens big in a window when clicked (a browser does not open a saved photo from a plain link). */
+function PhotoButton({ src, title }) {
+  const [open, setOpen] = useState(false);
+  if (!src) return null;
+  return (
+    <>
+      <button type="button" className="btn sm" onClick={() => setOpen(true)}><Ico name="view" />Photo</button>
+      {open && <Modal title={title} onClose={() => setOpen(false)}><img src={src} alt={title} style={{ maxWidth: '100%', borderRadius: 6 }} /></Modal>}
+    </>
+  );
+}
+function PhotoThumb({ src, title }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <img src={src} alt={title} title="Click to see the full photo" onClick={() => setOpen(true)} style={{ maxWidth: 280, borderRadius: 6, border: '1px solid #e3e8ef', cursor: 'zoom-in' }} />
+      {open && <Modal title={title} onClose={() => setOpen(false)}><img src={src} alt={title} style={{ maxWidth: '100%', borderRadius: 6 }} /></Modal>}
+    </>
+  );
+}
+
 /** Read-only record once loading/unloading is saved – kept visible on every later stage. */
 function LoadingHistory({ a }) {
   const act = actOf(a);
@@ -849,9 +915,7 @@ function LoadingHistory({ a }) {
       {a.loading?.photo && (
         <div style={{ marginTop: 10 }}>
           <h4>{act} photo</h4>
-          <a href={a.loading.photo} target="_blank" rel="noreferrer">
-            <img src={a.loading.photo} alt={`${act} photo`} style={{ maxWidth: 280, borderRadius: 6, border: '1px solid #e3e8ef' }} />
-          </a>
+          <PhotoThumb src={a.loading.photo} title={`${act} photo`} />
         </div>
       )}
     </History>
@@ -870,6 +934,7 @@ export function LoadingPage({ sub }) {
           title: `${L.act} History`, Form: LoadingHistory, readOnly: true,
           Edit: LoadForm, editable: (a) => ['LOADED', 'FINAL_DONE'].includes(a.stage),
           cols: [{ label: 'Qty', value: (a) => `${plannedTotal(a)} → ${loadedTotal(a)}` }],
+          rowActions: (a) => <PhotoButton src={a.loading?.photo} title={`${actOf(a)} photo`} />,
         },
       ]}
     />
@@ -941,49 +1006,10 @@ function AdviceVsActual({ a }) {
   );
 }
 
-/**
- * First step of the Invoice (sales) / Accounts (purchase) Action: fill the form by hand, or upload the bill (PDF / image)
- * and let the AI fill it. `kind` = 'sales' | 'purchase'. onRead(values, fileDataUrl) gets what the AI read – the user still checks it.
- */
-function BillMethodStep({ kind, onManual, onRead }) {
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
-  const pick = async (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    if (!file.type.startsWith('image/') && file.type !== 'application/pdf') return setErr('Upload the bill as a PDF or an image.');
-    if (file.size > 5 * 1024 * 1024) return setErr('This file is too big (over 5 MB). Upload a smaller PDF or a photo of the bill.');
-    setBusy(true); setErr('');
-    try {
-      const data = await fileToDataUrl(file);
-      onRead(await aiBillDetails(data, kind), data);
-    } catch (x) {
-      setErr(x.noKey ? 'AI scan is not set up (Master → AI Photo Scan) – fill the form manually.' : `Could not read the bill (${x.message}) – fill the form manually.`);
-    }
-    setBusy(false);
-  };
-  const what = kind === 'sales' ? 'rate, GST %, freight and e-way bill no.' : 'bill no., bill date and amount';
-  return (
-    <div>
-      <p style={{ margin: '4px 0 14px', fontWeight: 600 }}>How do you want to fill this form?</p>
-      <div className="cu-pills" style={{ marginBottom: 10 }}>
-        <button type="button" className="cu-pill" disabled={busy} onClick={onManual}><i />✍️ Fill Manually <span style={{ fontWeight: 400 }}>– type the details yourself</span></button>
-        <label className="cu-pill" style={{ cursor: busy ? 'wait' : 'pointer' }}>
-          <i />📄 Upload Bill &amp; Auto-Fill <span style={{ fontWeight: 400 }}>– PDF or image, the {what} are filled for you</span>
-          <input type="file" accept="application/pdf,image/*" disabled={busy} onChange={pick} style={{ display: 'none' }} />
-        </label>
-      </div>
-      {busy && <div className="alert info" role="status">Reading the bill… this takes a few seconds.</div>}
-      {err && <div className="alert warn">{err}</div>}
-    </div>
-  );
-}
-
 /* ═══════════ 6. Invoice & Document Verification ═══════════ */
 
 function BillingForm({ a, sub, done, edit }) {
-  const { updateAdvice, state } = useStore();
+  const { updateAdvice, updateOrder, state } = useStore();
   const [who, whoField] = useIncharge(sub, 'billing');
   // Next invoice number: INV/<financial year>/<running no.>, e.g. INV/26-27/0001 (April–March year)
   const nextInvoiceNo = () => {
@@ -995,10 +1021,12 @@ function BillingForm({ a, sub, done, edit }) {
   const net = netOf(a);
   const exWorks = termsOf(a) === 'ex'; // Ex-Works: freight is paid by the party – not added to invoice
   const old = a.billing || null;
+  // HSN code: what is on the invoice already, else the one saved in Master → Products for this material (it can be typed / changed here)
+  const masterHsn = ((state.items || []).find((m) => m.hsn && a.items.some((i) => lineIsItem(i, m)))
+    || (state.items || []).find((m) => m.hsn && a.items.some((i) => String(i.desc || '').trim().toLowerCase() === String(m.name || '').trim().toLowerCase())))?.hsn || '';
+  const [hsn, setHsn] = useState(old?.hsn || masterHsn);
   const [verified, setVerified] = useState(a.docVerify ? a.docVerify.verified || 'Yes' : ''); // '' | 'Yes' | 'No'
   const [verificationRemark, setVerificationRemark] = useState(a.docVerify?.remark || '');
-  const [step, setStep] = useState(edit || old ? 'form' : 'choose'); // 'choose' = fill by hand or from an uploaded invoice
-  const [read, setRead] = useState(null); // what the AI read from the uploaded invoice
   const [f, setF] = useState(old ? {
     qty: String(old.qty ?? ''), rate: String(old.rate ?? ''), gauge: String(old.gauge || ''), extra: String(old.extra || ''),
     freight: exWorks ? '' : String(old.freight || ''), other: String(old.other || ''), gstPct: String(old.gstPct ?? '18'),
@@ -1016,25 +1044,10 @@ function BillingForm({ a, sub, done, edit }) {
   const taxable = basic + n('gauge') + n('extra') + freightAmt + n('other');
   const gstAmt = (taxable * n('gstPct')) / 100;
   const total = taxable + gstAmt;
-  const ok = f.invoiceNo.trim() && f.ewayBill.trim() && n('qty') > 0 && n('rate') > 0 && verified && (verified === 'Yes' || verificationRemark.trim());
-  const fromInvoice = (r) => {
-    setF((s) => ({
-      ...s, rate: r.rate ? String(r.rate) : s.rate, gstPct: r.gstPct ? String(r.gstPct) : s.gstPct,
-      freight: !exWorks && r.freight ? String(r.freight) : s.freight, ewayBill: r.ewayBill || s.ewayBill,
-    }));
-    setRead(r); setStep('form');
-  };
-  if (step === 'choose') return <BillMethodStep kind="sales" onManual={() => setStep('form')} onRead={fromInvoice} />;
+  const ok = f.invoiceNo.trim() && hsn.trim() && f.ewayBill.trim() && n('qty') > 0 && n('rate') > 0 && verified && (verified === 'Yes' || verificationRemark.trim());
 
   return (
     <>
-      {read && (
-        <div className="alert info">
-          Filled from the uploaded invoice – check every value before saving.
-          {read.invoiceNo && <> Invoice no. on the file: <b>{read.invoiceNo}</b>.</>}
-          {read.total > 0 && Math.abs(read.total - total) > 1 && <> <b>The file's total is {inr(read.total)}, this form's is {inr(total)}</b> – check the qty and charges.</>}
-        </div>
-      )}
       <div className="alert info">
         Final weight: <b>{netText(a)}</b> {net != null && <>(Tare {kg(a.tare.weight)} → Final {kg(a.final.weight)})</>} · Planned {plannedTotal(a)}{loadedTotal(a) !== plannedTotal(a) && <> · <b>Loaded {loadedTotal(a)}</b></>} · Order rate ₹ {Number(a.rate || 0).toLocaleString('en-IN')}
       </div>
@@ -1046,7 +1059,7 @@ function BillingForm({ a, sub, done, edit }) {
       <h4>Invoice Value</h4>
       <div className="form-grid">
         <Field label="Final billing quantity *" hint="From the verified final weighment"><input type="number" step="0.001" value={f.qty} onChange={set('qty')} /></Field>
-        <Field label="Applicable order rate (₹) *"><input type="number" value={f.rate} onChange={set('rate')} /></Field>
+        <Field label="Applicable order rate (₹/MT) *"><input type="number" value={f.rate} onChange={set('rate')} /></Field>
         <Field label="Gauge / size difference (₹)"><input type="number" value={f.gauge} onChange={set('gauge')} placeholder="0" /></Field>
         <Field label="Additional charges (₹)"><input type="number" value={f.extra} onChange={set('extra')} placeholder="0" /></Field>
         <Field label="Freight / transport charges (₹)" hint={exWorks ? 'Ex-Works – freight is paid by the party, not added to invoice' : 'FOR – freight is added to invoice'}>
@@ -1071,6 +1084,7 @@ function BillingForm({ a, sub, done, edit }) {
       <h4>Tax Invoice & E-Way Bill</h4>
       <div className="form-grid">
         <Field label="Final Tax Invoice No. *" hint="Generated automatically"><input value={f.invoiceNo} readOnly /></Field>
+        <Field label="HSN / SAC Code *" hint={masterHsn && !old?.hsn ? 'Taken from Master → Products – change it if needed' : 'Printed on the tax invoice'}><input value={hsn} onChange={(e) => setHsn(e.target.value.replace(/[^0-9]/g, '').slice(0, 8))} inputMode="numeric" placeholder="e.g. 72111950" /></Field>
         <Field label="E-Way Bill No. *"><input value={f.ewayBill} onChange={set('ewayBill')} /></Field>
         <Field label="Remark" span={2}><input value={f.remark} onChange={set('remark')} /></Field>
       </div>
@@ -1094,14 +1108,18 @@ function BillingForm({ a, sub, done, edit }) {
         const billing = {
           qty: n('qty'), rate: n('rate'), basic, gauge: n('gauge'), extra: n('extra'), freight: freightAmt, terms: termsOf(a), other: n('other'),
           taxable, gstPct: n('gstPct'), gstAmt, total,
-          invoiceNo: f.invoiceNo.trim(), ewayBill: f.ewayBill.trim(), remark: f.remark.trim(),
+          invoiceNo: f.invoiceNo.trim(), hsn: hsn.trim(), ewayBill: f.ewayBill.trim(), remark: f.remark.trim(),
           time: old?.time || time, by: old?.by || who, ...(old ? { editedBy: who, editedAt: time } : {}),
         };
         const docVerify = {
           verified, remark: verified === 'No' ? verificationRemark.trim() : '', time: a.docVerify?.time || time, by: a.docVerify?.by || who,
           ...(a.docVerify ? { editedBy: who, editedAt: time } : {}),
         };
-        updateAdvice(a.id, edit ? { billing, docVerify } : { stage: 'GATEPASS', billing, docVerify });
+        // the rate typed here is the rate of this truck's advice and of its (single-product) order – every page then shows the same rate
+        const newRate = n('rate');
+        updateAdvice(a.id, { ...(edit ? {} : { stage: 'GATEPASS' }), billing, docVerify, rate: newRate });
+        const ord = orderInfo(state.orders, state.advices, a)?.o;
+        if (ord && ord.items.length === 1 && Number(ord.items[0].rate) !== newRate) updateOrder(ord.id, { items: [{ ...ord.items[0], rate: newRate }] });
         done();
       }}>
         {edit ? 'Save Changes' : 'Save Invoice'}
@@ -1122,6 +1140,7 @@ function BillingHistory({ a }) {
         [`GST (${b.gstPct}%)`, inr(b.gstAmt)],
         ['Invoice Total', <b>{inr(b.total)}</b>],
         ['Tax Invoice No.', b.invoiceNo],
+        ['HSN / SAC', b.hsn],
         ['E-Way Bill No.', b.ewayBill],
         ['Invoice prepared', doneBy(b.time, b.by)],
         a.docVerify && ['Documents verified', doneBy(a.docVerify.time, a.docVerify.by)],
@@ -1131,6 +1150,7 @@ function BillingHistory({ a }) {
         b.editedAt && ['Last edited', doneBy(b.editedAt, b.editedBy)],
       ]}
     >
+      <InvoiceDownload a={a} />
       {a.billing && <PaymentsTable list={paymentsOf(a.salesPay)} billAmount={Number(a.billing.total) || 0} title="Payments received" />}
       <AdviceVsActual a={a} />
     </History>
@@ -1219,9 +1239,9 @@ export function BillingPage({ sub }) {
       sub={sub} module="billing" title="Invoice & Document Verification" subtitle="Prepare the tax invoice and verify the documents after final weighment. Record customer payments (full or in parts) against the invoice."
       tabs={[
         { key: 'b', label: 'Invoice & Verification Pending', stages: ['FINAL_DONE'], title: 'Invoice & Document Verification', Form: BillingForm },
-        { key: 'due', label: 'Unpaid / Part Paid', stages: invoiced, filter: (a) => has(a) && salesPayStatus(a) !== 'Paid', title: 'Payment Received', Form: SalesPaymentForm, cols: payCol },
-        { key: 'paid', label: 'Paid', stages: invoiced, filter: (a) => has(a) && salesPayStatus(a) === 'Paid', title: 'Payments', Form: SalesPaymentHistory, readOnly: true },
-        { key: 'history', label: 'History', stages: invoiced, title: 'Invoice & Document Verification History', Form: BillingHistory, readOnly: true, Edit: BillingForm, editable: (a) => a.stage === 'GATEPASS' },
+        { key: 'due', label: 'Unpaid / Part Paid', stages: invoiced, filter: (a) => has(a) && salesPayStatus(a) !== 'Paid', title: 'Payment Received', Form: SalesPaymentForm, cols: payCol, rowActions: (a) => <InvoiceDownload a={a} /> },
+        { key: 'paid', label: 'Paid', stages: invoiced, filter: (a) => has(a) && salesPayStatus(a) === 'Paid', title: 'Payments', Form: SalesPaymentHistory, readOnly: true, rowActions: (a) => <InvoiceDownload a={a} /> },
+        { key: 'history', label: 'History', stages: invoiced, title: 'Invoice & Document Verification History', Form: BillingHistory, readOnly: true, Edit: BillingForm, editable: (a) => a.stage === 'GATEPASS', rowActions: (a) => <InvoiceDownload a={a} /> },
       ]}
     />
   );
@@ -1355,15 +1375,6 @@ function AccountsForm({ a, sub, done, edit }) {
     status: old.status === 'Paid' ? 'Paid' : 'Pending', payDate: old.payDate || '', mode: old.mode || PAY_MODES[0], ref: old.ref || '', remark: old.remark || '',
   });
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
-  const [step, setStep] = useState(edit || saved || old.billNo ? 'form' : 'choose'); // 'choose' = fill by hand or from an uploaded bill
-  const [read, setRead] = useState(null); // what the AI read from the uploaded bill
-  const fromBill = (r, file) => {
-    setF((s) => ({
-      ...s, billNo: r.billNo || s.billNo, billDate: r.billDate || s.billDate, amount: r.amount ? String(r.amount) : s.amount,
-      billPhoto: file.startsWith('data:image') || file.length < 550000 ? file : s.billPhoto, // a big PDF is read, but not stored in the truck's record
-    }));
-    setRead(r); setStep('form');
-  };
   const amount = Number(f.amount) || 0;
   const hasPay = f.status === 'Paid';
   const paid = hasPay ? amount : 0;
@@ -1373,10 +1384,8 @@ function AccountsForm({ a, sub, done, edit }) {
     : Number(a.rate || 0) * Number(a.grn?.netQty ?? a.grn?.invoiceQty ?? 0)) * 100) / 100;
   const amtOff = poAmount > 0 && amount > 0 && Math.abs(amount - poAmount) > poAmount * 0.005;
   const ok = f.billNo.trim() && f.billDate && amount > 0 && (!hasPay || f.payDate);
-  if (step === 'choose') return <BillMethodStep kind="purchase" onManual={() => setStep('form')} onRead={fromBill} />;
   return (
     <>
-      {read && <div className="alert info">Filled from the uploaded bill{read.supplier ? ` (${read.supplier})` : ''} – check the bill no., date and amount before saving.</div>}
       <div className="alert info">GRN <b>{a.grn?.grnNo}</b> · Received {a.grn?.netQty != null ? `${Number(a.grn.netQty).toFixed(3)}` : 'see slip photo'} · Quality {a.grn?.quality}</div>
       {whoField}
       <h4>Supplier Bill</h4>
@@ -1603,10 +1612,19 @@ function GatePassTable({ a, gatePassNo, issued }) {
   );
 }
 
-/** Download the issued gate pass as a PDF. */
+/** Print the issued gate pass. */
 function GatePassDownload({ a }) {
   if (!a.dispatch?.gatePassNo) return null;
-  return <button type="button" className="btn sm" onClick={() => downloadGatePass(a)}><Ico name="print" />Gate Pass</button>;
+  const go = async () => { try { await downloadGatePass(a); } catch (e) { window.alert(`Could not print the gate pass: ${e?.message || e}`); } };
+  return <button type="button" className="btn sm" onClick={go}><Ico name="print" />Gate Pass</button>;
+}
+
+/** Print the tax invoice of a sales truck that has its invoice made – the printout that goes with the vehicle. */
+function InvoiceDownload({ a }) {
+  const { state } = useStore();
+  if (!a.billing) return null;
+  const go = async () => { try { await downloadInvoice(a, state); } catch (e) { window.alert(`Could not print the invoice: ${e?.message || e}`); } };
+  return <button type="button" className="btn sm" onClick={go}><Ico name="print" />Print Invoice</button>;
 }
 
 function GatePassForm({ a, sub, done }) {

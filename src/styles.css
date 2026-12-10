@@ -71,6 +71,7 @@ input[type=checkbox] { width: auto; }
 .clip { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stage-tbl { table-layout: fixed; min-width: 940px; }
 .stage-tbl .stage-col-action { width: 210px; }
+.stage-tbl .stage-col-action.wide { width: 350px; } /* rows with an extra button (Print Invoice / Photo / Edit) */
 .stage-tbl .stage-col-advice { width: 155px; }
 .stage-tbl .stage-col-truck { width: 130px; }
 .stage-tbl .stage-col-party { width: 185px; }
@@ -992,3 +993,9 @@ input:focus, select:focus, textarea:focus { outline: 3px solid rgba(29, 78, 216,
 .terms-group .terms-heading { font-weight: 600; }
 @media (max-width: 900px) { .po-grid4 { grid-template-columns: 1fr 1fr; } .po-grid3 { grid-template-columns: 1fr; } }
 @media (max-width: 560px) { .po-grid4 { grid-template-columns: 1fr; } }
+
+/* list filter bar (search + party + date range) */
+.list-filter { flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.list-filter > input[placeholder] { flex: 1 1 220px; min-width: 180px; }
+.list-filter .lf-date, .so-filters .lf-date { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--muted, #667085); }
+.list-filter .lf-date input, .so-filters .lf-date input { min-width: 140px; flex: 0 0 auto; }

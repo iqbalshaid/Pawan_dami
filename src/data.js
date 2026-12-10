@@ -250,7 +250,10 @@ export const TAT_FROM = { prev: 'Previous stage completed', advice: 'Advice crea
  * step's time) and when it is done. Purchase has GRN; Sales combines invoice and document verification.
  */
 const STEP_TIMES = {
-  gatein: { from: (a) => a.date, done: (a) => a.gateIn?.time },
+  // Advice: from the vehicle's arrival until its Loading / Unloading Advice is made (only trucks that came through Vehicle Arrival)
+  inventory: { from: (a) => a.arrival?.time, done: (a) => a.adviceTime || a.arrivalRejected?.time },
+  // Gate In: from the advice (an arrived truck: from the moment its advice was made – before that it is waiting on the Advice page)
+  gatein: { from: (a) => (a.arrival && !a.adviceDone ? null : a.adviceTime || a.date), done: (a) => a.gateIn?.time },
   weighin: { from: (a) => a.gateIn?.time, done: (a) => a.tare?.time },
   loading: { from: (a) => a.tare?.time, done: (a) => a.loading?.end },
   weighout: { from: (a) => a.loading?.end, done: (a) => a.final?.time },
@@ -370,7 +373,7 @@ export const STAGE_MODULE = {
 export const moduleAt = (stage, sub) => (sub === 'purchase' && stage === 'FINAL_DONE' ? 'grn' : STAGE_MODULE[stage]);
 // How many trucks of this subsystem are waiting on a module right now (sidebar badge).
 export const pendingCount = (advices, sub, key) => advices.filter((a) => a.type === sub && moduleAt(a.stage, sub) === key
-  && !(key === 'gatein' && a.arrival && !a.adviceDone)).length; // an arrived truck without its advice waits on the Advice page, not at Gate In
+  && !a.arrivalRejected && !(key === 'gatein' && a.arrival && !a.adviceDone)).length; // an arrived truck without its advice waits on the Advice page, not at Gate In
 
 /** Department name from Master → Departments. */
 export const deptNameOf = (departments, id) => (departments || []).find((d) => d.id === id)?.name || id || '';
@@ -387,14 +390,22 @@ export const INDENT_STATUS = {
   rejected: { label: 'Rejected', tone: 'gray' },
 };
 
+/**
+ * Qty of an order a truck has already taken (Sales: loaded) / brought (Purchase: unloaded) – counted as soon as the loading / unloading is
+ * finished, not only at Gate-Out. Sales: the invoice qty once billed; Purchase: the GRN qty once received. 0 while still waiting / in progress.
+ */
+const loadedOf = (a) => a.items.reduce((t, i) => t + Number(i.loadQty ?? i.planQty ?? 0), 0);
+export const salesDone = (a) => Number(a.billing?.qty ?? (a.loading?.end || a.gateOut ? loadedOf(a) : 0));
+export const purchaseDone = (a) => (a.grn ? Number(a.grn.netQty ?? a.grn.invoiceQty ?? loadedOf(a)) : a.loading?.end ? loadedOf(a) : 0);
+
 /** Ordered vs. advised vs. dispatched quantity of a Sales Order (advices are linked by orderRef = SO no.). */
 export function orderProgress(o, advices) {
-  const linked = advices.filter((a) => a.type === 'sales' && a.orderRef === o.no);
+  const linked = advices.filter((a) => a.type === 'sales' && a.orderRef === o.no && !a.arrivalRejected);
   const plan = (a) => a.items.reduce((s, i) => s + Number(i.planQty || 0), 0);
   const r = (n) => Math.round(n * 100) / 100;
   const ordered = r(o.items.reduce((s, i) => s + Number(i.qty || 0), 0));
   const planned = r(linked.reduce((s, a) => s + plan(a), 0));
-  const dispatched = r(linked.filter((a) => a.gateOut).reduce((s, a) => s + (a.billing?.qty ?? plan(a)), 0));
+  const dispatched = r(linked.reduce((s, a) => s + salesDone(a), 0));
   // An order closed by hand (Sales Order → View → Close Order) is Completed – e.g. an AutoRocket order with no qty.
   const status =
     o.closed || (dispatched >= ordered && ordered > 0) ? 'Completed'
@@ -407,12 +418,12 @@ export function orderProgress(o, advices) {
 
 /** Ordered vs. advised vs. received quantity of a Purchase Order (advices are linked by orderRef = PO no.). Received = GRN quantity. */
 export function poProgress(o, advices) {
-  const linked = o.po?.no ? advices.filter((a) => a.type === 'purchase' && a.orderRef === o.po.no) : [];
+  const linked = o.po?.no ? advices.filter((a) => a.type === 'purchase' && a.orderRef === o.po.no && !a.arrivalRejected) : [];
   const plan = (a) => a.items.reduce((s, i) => s + Number(i.planQty || 0), 0);
   const r = (n) => Math.round(n * 100) / 100;
   const ordered = r(o.items.reduce((s, i) => s + Number(i.qty || 0), 0));
   const planned = r(linked.reduce((s, a) => s + plan(a), 0));
-  const received = r(linked.filter((a) => a.grn).reduce((s, a) => s + Number(a.grn.netQty ?? a.grn.invoiceQty ?? plan(a)), 0));
+  const received = r(linked.reduce((s, a) => s + purchaseDone(a), 0));
   const status =
     received >= ordered && ordered > 0 ? 'Completed'
       : received > 0 ? 'Partly Received'
@@ -501,7 +512,8 @@ const r3 = (n) => Math.round(n * 1000) / 1000;
  * Reorder: when available + incoming falls to the Safety Stock, order up to the Max Level –
  * never less than the MOQ.
  */
-export function stockOf(item, advices) {
+export function stockOf(item, allAdvices) {
+  const advices = allAdvices.filter((a) => !a.arrivalRejected); // a rejected arrival is not a truck of ours
   const sales = advices.filter((a) => a.type === 'sales');
   const purchase = advices.filter((a) => a.type === 'purchase');
   // a GRN marked "Rejected" means the material was not taken into store – it does not add to stock
@@ -554,11 +566,15 @@ export const sourcesFor = (sub, orders) =>
 const keyOf = (i) => `${i.desc}|${i.size}`;
 export function pendingFrom(sub, orders, advices) {
   return sourcesFor(sub, orders).map((src) => {
-    const done = advices.filter((a) => a.type === sub && a.orderRef === src.ref);
+    const done = advices.filter((a) => a.type === sub && a.orderRef === src.ref && !a.arrivalRejected);
+    const single = src.o.items.length === 1; // an order of one product: every advice of the order is for that product, whatever size / name the advice line carries
     const items = src.o.items.map((i) => {
       // a Sales Order line has only the product (size and type are chosen on the advice): it counts the planned qty of every size of that product
-      const same = (x) => (i.size ? keyOf(x) === keyOf(i) : norm(x.desc) === norm(i.desc));
-      const used = done.reduce((t, a) => t + a.items.filter(same).reduce((n, x) => n + Number(x.planQty || 0), 0), 0);
+      // (the advice line is named with its size, e.g. order "MS PIPE" → advice "MS Pipe 96 X 48")
+      const same = (x) => single || (i.size ? keyOf(x) === keyOf(i) : norm(x.desc) === norm(i.desc) || (sub === 'sales' && norm(x.desc).startsWith(norm(i.desc))));
+      // a truck already billed counts with its invoice qty (what really went), the others with their loaded / planned qty
+      const qtyOfAdvice = (a) => (single && sub === 'sales' && a.billing?.qty != null ? Number(a.billing.qty) : a.items.filter(same).reduce((n, x) => n + Number(x.loadQty ?? x.planQty ?? 0), 0));
+      const used = done.reduce((t, a) => t + qtyOfAdvice(a), 0);
       return { ...i, left: r3(Math.max(0, Number(i.qty || 0) - used)) };
     });
     // Sales Order without material (imported from AutoRocket): qty is not known – it waits for advices until closed by hand
@@ -570,6 +586,41 @@ export function pendingFrom(sub, orders, advices) {
   }).filter((x) => !x.o.closed && (x.left > 0 || x.openQty));
 }
 
+
+/**
+ * One Sales Order / Purchase Order with what is ordered, what has gone (Sales: dispatched = Gate-Out done, Purchase: received = GRN done)
+ * and what is still pending. `toCome` = ordered minus what advices already cover (an order with nothing left to come is not offered at Vehicle Arrival).
+ */
+export function orderStatus(o, advices) {
+  const sub = o.type;
+  const ref = sub === 'purchase' ? (o.po?.no || o.no) : o.no;
+  const linked = (advices || []).filter((x) => x.type === sub && x.orderRef === ref && !x.arrivalRejected);
+  const plan = (x) => x.items.reduce((t, i) => t + Number(i.planQty || 0), 0);
+  const ordered = r3(o.items.reduce((t, i) => t + Number(i.qty || 0), 0));
+  const planned = r3(linked.reduce((t, x) => t + plan(x), 0));
+  const done = r3(linked.reduce((t, x) => t + (sub === 'purchase' ? purchaseDone(x) : salesDone(x)), 0));
+  const rate = Number(o.items.find((i) => Number(i.rate) > 0)?.rate) || Number(o.po?.rate) || 0;
+  // date-wise: every truck that has taken / brought material of this order, oldest first, with what was still pending after it
+  let left = ordered;
+  const lines = linked
+    .map((x) => ({ no: x.no, vehicle: x.transport?.vehicle || '', qty: r3(sub === 'purchase' ? purchaseDone(x) : salesDone(x)), date: sub === 'purchase' ? (x.grn?.time || x.loading?.end) : (x.gateOut?.time || x.billing?.time || x.loading?.end) }))
+    .filter((x) => x.qty > 0)
+    .sort((p, q) => String(p.date || '').localeCompare(String(q.date || '')))
+    .map((x) => { left = r3(left - x.qty); return { ...x, pendingAfter: Math.max(0, left) }; });
+  return {
+    o, ref, sub, lines, party: sub === 'purchase' ? (o.vendor || o.po?.supplier || '') : o.party, date: o.date,
+    ordered, planned, done, pending: r3(Math.max(0, ordered - done)), toCome: r3(Math.max(0, ordered - Math.max(planned, done))), rate, trucks: linked.length,
+  };
+}
+/** The order an advice belongs to (matched by its orderRef), with its status – null when the advice has no order. */
+export function orderInfo(orders, advices, a) {
+  if (!a?.orderRef) return null;
+  const o = (orders || []).find((x) => x.type === a.type && (a.type === 'purchase' ? (x.po?.no || x.no) : x.no) === a.orderRef);
+  return o ? orderStatus(o, advices) : null;
+}
+/** Orders a vehicle can still come for: not closed and not fully dispatched / received. */
+export const openOrders = (sub, orders, advices) =>
+  sourcesFor(sub, orders).filter((s) => !s.o.closed).map((s) => orderStatus(s.o, advices)).filter((x) => x.ordered === 0 || x.toCome > 0);
 
 // Sidebar badges of the Order pages, worked out from the orders themselves (so they change at once when an order moves on).
 // po (Purchase only) = orders whose PO is not generated or not sent yet · orderapproval (Order Verification) = orders not verified yet.
