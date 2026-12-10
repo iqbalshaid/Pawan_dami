@@ -207,8 +207,8 @@ AS $function$
 $function$;
 
 
--- ── Deleting an order / indent: the Admin, or the user who may create that kind of order ──
--- (Sales Order → Create on "Sales Order"; Purchase Indent → Create on "Create Indent"). Advices stay Admin-only.
+-- ── Deleting an order / indent: the Admin, or a user with the Action permission on the Sales Order / Purchase Order screen ──
+-- Advices stay Admin-only.
 CREATE OR REPLACE FUNCTION public.delete_record(p_collection text, p_id text)
  RETURNS void
  LANGUAGE plpgsql
@@ -222,8 +222,8 @@ begin
   if not (
     public.is_admin()
     or (p_collection not in ('advices', 'orders') and public.can_write_record(p_collection, cur))
-    or (p_collection = 'orders' and cur ->> 'type' = 'sales' and public.can_do('sales.order', 'create'))
-    or (p_collection = 'orders' and cur ->> 'type' = 'purchase' and public.can_do('purchase.indent', 'create') and cur -> 'po' is null)
+    or (p_collection = 'orders' and cur ->> 'type' = 'sales' and public.can_do('sales.order', 'action'))
+    or (p_collection = 'orders' and cur ->> 'type' = 'purchase' and (public.can_do('purchase.order', 'action') or public.can_do('purchase.indent', 'action')) and cur -> 'po' is null)
   ) then
     raise exception 'No permission to delete this record';
   end if;

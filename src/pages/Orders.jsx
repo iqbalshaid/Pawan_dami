@@ -484,7 +484,7 @@ function SalesOrderPage() {
                 <ViewBtn onClick={() => setView(o.id)} />
                 {/* All Orders: Edit + Delete (Delete only while no Loading Advice is made on it). Qty Pending: only Edit, to add the material */}
                 {canEditOrder(o) && can('sales', 'order', 'create') && <EditBtn onClick={() => setEditing(o.id)} />}
-                {tabKey === 'all' && !o.p.planned && !o.closed && can('sales', 'order', 'create')
+                {tabKey === 'all' && !o.p.planned && !o.closed && can('sales', 'order', 'action')
                   && <DeleteBtn onClick={() => { if (window.confirm(`Delete Sales Order ${o.no}? This cannot be undone.`)) deleteRow('orders', o.id); }} />}
               </>
             ), 'acts'],
@@ -1416,7 +1416,7 @@ function IndentQueue({ title, subtitle, create, step, tabs }) {
                 <ViewBtn onClick={() => setView({ id: o.id, act: null })} />{' '}
                 {canAct && <ActionBtn onClick={() => setView({ id: o.id, act: step })} />}
                 {/* no Edit – an indent that was raised wrong is deleted (until its PO is made) and raised again */}
-                {create && !o.po && o.status !== 'po' && can('purchase', 'indent', 'create')
+                {create && !o.po && o.status !== 'po' && can('purchase', 'order', 'action')
                   && <DeleteBtn onClick={() => { if (window.confirm(`Delete Indent ${o.no}? This cannot be undone.`)) deleteRow('orders', o.id); }} />}
               </>
             ), 'acts'],

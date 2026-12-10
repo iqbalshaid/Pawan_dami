@@ -15,7 +15,7 @@ export const SUBSYSTEMS = [
 export const MODULES = [
   // Paperwork that comes BEFORE a truck: Sales Order (customer) / Purchase Order (vendor → Create PO → verification).
   // Create PO is Purchase only – a Sales Order goes straight to Order Verification (no PO on the sales side).
-  { key: 'order', label: 'Sales Order / Purchase Order', actions: ['view', 'create'] },
+  { key: 'order', label: 'Sales Order / Purchase Order', actions: ['view', 'create', 'action'] },   // Action = may delete an order
   { key: 'po', label: 'Create PO', actions: ['view', 'action'], only: 'purchase' },
   { key: 'orderapproval', label: 'Order Verification', actions: ['view', 'action'] },
   { key: 'inventory', label: 'Advice', actions: ['view', 'create', 'action'] },
