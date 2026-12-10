@@ -150,7 +150,7 @@ begin
   elsif new.collection = 'orders' then
     if t = 'sales' then
       if tg_op = 'INSERT' then
-        if not public.can_do('sales.order', 'create') or st_new <> 'pending' then raise exception 'No permission to create this Sales Order'; end if;
+        if not public.can_do('sales.order', 'create') or st_new not in ('pending', 'approved') then raise exception 'No permission to create this Sales Order'; end if;
       elsif st_new is distinct from st_old then
         if st_new = 'pending' and not public.can_do('sales.order', 'create') then raise exception 'No permission to edit this Sales Order'; end if;
         if st_new in ('approved', 'rejected') and not public.can_do('sales.orderapproval', 'action') then raise exception 'No permission to approve Sales Orders'; end if;
@@ -205,3 +205,27 @@ AS $function$
     when p_collection = 'items' then public.has_menu('products') or public.is_stock_editor()
     else public.has_menu(public.master_page(p_collection)) end
 $function$;
+
+
+-- ── Deleting an order / indent: the Admin, or the user who may create that kind of order ──
+-- (Sales Order → Create on "Sales Order"; Purchase Indent → Create on "Create Indent"). Advices stay Admin-only.
+CREATE OR REPLACE FUNCTION public.delete_record(p_collection text, p_id text)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare cur jsonb;
+begin
+  select data into cur from public.app_records where collection = p_collection and id = p_id;
+  if cur is null then return; end if;
+  if not (
+    public.is_admin()
+    or (p_collection not in ('advices', 'orders') and public.can_write_record(p_collection, cur))
+    or (p_collection = 'orders' and cur ->> 'type' = 'sales' and public.can_do('sales.order', 'create'))
+    or (p_collection = 'orders' and cur ->> 'type' = 'purchase' and public.can_do('purchase.indent', 'create') and cur -> 'po' is null)
+  ) then
+    raise exception 'No permission to delete this record';
+  end if;
+  delete from public.app_records where collection = p_collection and id = p_id;
+end $function$;

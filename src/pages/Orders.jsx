@@ -36,6 +36,7 @@ const noCell = (o) => <><b>{o.no}</b><div className="muted">{fmtDate(o.date)}</d
 const ViewBtn = ({ onClick }) => <button className="btn sm" onClick={onClick}><Ico name="view" />View</button>;
 const ActionBtn = ({ onClick }) => <button className="btn sm primary" onClick={onClick}><Ico name="action" />Action</button>;
 const EditBtn = ({ onClick }) => <button className="btn sm" onClick={onClick}><Ico name="edit" />Edit</button>;
+const DeleteBtn = ({ onClick }) => <button className="btn sm danger" onClick={onClick}><Ico name="delete" />Delete</button>;
 
 const Row = ({ k, v }) => (
   <div className="kv"><span>{k}</span><b>{v || '—'}</b></div>
@@ -185,7 +186,8 @@ const INDENT_FORMAT = {
 const ORDER_TONE = { Open: 'gray', 'Partly Planned': 'amber', 'Fully Planned': 'blue', 'Partly Dispatched': 'purple', Completed: 'green' };
 // Until approved, a Sales Order shows its approval state; after that, its dispatch progress.
 const SO_APPROVAL = { pending: ['Pending Approval', 'amber'], rejected: ['Rejected', 'gray'] };
-const soStatus = (o, p) => (isRejected(o) ? ['Rejected', 'red'] : SO_APPROVAL[o.status]) || [p.status, ORDER_TONE[p.status]];
+// an order saved without items / qty waits as 'Qty Pending' until Dispatch & Logistics enters the material on the Loading Advice
+const soStatus = (o, p) => (isRejected(o) ? ['Rejected', 'red'] : SO_APPROVAL[o.status]) || (p.openQty && !p.planned && !o.closed ? ['Qty Pending', 'amber'] : [p.status, ORDER_TONE[p.status]]);
 const SoBadge = ({ o, p }) => { const [label, tone] = soStatus(o, p); return <span className={`badge ${tone}`}>{label}</span>; };
 
 // Rejected by the Super Admin in Order Verification: the order disappears from every other page and waits here
@@ -293,7 +295,7 @@ function SalesVerifyPage() {
 const canEditOrder = (o) => (o.type === 'sales' ? !o.closed : o.status === 'pending' || o.status === 'rejected');
 
 function SalesOrderPage() {
-  const { state, can, user, createOrders } = useStore();
+  const { state, can, user, createOrders, deleteRow } = useStore();
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState(null);
   const editOrder = editing && state.orders.find((o) => o.id === editing);
@@ -303,9 +305,14 @@ function SalesOrderPage() {
   const [fCust, setFCust] = useState('');
   const [fNo, setFNo] = useState('');
   const [fTr, setFTr] = useState('');
+  const [tabKey, setTabKey] = useState('all');
   const allSales = state.orders.filter((o) => o.type === 'sales');
+  // saved without product / qty – Dispatch & Logistics adds the material on the Loading Advice
+  const isQtyPending = (o) => !isRejected(o) && !o.closed && !o.items.length && !orderProgress(o, state.advices).planned;
+  const tabs = [{ key: 'all', label: 'All Orders', match: () => true }, { key: 'qty', label: 'Qty Pending', match: isQtyPending }];
+  const tab = tabs.find((t) => t.key === tabKey);
   const rows = allSales.filter((o) =>
-    (!q || [o.no, o.party, o.custRef, o.salesPerson, itemsText(o)].join(' ').toLowerCase().includes(q.toLowerCase()))
+    (tab ? tab.match(o) : true) && (!q || [o.no, o.party, o.custRef, o.salesPerson, itemsText(o)].join(' ').toLowerCase().includes(q.toLowerCase()))
     && (!fCust || o.party === fCust) && (!fNo || String(o.no) === fNo) && (!fTr || o.freightTerms === fTr)
   );
   const sel = view && state.orders.find((o) => o.id === view);
@@ -443,6 +450,7 @@ function SalesOrderPage() {
           </>
         }
       />
+      <Tabs value={tabKey} onChange={setTabKey} tabs={tabs.map((t) => ({ ...t, count: allSales.filter(t.match).length }))} />
       <ImportMsg msg={msg} clear={() => setMsg(null)} />
       <div className="inv-kpis so-kpis">
         {kpis.map(([label, value, tone, icon]) => (
@@ -466,7 +474,7 @@ function SalesOrderPage() {
             ['Customer', (o) => o.party],
             ['Material', namesText, 'clip'],
             ['Size', sizesText, 'clip'],
-            ['Order Qty', (o) => (o.p.openQty ? '—' : `${o.p.ordered}`)],
+            ['Order Qty', (o) => (o.p.openQty ? <span className="muted">Qty pending</span> : `${o.p.ordered}`)],
             ['Advice Qty', (o) => `${o.p.planned}`],
             ['Dispatched', (o) => `${o.p.dispatched}`],
             ['Delivery By', (o) => fmtDate(o.deliveryDate) || '—'],
@@ -474,7 +482,10 @@ function SalesOrderPage() {
             ['', (o) => (
               <>
                 <ViewBtn onClick={() => setView(o.id)} />
-                {canEditOrder(o) && can('sales', 'order', 'create') && <EditBtn onClick={() => setEditing(o.id)} />}
+                {/* All Orders: only Delete (and only while no Loading Advice is made on it). Qty Pending: only Edit, to add the material */}
+                {tabKey === 'qty' && canEditOrder(o) && can('sales', 'order', 'create') && <EditBtn onClick={() => setEditing(o.id)} />}
+                {tabKey === 'all' && !o.p.planned && !o.closed && can('sales', 'order', 'create')
+                  && <DeleteBtn onClick={() => { if (window.confirm(`Delete Sales Order ${o.no}? This cannot be undone.`)) deleteRow('orders', o.id); }} />}
               </>
             ), 'acts'],
           ]}
@@ -635,13 +646,14 @@ function SalesOrderForm({ onClose, order }) {
     if (!file.type.startsWith('image/') && file.size > 400 * 1024) return alert('This PDF is too big (over 400 KB). Upload a smaller PDF or a photo of the PO.');
     set('poFile', { name: file.name, data: await fileToDataUrl(file) });
   };
-  const valid = f.party && f.date && f.items.every((i) => i.desc && Number(i.qty) > 0);
+  // qty is optional: an order saved without items waits as 'Qty Pending' – Dispatch & Logistics adds the material on the Loading Advice
+  const valid = f.party && f.date && f.items.every((i) => !i.desc || Number(i.qty) > 0);
 
   const save = () => {
     const data = {
       ...f, poValue: Number(f.poValue) || 0,
       billingInfo: { ...f.billingInfo, party: f.billingInfo.party || f.party },
-      items: f.items.map((i) => ({ ...i, qty: Number(i.qty) || 0, rate: Number(i.rate) || 0 })),
+      items: f.items.filter((i) => i.desc).map((i) => ({ ...i, qty: Number(i.qty) || 0, rate: Number(i.rate) || 0 })),
     };
     if (order) updateOrder(order.id, { ...data, editedBy: user.name, editedAt: new Date().toISOString() });
     else createOrder('sales', { ...data, by: user.name, status: 'approved', verified: null }); // no approval step – the owner verifies it afterwards
@@ -690,13 +702,14 @@ function SalesOrderForm({ onClose, order }) {
         </Field>
       </div>
 
-      <Step n={2} title="Order Items *" right={<button type="button" className="so-add" onClick={() => set('items', [...f.items, { ...emptyLine }])}><Ico name="add" />Add Item</button>} />
+      <Step n={2} title="Order Items (optional)" right={<button type="button" className="so-add" onClick={() => set('items', [...f.items, { ...emptyLine }])}><Ico name="add" />Add Item</button>} />
       <ItemTable
         use="sales" hideAdd
         items={f.items}
         onChange={(v) => set('items', v)}
-        cols={[['size', 'Size'], ['qty', 'Qty *', 'number']]}
+        cols={[['size', 'Size'], ['qty', 'Qty', 'number']]}
       />
+      <p className="muted">Qty not known yet? Leave the items empty – the order shows as <b>Qty Pending</b> and Dispatch &amp; Logistics adds the material and qty when making the Loading Advice.</p>
 
       {addingCust && <VendorModal type="Sales" vendor={null} onSaved={(d) => pickCustomer(d.name)} onClose={() => setAddingCust(false)} />}
     </Modal>
@@ -1316,7 +1329,7 @@ function PoPreview({ o, canEdit, send, onClose }) {
 }
 
 function IndentQueue({ title, subtitle, create, step, tabs }) {
-  const { state, can, user, createOrders } = useStore();
+  const { state, can, user, createOrders, deleteRow } = useStore();
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState(null);
   const editOrder = editing && state.orders.find((o) => o.id === editing);
@@ -1402,7 +1415,9 @@ function IndentQueue({ title, subtitle, create, step, tabs }) {
               <>
                 <ViewBtn onClick={() => setView({ id: o.id, act: null })} />{' '}
                 {canAct && <ActionBtn onClick={() => setView({ id: o.id, act: step })} />}
-                {create && canEditOrder(o) && can('purchase', 'indent', 'create') && <EditBtn onClick={() => setEditing(o.id)} />}
+                {/* no Edit – an indent that was raised wrong is deleted (until its PO is made) and raised again */}
+                {create && !o.po && o.status !== 'po' && can('purchase', 'indent', 'create')
+                  && <DeleteBtn onClick={() => { if (window.confirm(`Delete Indent ${o.no}? This cannot be undone.`)) deleteRow('orders', o.id); }} />}
               </>
             ), 'acts'],
           ]}
