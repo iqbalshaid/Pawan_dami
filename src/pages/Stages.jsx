@@ -316,6 +316,14 @@ function ArrivalForm({ sub, onClose }) {
   const setItem = (i, k, v) => setItems((l) => l.map((it, x) => (x === i ? { ...it, [k]: v } : it)));
   const goodItems = items.filter((i) => i.desc.trim());
   const ok = f.party.trim() && f.transporter.trim() && f.vehicle.trim() && f.driver.trim() && (!buy || (f.biltyNo.trim() && (manualBilty || f.biltyPhoto) && f.billPhoto && goodItems.length > 0 && goodItems.every((i) => Number(i.qty) > 0)));
+  // what is still missing – shown beside Save Arrival, so it is clear why the button is off
+  const missing = [
+    !f.party.trim() && (buy ? 'Vendor name' : 'Party name'), !f.transporter.trim() && 'Transporter name', !f.vehicle.trim() && 'Vehicle number', !f.driver.trim() && 'Driver name',
+    ...(buy ? [
+      !manualBilty && !f.biltyPhoto && 'Bilty / LR photo', !f.biltyNo.trim() && 'Bilty / LR number', !f.billPhoto && 'Supplier bill photo',
+      goodItems.length === 0 ? 'At least one item on the bill' : !goodItems.every((i) => Number(i.qty) > 0) && 'Qty of every item',
+    ] : []),
+  ].filter(Boolean);
   const save = () => {
     const advItems = buy
       ? goodItems.map((i) => ({ desc: i.desc.trim(), size: i.size.trim(), thickness: i.thickness.trim(), grade: '', reqQty: Number(i.qty), planQty: Number(i.qty) }))
@@ -333,7 +341,7 @@ function ArrivalForm({ sub, onClose }) {
   };
   return (
     <Modal title={`Record Vehicle Arrival – ${buy ? 'Purchase' : 'Sales'}`} wide onClose={onClose}
-      footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!ok} onClick={save}>Save Arrival</button></>}>
+      footer={<>{missing.length > 0 && <small className="muted" style={{ marginRight: 'auto' }}>Still needed: {missing.join(' · ')}</small>}<button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!ok} onClick={save}>Save Arrival</button></>}>
       <h4>Transport Details</h4>
       <div className="form-grid">
         <Field label={`${buy ? 'Vendor' : 'Party'} Name *`} span={2}><Combo value={f.party} onChange={(v) => set('party', v)} options={parties} placeholder={buy ? 'Select vendor' : 'Select party'} /></Field>

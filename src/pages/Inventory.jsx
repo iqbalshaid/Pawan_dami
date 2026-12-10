@@ -185,6 +185,22 @@ const fromAdvice = (sub, a) => {
 };
 
 /** `advice` given = edit that advice (number, stage and history stay as they are). */
+// the numbers of a size text: "98-100X1.20" -> [98, 100, 1.2], "148 × 150" -> [148, 150]
+const sizeNums = (t) => (String(t || '').match(/\d+(?:\.\d+)?/g) || []).map(Number);
+/**
+ * The Master → Products item a bill line is: its size (+ thickness) has the same numbers as the product's size, e.g. a bill line
+ * "148 × 150", thickness 1.60 is the product with size "148-150X1.60". Returns the product, or undefined when none / not sure.
+ */
+const matchByBill = (items, line) => {
+  const n = sizeNums(line.size);
+  const th = Number(line.thickness);
+  if (th > 0 && n[n.length - 1] !== th) n.push(th);
+  if (n.length < 2) return undefined;
+  const hit = items.filter((m) => { const k = sizeNums(m.size); return k.length === n.length && k.every((v, i) => v === n[i]); });
+  if (hit.length <= 1) return hit[0];
+  const word = String(line.desc || '').toLowerCase().replace(/[^a-z]/g, '').slice(0, 4);
+  return hit.find((m) => word && String(m.name).toLowerCase().replace(/[^a-z]/g, '').includes(word)) || hit[0];
+};
 const sameParty = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
 
 export function CreateModal({ sub, onClose, advice, source, manual = false, finish = false }) {
@@ -204,6 +220,15 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
           const filled = fromOrder(sub, { ...src.o, items: src.items.filter((i) => i.left > 0).map((i) => ({ ...i, qty: i.left })) }, base);
           return { ...filled, transport: base.transport, items: hasItems ? base.items : filled.items };
         }
+      }
+      // Purchase: a line read from the supplier bill is matched with its Master product (name + size), so the Product dropdown is already filled
+      if (finish && sub === 'purchase') {
+        const list = (state.items || []).filter((x) => x.active && x.use === sub);
+        base.items = base.items.map((it) => {
+          if (!it.desc || list.some((m) => lineIsItem(it, m))) return it;
+          const m = matchByBill(list, it);
+          return m ? { ...it, desc: m.name, size: m.size, grade: m.grade || '' } : it;
+        });
       }
       return base;
     }
@@ -228,7 +253,7 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
   // the product name already holds its width x height ("MS Pipe 96 X 48") and the size repeats it with the thickness ("96X48X3.00") – show the size only once
   const itemLabel = (m) => {
     const t = String(m.name).trim().split(' ');
-    while (t.length > 1 && /^[0-9.xX*]+$/.test(t[t.length - 1])) t.pop();
+    while (t.length > 1 && /^[0-9.xX*-]+$/.test(t[t.length - 1])) t.pop();
     return [t.join(' '), m.size].filter(Boolean).join(' ');
   };
   const salesItems = [...new Map(master.map((m) => [sizeKey(m.name, m.size), m])).values()];
@@ -345,7 +370,7 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
 
       <h4>3. Item-wise {act} Details</h4>
       <table className="tbl mini">
-        <thead><tr><th>Product *</th>{buy && <th>Size</th>}{!buy && <th>Type *</th>}{!buy && <th>Qty</th>}<th>Planned *</th>{buy && <th>Thickness</th>}<th /></tr></thead>
+        <thead><tr><th>Product *</th>{!buy && <th>Type *</th>}{!buy && <th>Qty</th>}<th>Planned *</th>{buy && <th>Thickness</th>}<th /></tr></thead>
         <tbody>
           {f.items.map((it, i) => (
             <tr key={i}>
@@ -353,7 +378,7 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
                 <td>
                   <Select value={master.find((m) => lineIsItem(it, m))?.id || ''} onChange={(e) => pickItem(i, e.target.value)}>
                     <option value="">{master.length ? '— Pick product —' : '— No products —'}</option>
-                    {master.map((m) => <option key={m.id} value={m.id}>{m.code} – {m.name} {m.size}</option>)}
+                    {master.map((m) => <option key={m.id} value={m.id}>{itemLabel(m)}</option>)}
                   </Select>
                 </td>
               ) : (
@@ -375,7 +400,7 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
                   <td><b>{orderedOf(it) || '—'}</b></td>
                 </>
               )}
-              {(buy ? ['size', 'planQty'] : ['planQty']).map((k) => (
+              {['planQty'].map((k) => (
                 <td key={k}><input type={k.endsWith('Qty') ? 'number' : 'text'} value={it[k]} onChange={(e) => setItem(i, k, e.target.value)} /></td>
               ))}
               {buy && (

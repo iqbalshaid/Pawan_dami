@@ -92,29 +92,49 @@ export function PageHead({ title, sub, right }) {
  */
 export const fileToDataUrl = (file, max = 1280, quality = 0.72) =>
   new Promise((ok, fail) => {
-    const r = new FileReader();
-    r.onerror = fail;
-    r.onload = () => {
-      if (!file.type.startsWith('image/')) return ok(String(r.result));
-      const img = new Image();
-      img.onerror = () => ok(String(r.result));
-      img.onload = () => {
+    const read = () => { // the file as it is (non-images, or an image the browser could not decode)
+      const r = new FileReader();
+      r.onerror = () => fail(new Error('Could not read the file'));
+      r.onload = () => ok(String(r.result));
+      r.readAsDataURL(file);
+    };
+    if (!file.type.startsWith('image/')) return read();
+    // decode from an object URL (a 12 MP phone photo is not copied into memory as text first – that failed on phones / tablets)
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      // e.g. an iPhone HEIC photo the browser cannot open: a small file is kept as it is, a big one is refused
+      if (file.size <= 1.5 * 1024 * 1024) read(); else fail(new Error('This photo format cannot be used – take the photo with the camera button or choose a JPEG / PNG'));
+    };
+    img.onload = () => {
+      try {
         const k = Math.min(1, max / Math.max(img.width, img.height));
         const c = document.createElement('canvas');
         c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
         c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
         ok(c.toDataURL('image/jpeg', quality));
-      };
-      img.src = String(r.result);
+      } catch (e) { fail(e); } finally { URL.revokeObjectURL(url); }
     };
-    r.readAsDataURL(file);
+    img.src = url;
   });
 
+/**
+ * Photo field: "Take photo" opens the camera, "Choose photo" opens the gallery / files (a single input with capture= opens ONLY the camera
+ * on a phone and does nothing useful on many tablets). A photo that cannot be read shows a message instead of failing silently.
+ */
 export function PhotoInput({ value, onChange, max, quality }) {
+  const [err, setErr] = useState('');
   const pick = async (e) => {
     const f = e.target.files?.[0];
+    e.target.value = ''; // the same photo can be picked again
     if (!f) return;
-    onChange(await fileToDataUrl(f, max, quality)); // a bigger max / quality for a printed bill the AI has to read
+    setErr('');
+    try {
+      onChange(await fileToDataUrl(f, max, quality)); // a bigger max / quality for a printed bill the AI has to read
+    } catch (x) {
+      setErr(x?.message || 'Could not use this photo – try another one');
+    }
   };
   return (
     <div className="photo">
@@ -124,8 +144,18 @@ export function PhotoInput({ value, onChange, max, quality }) {
           <button type="button" className="btn ghost sm" onClick={() => onChange('')}>Remove</button>
         </div>
       ) : (
-        <input type="file" accept="image/*" capture="environment" onChange={pick} />
+        <div className="photo-pick" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <label className="btn sm" style={{ cursor: 'pointer' }}>
+            📷 Take photo
+            <input type="file" accept="image/*" capture="environment" onChange={pick} style={{ display: 'none' }} />
+          </label>
+          <label className="btn sm" style={{ cursor: 'pointer' }}>
+            🖼 Choose photo
+            <input type="file" accept="image/*" onChange={pick} style={{ display: 'none' }} />
+          </label>
+        </div>
       )}
+      {err && <small style={{ color: '#c0392b', display: 'block', marginTop: 4 }}>{err}</small>}
     </div>
   );
 }
