@@ -49,3 +49,9 @@ export const aiStockSheet = async (file, kind) => {
   return { rows: Array.isArray(r.rows) ? r.rows : [], adjustments: Array.isArray(r.adjustments) ? r.adjustments : [] };
 };
 
+
+/**
+ * Invoice (sales) / Accounts (purchase): a bill (PDF / image data URL) → the values for the form. Nothing is saved by this call.
+ * kind 'purchase' → { billNo, billDate (YYYY-MM-DD), amount, supplier }; 'sales' → { rate, gstPct, freight, ewayBill, invoiceNo, total }. A value that was not readable is null / ''.
+ */
+export const aiBillDetails = (file, kind) => call({ action: 'bill_details', file, kind });

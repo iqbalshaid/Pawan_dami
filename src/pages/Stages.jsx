@@ -1,12 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { createWorker } from 'tesseract.js';
-import { aiReadBill, aiReadBilty, aiReadWeight } from '../lib/aiScan.js';
+import { aiBillDetails, aiReadBill, aiReadBilty, aiReadWeight } from '../lib/aiScan.js';
 import { downloadGatePass } from '../lib/gatePassPdf.js';
 import Ico from '../components/Icon.jsx';
 import StagePage from '../components/StagePage.jsx';
 import PartyCard from '../components/PartyCard.jsx';
 import Combo from '../components/Combo.jsx';
-import { Badge, Empty, Modal, PageHead } from '../components/ui.jsx';
+import { Badge, Empty, Modal, PageHead, fileToDataUrl } from '../components/ui.jsx';
 import { Field, PhotoInput, materialText, kg, loadedTotal, netOf, netText, plannedTotal, wtLabel } from '../components/ui.jsx';
 import History from '../components/History.jsx';
 import { doneBy, fmtDT, fmtDate, inr, nowISO } from '../components/format.js';
@@ -932,6 +932,45 @@ function AdviceVsActual({ a }) {
   );
 }
 
+/**
+ * First step of the Invoice (sales) / Accounts (purchase) Action: fill the form by hand, or upload the bill (PDF / image)
+ * and let the AI fill it. `kind` = 'sales' | 'purchase'. onRead(values, fileDataUrl) gets what the AI read – the user still checks it.
+ */
+function BillMethodStep({ kind, onManual, onRead }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const pick = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/') && file.type !== 'application/pdf') return setErr('Upload the bill as a PDF or an image.');
+    if (file.size > 5 * 1024 * 1024) return setErr('This file is too big (over 5 MB). Upload a smaller PDF or a photo of the bill.');
+    setBusy(true); setErr('');
+    try {
+      const data = await fileToDataUrl(file);
+      onRead(await aiBillDetails(data, kind), data);
+    } catch (x) {
+      setErr(x.noKey ? 'AI scan is not set up (Master → AI Photo Scan) – fill the form manually.' : `Could not read the bill (${x.message}) – fill the form manually.`);
+    }
+    setBusy(false);
+  };
+  const what = kind === 'sales' ? 'rate, GST %, freight and e-way bill no.' : 'bill no., bill date and amount';
+  return (
+    <div>
+      <p style={{ margin: '4px 0 14px', fontWeight: 600 }}>How do you want to fill this form?</p>
+      <div className="cu-pills" style={{ marginBottom: 10 }}>
+        <button type="button" className="cu-pill" disabled={busy} onClick={onManual}><i />✍️ Fill Manually <span style={{ fontWeight: 400 }}>– type the details yourself</span></button>
+        <label className="cu-pill" style={{ cursor: busy ? 'wait' : 'pointer' }}>
+          <i />📄 Upload Bill &amp; Auto-Fill <span style={{ fontWeight: 400 }}>– PDF or image, the {what} are filled for you</span>
+          <input type="file" accept="application/pdf,image/*" disabled={busy} onChange={pick} style={{ display: 'none' }} />
+        </label>
+      </div>
+      {busy && <div className="alert info" role="status">Reading the bill… this takes a few seconds.</div>}
+      {err && <div className="alert warn">{err}</div>}
+    </div>
+  );
+}
+
 /* ═══════════ 6. Invoice & Document Verification ═══════════ */
 
 function BillingForm({ a, sub, done, edit }) {
@@ -949,6 +988,8 @@ function BillingForm({ a, sub, done, edit }) {
   const old = a.billing || null;
   const [verified, setVerified] = useState(a.docVerify ? a.docVerify.verified || 'Yes' : ''); // '' | 'Yes' | 'No'
   const [verificationRemark, setVerificationRemark] = useState(a.docVerify?.remark || '');
+  const [step, setStep] = useState(edit || old ? 'form' : 'choose'); // 'choose' = fill by hand or from an uploaded invoice
+  const [read, setRead] = useState(null); // what the AI read from the uploaded invoice
   const [f, setF] = useState(old ? {
     qty: String(old.qty ?? ''), rate: String(old.rate ?? ''), gauge: String(old.gauge || ''), extra: String(old.extra || ''),
     freight: exWorks ? '' : String(old.freight || ''), other: String(old.other || ''), gstPct: String(old.gstPct ?? '18'),
@@ -967,9 +1008,24 @@ function BillingForm({ a, sub, done, edit }) {
   const gstAmt = (taxable * n('gstPct')) / 100;
   const total = taxable + gstAmt;
   const ok = f.invoiceNo.trim() && f.ewayBill.trim() && n('qty') > 0 && n('rate') > 0 && verified && (verified === 'Yes' || verificationRemark.trim());
+  const fromInvoice = (r) => {
+    setF((s) => ({
+      ...s, rate: r.rate ? String(r.rate) : s.rate, gstPct: r.gstPct ? String(r.gstPct) : s.gstPct,
+      freight: !exWorks && r.freight ? String(r.freight) : s.freight, ewayBill: r.ewayBill || s.ewayBill,
+    }));
+    setRead(r); setStep('form');
+  };
+  if (step === 'choose') return <BillMethodStep kind="sales" onManual={() => setStep('form')} onRead={fromInvoice} />;
 
   return (
     <>
+      {read && (
+        <div className="alert info">
+          Filled from the uploaded invoice – check every value before saving.
+          {read.invoiceNo && <> Invoice no. on the file: <b>{read.invoiceNo}</b>.</>}
+          {read.total > 0 && Math.abs(read.total - total) > 1 && <> <b>The file's total is {inr(read.total)}, this form's is {inr(total)}</b> – check the qty and charges.</>}
+        </div>
+      )}
       <div className="alert info">
         Final weight: <b>{netText(a)}</b> {net != null && <>(Tare {kg(a.tare.weight)} → Final {kg(a.final.weight)})</>} · Planned {plannedTotal(a)}{loadedTotal(a) !== plannedTotal(a) && <> · <b>Loaded {loadedTotal(a)}</b></>} · Order rate ₹ {Number(a.rate || 0).toLocaleString('en-IN')}
       </div>
@@ -1290,6 +1346,15 @@ function AccountsForm({ a, sub, done, edit }) {
     status: old.status === 'Paid' ? 'Paid' : 'Pending', payDate: old.payDate || '', mode: old.mode || PAY_MODES[0], ref: old.ref || '', remark: old.remark || '',
   });
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
+  const [step, setStep] = useState(edit || saved || old.billNo ? 'form' : 'choose'); // 'choose' = fill by hand or from an uploaded bill
+  const [read, setRead] = useState(null); // what the AI read from the uploaded bill
+  const fromBill = (r, file) => {
+    setF((s) => ({
+      ...s, billNo: r.billNo || s.billNo, billDate: r.billDate || s.billDate, amount: r.amount ? String(r.amount) : s.amount,
+      billPhoto: file.startsWith('data:image') || file.length < 550000 ? file : s.billPhoto, // a big PDF is read, but not stored in the truck's record
+    }));
+    setRead(r); setStep('form');
+  };
   const amount = Number(f.amount) || 0;
   const hasPay = f.status === 'Paid';
   const paid = hasPay ? amount : 0;
@@ -1299,8 +1364,10 @@ function AccountsForm({ a, sub, done, edit }) {
     : Number(a.rate || 0) * Number(a.grn?.netQty ?? a.grn?.invoiceQty ?? 0)) * 100) / 100;
   const amtOff = poAmount > 0 && amount > 0 && Math.abs(amount - poAmount) > poAmount * 0.005;
   const ok = f.billNo.trim() && f.billDate && amount > 0 && (!hasPay || f.payDate);
+  if (step === 'choose') return <BillMethodStep kind="purchase" onManual={() => setStep('form')} onRead={fromBill} />;
   return (
     <>
+      {read && <div className="alert info">Filled from the uploaded bill{read.supplier ? ` (${read.supplier})` : ''} – check the bill no., date and amount before saving.</div>}
       <div className="alert info">GRN <b>{a.grn?.grnNo}</b> · Received {a.grn?.netQty != null ? `${Number(a.grn.netQty).toFixed(3)}` : 'see slip photo'} · Quality {a.grn?.quality}</div>
       {whoField}
       <h4>Supplier Bill</h4>
@@ -1308,7 +1375,11 @@ function AccountsForm({ a, sub, done, edit }) {
         <Field label="Supplier bill / invoice no. *"><input value={f.billNo} onChange={(e) => set('billNo', e.target.value)} /></Field>
         <Field label="Bill date *"><input type="date" value={f.billDate} onChange={(e) => set('billDate', e.target.value)} /></Field>
         <Field label="Bill amount (₹) *"><input type="number" min="0" step="0.01" value={f.amount} onChange={(e) => set('amount', e.target.value)} /></Field>
-        <Field label="Bill image"><PhotoInput value={f.billPhoto} onChange={(v) => set('billPhoto', v)} /></Field>
+        <Field label="Bill image / PDF">
+          {f.billPhoto.startsWith('data:application/pdf')
+            ? <div className="photo-prev"><a href={f.billPhoto} target="_blank" rel="noreferrer">PDF attached – open</a> <button type="button" className="btn ghost sm" onClick={() => set('billPhoto', '')}>Remove</button></div>
+            : <PhotoInput value={f.billPhoto} onChange={(v) => set('billPhoto', v)} />}
+        </Field>
       </div>
       {poAmount > 0 && (
         <div className={`alert ${amount > 0 ? (amtOff ? 'warn' : 'ok') : 'info'}`}>

@@ -249,8 +249,31 @@ Deno.serve(async (req) => {
       return reply({ rows, adjustments });
     }
 
+    // ── Accounts (purchase) / Invoice (sales): a bill (PDF / photo) → the values for the form. Nothing is saved by this call. ──
+    if (body.action === 'bill_details') {
+      const f = /^data:(application\/pdf|image\/(?:jpeg|png|webp|gif));base64,(.+)$/s.exec(String(body.file || ''));
+      if (!f) return fail('Send the bill as a PDF or an image (jpeg / png / webp)');
+      if (f[2].length > 7_000_000) return fail('File is too big – keep it under 5 MB');
+      const sales = body.kind === 'sales';
+      const prompt = sales
+        ? 'This is a tax invoice / e-way bill of a steel tube company. Reply with ONLY one JSON object, no other text: '
+          + '{"rate":<basic rate per tonne / unit as a number or null>,"gstPct":<GST percent as a number, e.g. 18, or null>,"freight":<freight / transport charge in rupees or null>,'
+          + '"ewayBill":"<E-Way Bill number, digits only, or empty>","invoiceNo":"<invoice number as printed or empty>","total":<invoice grand total in rupees or null>}'
+        : 'This is a supplier bill / tax invoice. Reply with ONLY one JSON object, no other text: '
+          + '{"billNo":"<bill / invoice number exactly as printed>","billDate":"<bill date as YYYY-MM-DD>","amount":<the final GRAND TOTAL payable in rupees, a number>,"supplier":"<supplier name or empty>"}. '
+          + 'Use null / empty when a value cannot be read clearly. Never guess.';
+      const { text } = await askAi(key, model, f[1], f[2], prompt, 600);
+      let j: Record<string, unknown> = {};
+      try { j = JSON.parse(/\{[\s\S]*\}/.exec(text)?.[0] || '{}'); } catch { return fail('The AI answer could not be understood – try a clearer PDF / photo'); }
+      const num = (v: unknown) => (v !== null && v !== '' && Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v) * 100) / 100 : null);
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(String(j.billDate || '')) ? String(j.billDate) : '';
+      return reply(sales
+        ? { rate: num(j.rate), gstPct: num(j.gstPct), freight: num(j.freight), ewayBill: String(j.ewayBill || '').replace(/\D/g, '').slice(0, 20), invoiceNo: String(j.invoiceNo || '').trim().slice(0, 40), total: num(j.total) }
+        : { billNo: String(j.billNo || '').trim().slice(0, 40), billDate: date, amount: num(j.amount), supplier: String(j.supplier || '').trim().slice(0, 80) });
+    }
+
     // ── read a photo ──
-    const m = /^data:(image\/(?:jpeg|png|webp|gif));base64,(.+)$/s.exec(String(body.image || ''));
+    const m =/^data:(image\/(?:jpeg|png|webp|gif));base64,(.+)$/s.exec(String(body.image || ''));
     if (!m) return fail('Send the photo as a base64 data URL (jpeg / png / webp)');
 
     let prompt: string;
