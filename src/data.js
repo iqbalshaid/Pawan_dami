@@ -369,7 +369,8 @@ export const STAGE_MODULE = {
 };
 export const moduleAt = (stage, sub) => (sub === 'purchase' && stage === 'FINAL_DONE' ? 'grn' : STAGE_MODULE[stage]);
 // How many trucks of this subsystem are waiting on a module right now (sidebar badge).
-export const pendingCount = (advices, sub, key) => advices.filter((a) => a.type === sub && moduleAt(a.stage, sub) === key).length;
+export const pendingCount = (advices, sub, key) => advices.filter((a) => a.type === sub && moduleAt(a.stage, sub) === key
+  && !(key === 'gatein' && a.arrival && !a.adviceDone)).length; // an arrived truck without its advice waits on the Advice page, not at Gate In
 
 /** Department name from Master → Departments. */
 export const deptNameOf = (departments, id) => (departments || []).find((d) => d.id === id)?.name || id || '';
@@ -555,7 +556,9 @@ export function pendingFrom(sub, orders, advices) {
   return sourcesFor(sub, orders).map((src) => {
     const done = advices.filter((a) => a.type === sub && a.orderRef === src.ref);
     const items = src.o.items.map((i) => {
-      const used = done.reduce((t, a) => t + a.items.filter((x) => keyOf(x) === keyOf(i)).reduce((n, x) => n + Number(x.planQty || 0), 0), 0);
+      // a Sales Order line has only the product (size and type are chosen on the advice): it counts the planned qty of every size of that product
+      const same = (x) => (i.size ? keyOf(x) === keyOf(i) : norm(x.desc) === norm(i.desc));
+      const used = done.reduce((t, a) => t + a.items.filter(same).reduce((n, x) => n + Number(x.planQty || 0), 0), 0);
       return { ...i, left: r3(Math.max(0, Number(i.qty || 0) - used)) };
     });
     // Sales Order without material (imported from AutoRocket): qty is not known – it waits for advices until closed by hand

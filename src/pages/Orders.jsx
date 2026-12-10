@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import Ico from '../components/Icon.jsx';
 import { useStore } from '../store.jsx';
 import { INDENT_STATUS, deptNameOf, isRejected, lineIsItem, orderProgress, poProgress, soApproved, termsText, unitOf } from '../data.js';
-import { Badge, Empty, Field, Modal, PageHead, Timeline, fileToDataUrl } from '../components/ui.jsx';
+import { Badge, Empty, Field, Modal, PageHead, Timeline } from '../components/ui.jsx';
 import Combo from '../components/Combo.jsx';
 import PartyCard from '../components/PartyCard.jsx';
 import SendDoc, { SendIcons } from '../components/SendDoc.jsx';
@@ -52,10 +52,11 @@ const names = (state, type) => (state.vendors || []).filter((v) => v.type === ty
  * `use` ('sales' | 'purchase') = which Master → Products (Sales / Purchase tab) are offered in the "Product" picker; picking one fills
  * name / size / grade exactly (and the price when the row has a rate), so Inventory can count the line.
  */
-function ItemTable({ items, cols, onChange, use, hideAdd }) {
+function ItemTable({ items, cols, onChange, use, hideAdd, nameOnly, onlyProduct }) {
   const { state } = useStore();
   const setItem = (i, k, v) => onChange(items.map((it, x) => (x === i ? { ...it, [k]: v } : it)));
-  const products = (state.items || []).filter((x) => x.active && x.use === use);
+  // onlyProduct = offer just that one product name (Sales Order: MS PIPE)
+  const products = (state.items || []).filter((x) => x.active && x.use === use && (!onlyProduct || String(x.name).toLowerCase().split(' ').join('') === onlyProduct));
   const hasRate = cols.some(([k]) => k === 'rate');
   const pick = (i, id) => {
     const m = products.find((x) => x.id === id);
@@ -66,14 +67,14 @@ function ItemTable({ items, cols, onChange, use, hideAdd }) {
   const variantsOf = (name) => products.filter((m) => m.name === name);
   const pickName = (i, name) => {
     const v = variantsOf(name);
-    if (v.length === 1) return pick(i, v[0].id);
+    if (v.length === 1 && !nameOnly) return pick(i, v[0].id);
     onChange(items.map((it, x) => (x === i ? { ...it, desc: name, size: '', grade: '', uom: v[0]?.uom || it.uom } : it)));
-    return undefined;
+    return undefined; // nameOnly (Sales Order): just the product – the size and type are chosen on the Loading Advice
   };
   return (
     <>
       <table className="tbl mini">
-        <thead><tr><th>Product *</th>{cols.map(([k, label]) => <th key={k}>{label}</th>)}{use === 'sales' && <th>Type</th>}<th>Unit</th><th /></tr></thead>
+        <thead><tr><th>Product *</th>{cols.map(([k, label]) => <th key={k}>{label}</th>)}{use === 'sales' && !nameOnly && <th>Type</th>}<th>Unit</th><th /></tr></thead>
         <tbody>
           {items.map((it, i) => (
             <tr key={i}>
@@ -97,8 +98,8 @@ function ItemTable({ items, cols, onChange, use, hideAdd }) {
                 }
                 return <td key={k}><input type={type || 'text'} value={it[k]} onChange={(e) => setItem(i, k, e.target.value)} /></td>;
               })}
-              {use === 'sales' && <td><b>{it.grade || '—'}</b></td>}
-              <td><b>{products.find((m) => lineIsItem(it, m))?.uom || it.uom || '—'}</b></td>
+              {use === 'sales' && !nameOnly && <td><b>{it.grade || '—'}</b></td>}
+              <td><b>{products.find((m) => lineIsItem(it, m))?.uom || products.find((m) => m.name === it.desc)?.uom || it.uom || '—'}</b></td>
               <td>{items.length > 1 && <button className="icon-btn" onClick={() => onChange(items.filter((_, x) => x !== i))}>✕</button>}</td>
             </tr>
           ))}
@@ -186,8 +187,7 @@ const INDENT_FORMAT = {
 const ORDER_TONE = { Open: 'gray', 'Partly Planned': 'amber', 'Fully Planned': 'blue', 'Partly Dispatched': 'purple', Completed: 'green' };
 // Until approved, a Sales Order shows its approval state; after that, its dispatch progress.
 const SO_APPROVAL = { pending: ['Pending Approval', 'amber'], rejected: ['Rejected', 'gray'] };
-// an order saved without items / qty waits as 'Qty Pending' until Dispatch & Logistics enters the material on the Loading Advice
-const soStatus = (o, p) => (isRejected(o) ? ['Rejected', 'red'] : SO_APPROVAL[o.status]) || (p.openQty && !p.planned && !o.closed ? ['Qty Pending', 'amber'] : [p.status, ORDER_TONE[p.status]]);
+const soStatus = (o, p) => (isRejected(o) ? ['Rejected', 'red'] : SO_APPROVAL[o.status]) || [p.status, ORDER_TONE[p.status]];
 const SoBadge = ({ o, p }) => { const [label, tone] = soStatus(o, p); return <span className={`badge ${tone}`}>{label}</span>; };
 
 // Rejected by the Super Admin in Order Verification: the order disappears from every other page and waits here
@@ -305,14 +305,9 @@ function SalesOrderPage() {
   const [fCust, setFCust] = useState('');
   const [fNo, setFNo] = useState('');
   const [fTr, setFTr] = useState('');
-  const [tabKey, setTabKey] = useState('all');
   const allSales = state.orders.filter((o) => o.type === 'sales');
-  // saved without product / qty – Dispatch & Logistics adds the material on the Loading Advice
-  const isQtyPending = (o) => !isRejected(o) && !o.closed && !o.items.length && !orderProgress(o, state.advices).planned;
-  const tabs = [{ key: 'all', label: 'All Orders', match: () => true }, { key: 'qty', label: 'Qty Pending', match: isQtyPending }];
-  const tab = tabs.find((t) => t.key === tabKey);
   const rows = allSales.filter((o) =>
-    (tab ? tab.match(o) : true) && (!q || [o.no, o.party, o.custRef, o.salesPerson, itemsText(o)].join(' ').toLowerCase().includes(q.toLowerCase()))
+    (!q || [o.no, o.party, o.custRef, o.salesPerson, itemsText(o)].join(' ').toLowerCase().includes(q.toLowerCase()))
     && (!fCust || o.party === fCust) && (!fNo || String(o.no) === fNo) && (!fTr || o.freightTerms === fTr)
   );
   const sel = view && state.orders.find((o) => o.id === view);
@@ -450,7 +445,6 @@ function SalesOrderPage() {
           </>
         }
       />
-      <Tabs value={tabKey} onChange={setTabKey} tabs={tabs.map((t) => ({ ...t, count: allSales.filter(t.match).length }))} />
       <ImportMsg msg={msg} clear={() => setMsg(null)} />
       <div className="inv-kpis so-kpis">
         {kpis.map(([label, value, tone, icon]) => (
@@ -474,7 +468,7 @@ function SalesOrderPage() {
             ['Customer', (o) => o.party],
             ['Material', namesText, 'clip'],
             ['Size', sizesText, 'clip'],
-            ['Order Qty', (o) => (o.p.openQty ? <span className="muted">Qty pending</span> : `${o.p.ordered}`)],
+            ['Order Qty', (o) => (o.p.openQty ? '—' : `${o.p.ordered}`)],
             ['Advice Qty', (o) => `${o.p.planned}`],
             ['Dispatched', (o) => `${o.p.dispatched}`],
             ['Delivery By', (o) => fmtDate(o.deliveryDate) || '—'],
@@ -482,9 +476,9 @@ function SalesOrderPage() {
             ['', (o) => (
               <>
                 <ViewBtn onClick={() => setView(o.id)} />
-                {/* All Orders: Edit + Delete (Delete only while no Loading Advice is made on it). Qty Pending: only Edit, to add the material */}
+                {/* Edit + Delete (Delete only while no Loading Advice is made on the order) */}
                 {canEditOrder(o) && can('sales', 'order', 'create') && <EditBtn onClick={() => setEditing(o.id)} />}
-                {tabKey === 'all' && !o.p.planned && !o.closed && can('sales', 'order', 'action')
+                {!o.p.planned && !o.closed && can('sales', 'order', 'action')
                   && <DeleteBtn onClick={() => { if (window.confirm(`Delete Sales Order ${o.no}? This cannot be undone.`)) deleteRow('orders', o.id); }} />}
               </>
             ), 'acts'],
@@ -610,6 +604,19 @@ function SalesOrderView({ o, onClose, approve, hidePay }) {
           </tbody>
         </table>
       )}
+      {p.advices.some((a) => a.items.some((i) => i.desc)) && (
+        <>
+          <h4>Product, size and type chosen on the advices</h4>
+          <table className="tbl mini">
+            <thead><tr><th>Advice</th><th>Product</th><th>Size</th><th>Type</th><th>Required</th><th>Planned</th></tr></thead>
+            <tbody>
+              {p.advices.flatMap((a) => a.items.filter((i) => i.desc).map((i, x) => (
+                <tr key={a.id + x}><td>{a.no}</td><td>{i.desc}</td><td>{i.size || '—'}</td><td>{i.grade || '—'}</td><td>{i.reqQty || '—'}</td><td>{i.planQty || '—'}</td></tr>
+              )))}
+            </tbody>
+          </table>
+        </>
+      )}
       {hidePay && p.advices.map((a) => <div key={a.id}><h4>{a.no} – stage by stage</h4><Timeline a={a} /></div>)}
     </Modal>
   );
@@ -618,6 +625,9 @@ function SalesOrderView({ o, onClose, approve, hidePay }) {
 /** `order` given = edit that order (allowed while pending / rejected; saving sends it back for approval). */
 function SalesOrderForm({ onClose, order }) {
   const { createOrder, updateOrder, user, state } = useStore();
+  // a new line starts with MS PIPE (when it is in Master → Products); the size and type are chosen later, on the Loading Advice
+  const msPipe = (state.items || []).find((x) => x.active && x.use === 'sales' && String(x.name).toLowerCase().split(' ').join('') === 'mspipe');
+  const newLine = () => ({ ...emptyLine, desc: msPipe?.name || '', uom: msPipe?.uom || '' });
   const [f, setF] = useState(() => order
     ? {
         date: order.date || today(), party: order.party || '', acName: order.acName || '', custRef: order.custRef || '', salesPerson: order.salesPerson || '',
@@ -629,7 +639,7 @@ function SalesOrderForm({ onClose, order }) {
     : {
         date: today(), party: '', acName: '', custRef: '', salesPerson: user.name,
         billingInfo: { party: '', address: '', gst: '' }, shipTo: '',
-        items: [{ ...emptyLine }], freightTerms: 'for', deliveryDate: '', paymentTerms: '', remarks: '', poValue: '', poFile: null,
+        items: [newLine()], freightTerms: 'for', deliveryDate: '', paymentTerms: '', remarks: '', poValue: '', poFile: null,
       });
   const [addingCust, setAddingCust] = useState(false);
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
@@ -640,20 +650,13 @@ function SalesOrderForm({ onClose, order }) {
     if (!v) return { ...s, party: name };
     return { ...s, party: name, shipTo: s.shipTo || v.address || '', billingInfo: { ...s.billingInfo, gst: s.billingInfo.gst || v.gst || '', address: s.billingInfo.address || v.address || '' } };
   });
-  // the file is saved inside the order, which every Sales page loads – so images are shrunk and a PDF must stay small
-  const pickFile = async (file) => {
-    if (!file) return;
-    if (!file.type.startsWith('image/') && file.size > 400 * 1024) return alert('This PDF is too big (over 400 KB). Upload a smaller PDF or a photo of the PO.');
-    set('poFile', { name: file.name, data: await fileToDataUrl(file) });
-  };
-  // qty is optional: an order saved without items waits as 'Qty Pending' – Dispatch & Logistics adds the material on the Loading Advice
-  const valid = f.party && f.date && f.items.every((i) => !i.desc || Number(i.qty) > 0);
+  const valid = f.party && f.date && f.items.every((i) => i.desc && Number(i.qty) > 0);
 
   const save = () => {
     const data = {
       ...f, poValue: Number(f.poValue) || 0,
       billingInfo: { ...f.billingInfo, party: f.billingInfo.party || f.party },
-      items: f.items.filter((i) => i.desc).map((i) => ({ ...i, qty: Number(i.qty) || 0, rate: Number(i.rate) || 0 })),
+      items: f.items.map((i) => ({ ...i, qty: Number(i.qty) || 0, rate: Number(i.rate) || 0 })),
     };
     if (order) updateOrder(order.id, { ...data, editedBy: user.name, editedAt: new Date().toISOString() });
     else createOrder('sales', { ...data, by: user.name, status: 'approved', verified: null }); // no approval step – the owner verifies it afterwards
@@ -676,15 +679,6 @@ function SalesOrderForm({ onClose, order }) {
       <Step n={1} title="Order Details" />
       <div className="form-grid g3">
         {I('Order Date *', f.date, (v) => set('date', v), { type: 'date' })}
-        {I('Customer PO / Reference No.', f.custRef, (v) => set('custRef', v), { placeholder: 'e.g. PO-2026-001' })}
-        <Field label="Upload PO">
-          <label className="so-file">
-            <input type="file" accept=".pdf,image/*" hidden onChange={(e) => { pickFile(e.target.files?.[0]); e.target.value = ''; }} />
-            <Ico name="bilty" /><span className={f.poFile ? 'has' : ''}>{f.poFile ? f.poFile.name : 'Choose PO file (PDF / image)'}</span>
-            <b>{f.poFile ? 'Change' : 'Browse'}</b>
-          </label>
-          {f.poFile && <button type="button" className="so-clear" onClick={() => set('poFile', null)}>Remove file</button>}
-        </Field>
         <Field label="Customer *">
           <div className="so-withplus">
             <Combo value={f.party} onChange={pickCustomer} options={custNames} placeholder="Select customer" />
@@ -702,14 +696,13 @@ function SalesOrderForm({ onClose, order }) {
         </Field>
       </div>
 
-      <Step n={2} title="Order Items (optional)" right={<button type="button" className="so-add" onClick={() => set('items', [...f.items, { ...emptyLine }])}><Ico name="add" />Add Item</button>} />
+      <Step n={2} title="Order Items *" right={<button type="button" className="so-add" onClick={() => set('items', [...f.items, newLine()])}><Ico name="add" />Add Item</button>} />
       <ItemTable
-        use="sales" hideAdd
+        use="sales" hideAdd nameOnly onlyProduct="mspipe"
         items={f.items}
         onChange={(v) => set('items', v)}
-        cols={[['size', 'Size'], ['qty', 'Qty', 'number']]}
+        cols={[['qty', 'Qty *', 'number']]}
       />
-      <p className="muted">Qty not known yet? Leave the items empty – the order shows as <b>Qty Pending</b> and Dispatch &amp; Logistics adds the material and qty when making the Loading Advice.</p>
 
       {addingCust && <VendorModal type="Sales" vendor={null} onSaved={(d) => pickCustomer(d.name)} onClose={() => setAddingCust(false)} />}
     </Modal>

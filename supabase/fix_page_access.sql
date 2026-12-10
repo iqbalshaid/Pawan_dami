@@ -229,3 +229,50 @@ begin
   end if;
   delete from public.app_records where collection = p_collection and id = p_id;
 end $function$;
+
+
+-- ── Sidebar badges: Gate In no longer counts trucks that still wait for their Loading / Unloading Advice (they count on the Advice page) ──
+CREATE OR REPLACE FUNCTION public.sidebar_counts()
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare
+  res jsonb := '{}'::jsonb;
+  s text;
+  c jsonb;
+  tat jsonb := (select value -> 'tat' from public.app_settings where key = 'settings');
+  lim int;
+begin
+  if not public.is_active_user() then return res; end if;
+  foreach s in array array['sales', 'purchase'] loop
+    if not public.can_sub(s, array['view']) then continue; end if;
+    select coalesce(jsonb_object_agg(m, n), '{}'::jsonb) into c from (
+      select public.module_at(data ->> 'stage', s) m, count(*) n from public.app_records
+      where collection = 'advices' and data ->> 'type' = s and data ->> 'stage' <> 'OUT'
+        -- a truck that arrived but has no Loading / Unloading Advice yet is not waiting at Gate In (it waits on the Advice page)
+        and not (data ->> 'stage' = 'CREATED' and data ? 'arrival' and coalesce(data ->> 'adviceDone', '') <> 'true')
+      group by 1) x
+    where m is not null;
+    c := c || jsonb_build_object('inventory', (select count(*) from public.app_records where collection = 'advices' and data ->> 'type' = s
+      and data ->> 'stage' = 'CREATED' and data ? 'arrival' and coalesce(data ->> 'adviceDone', '') <> 'true'));
+    -- trucks that crossed the exit TAT while waiting at Gate-Out owe a re-weighment (Final Weighment page)
+    lim := coalesce((tat -> s ->> 'exitMin')::int, 60);
+    if lim > 0 then
+      c := c || jsonb_build_object('weighout', coalesce((c ->> 'weighout')::int, 0) + (
+        select count(*) from public.app_records where collection = 'advices' and data ->> 'type' = s and data ->> 'stage' = 'CLEARED'
+          and now() - coalesce((data -> 'reweighs' -> -1 ->> 'time')::timestamptz, (data -> 'final' ->> 'time')::timestamptz) > make_interval(mins => lim))::int);
+    end if;
+    if s = 'sales' then
+      c := c || jsonb_build_object('orderapproval', (select count(*) from public.app_records where collection = 'orders' and data ->> 'type' = 'sales' and data ->> 'status' = 'pending'));
+    else
+      c := c || jsonb_build_object(
+        'indentapproval', (select count(*) from public.app_records where collection = 'orders' and data ->> 'type' = 'purchase'
+                           and (data ->> 'status' = 'pending' or (data ? 'urgent' and coalesce(data -> 'urgent' -> 'review', 'null'::jsonb) = 'null'::jsonb))),
+        'po', (select count(*) from public.app_records where collection = 'orders' and data ->> 'type' = 'purchase' and data ->> 'status' = 'approved'));
+    end if;
+    res := res || jsonb_build_object(s, c);
+  end loop;
+  return res;
+end $function$;

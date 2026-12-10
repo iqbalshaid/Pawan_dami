@@ -72,14 +72,14 @@ export function InventoryPage({ sub }) {
         <div className="toolbar"><input placeholder="Search advice / party / truck / transporter…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
         {tab === 'pending' ? (arrived.length === 0 ? <Empty text="No arrived vehicle is waiting for an advice. Record the arrival in Vehicle Arrival first." /> : (
           <div className="tbl-scroll"><table className="tbl">
-            <thead><tr><th>Action</th><th>Arrived</th><th>Truck</th><th>Transporter</th><th>Driver</th><th>Mobile</th>{sub === 'purchase' && <th>Bilty / LR</th>}{sub === 'purchase' && <th>Material (from bill)</th>}</tr></thead>
+            <thead><tr><th>Action</th><th>Arrived</th><th>Truck</th><th>{sub === 'purchase' ? 'Vendor' : 'Party'}</th><th>Transporter</th>{sub === 'purchase' && <th>Bilty / LR</th>}{sub === 'purchase' && <th>Material (from bill)</th>}</tr></thead>
             <tbody>
               {shown.map((a) => (
                 <tr key={a.id}>
                   <td className="acts"><button className="btn primary sm" disabled={!can(sub, 'inventory', 'create')} title={can(sub, 'inventory', 'create') ? '' : 'You do not have permission for this step'} onClick={() => setFinishing(a.id)}><Ico name="action" />Action</button></td>
                   <td>{fmtDT(a.arrival.time)}<div className="muted">{a.arrival.by}</div></td>
                   <td><span className="truck sm">{a.transport.vehicle}</span></td>
-                  <td>{a.transport.name}</td><td>{a.transport.driver}</td><td>{a.transport.mobile || '—'}</td>
+                  <td>{a.party || '—'}</td><td>{a.transport.name}</td>
                   {sub === 'purchase' && <td>{a.arrival.biltyNo || '—'}</td>}
                   {sub === 'purchase' && <td className="clip">{materialNames(a) || '—'}</td>}
                 </tr>
@@ -154,7 +154,8 @@ export function InventoryPage({ sub }) {
 // Fields an advice takes over from the chosen Sales Order / PO.
 const fromOrder = (sub, o, f) => {
   // a Sales Order without material (AutoRocket import) starts with one empty row – items are entered here
-  const items = o.items.length
+  // Sales: the rows start empty – the user picks each product / size / type loaded on this truck (the order has only the product and its qty)
+  const items = o.items.length && sub === 'purchase'
     ? o.items.map((i) => ({ desc: i.desc, size: i.size, grade: i.grade, reqQty: i.qty, planQty: i.qty, ...(sub === 'purchase' && o.po?.rate ? { rate: o.po.rate } : {}) }))
     : [{ ...emptyItem }];
   const reqQty = o.items.reduce((s, i) => s + Number(i.qty || 0), 0) || '';
@@ -184,16 +185,25 @@ const fromAdvice = (sub, a) => {
 };
 
 /** `advice` given = edit that advice (number, stage and history stay as they are). */
+const sameParty = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+
 export function CreateModal({ sub, onClose, advice, source, manual = false, finish = false }) {
   const { createAdvice, updateAdvice, state, user } = useStore();
   const L = labelsFor(sub);
   const [f, setF] = useState(() => {
     if (advice) {
       const base = fromAdvice(sub, advice);
-      // an arrived Sales truck: the items to load come from its Sales Order
-      if (finish && !advice.items.some((i) => i.desc)) {
-        const src = pendingFrom(sub, state.orders || [], state.advices).find((x) => x.ref === advice.orderRef);
-        if (src) return { ...fromOrder(sub, { ...src.o, items: src.items.filter((i) => i.left > 0).map((i) => ({ ...i, qty: i.left })) }, base), transport: base.transport };
+      // an arrived truck: its order is taken from the Order Ref, or – when the party of the truck has exactly one open order – picked automatically.
+      // A Sales truck's items to load come from that Sales Order.
+      if (finish) {
+        const open = pendingFrom(sub, state.orders || [], state.advices);
+        const mine = advice.party ? open.filter((x) => sameParty(x.party, advice.party)) : [];
+        const src = open.find((x) => x.ref === advice.orderRef) || (mine.length === 1 ? mine[0] : null);
+        const hasItems = advice.items.some((i) => i.desc);
+        if (src && (!hasItems || !advice.orderRef)) {
+          const filled = fromOrder(sub, { ...src.o, items: src.items.filter((i) => i.left > 0).map((i) => ({ ...i, qty: i.left })) }, base);
+          return { ...filled, transport: base.transport, items: hasItems ? base.items : filled.items };
+        }
       }
       return base;
     }
@@ -213,10 +223,25 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
     const m = master.find((x) => x.id === id);
     if (m) setF((s) => ({ ...s, items: s.items.map((it, x) => (x === i ? { ...it, desc: m.name, size: m.size, grade: m.grade } : it)) }));
   };
+  // Sales: the product list shows each name once, the Size list then offers the sizes (and types) of that product
+  const productNames = [...new Set(master.map((m) => m.name))];
+  const variantsOf = (name) => master.filter((m) => m.name === name);
+  const pickName = (i, name) => {
+    const v = variantsOf(name);
+    if (v.length === 1) return pickItem(i, v[0].id);
+    setF((s) => ({ ...s, items: s.items.map((it, x) => (x === i ? { ...it, desc: name, size: '', grade: '' } : it)) }));
+    return undefined;
+  };
   const setItem = (i, k, v) => setF((s) => ({ ...s, items: s.items.map((it, x) => (x === i ? { ...it, [k]: v } : it)) }));
   const buy = sub === 'purchase';
+  // qty of that product on the order this advice is for
+  const orderedOf = () => (pickedOrder || source)?.total || 0; // the qty on the order (the order has just the product and its qty)
   // advice for an arrived vehicle: pick the order here – it fills the party (and, for Sales, the items to load)
-  const orderSources = finish ? pendingFrom(sub, state.orders || [], state.advices) : [];
+  const allOrderSources = finish ? pendingFrom(sub, state.orders || [], state.advices) : [];
+  // the party is already known from Vehicle Arrival: list only that party's open orders (all of them when it has none)
+  const arrivedParty = finish ? advice?.party : '';
+  const partyOrders = arrivedParty ? allOrderSources.filter((x) => sameParty(x.party, arrivedParty)) : [];
+  const orderSources = partyOrders.length ? partyOrders : allOrderSources;
   const pickedOrder = orderSources.find((x) => x.ref === f.orderRef);
   const pickOrderRef = (ref) => setF((s) => {
     const src = orderSources.find((x) => x.ref === ref);
@@ -232,7 +257,7 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
     if (!buy) return { ...s, party: name };
     return { ...s, party: name, vendorInfo: v ? { contact: v.contactName || '', mobile: v.mobile || '', email: v.email || '', address: v.address || '', gst: v.gst || '' } : s.vendorInfo };
   });
-  const valid = f.party && (!source || f.orderRef) && f.items.every((i) => i.desc && i.planQty);
+  const valid = f.party && (!source || f.orderRef) && f.items.every((i) => i.desc && i.planQty && (buy || i.size)); // Sales: the size is needed so the stock is counted for the right size
 
   const save = () => {
     const data = {
@@ -267,32 +292,39 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
       )}
       {finish && (
         <div className="form-grid">
-          <Field label={buy ? 'Purchase Order' : 'Sales Order'} hint="Pick the order this vehicle is for">
-            <Select value={f.orderRef} onChange={(e) => pickOrderRef(e.target.value)}>
-              <option value="">— Select order —</option>
-              {orderSources.map((x) => <option key={x.ref} value={x.ref}>{x.label}</option>)}
-            </Select>
-          </Field>
+          {orderSources.length === 1 && f.orderRef === orderSources[0].ref
+            // the party has just one open order and it is already picked: nothing to choose, so no dropdown
+            ? <Field label={buy ? 'Purchase Order' : 'Sales Order'} hint="The only open order of this party – picked automatically"><input value={orderSources[0].label} readOnly /></Field>
+            : (
+              <Field label={buy ? 'Purchase Order' : 'Sales Order'} hint="Pick the order this vehicle is for">
+                <Select value={f.orderRef} onChange={(e) => pickOrderRef(e.target.value)}>
+                  <option value="">— Select order —</option>
+                  {orderSources.map((x) => <option key={x.ref} value={x.ref}>{x.label}</option>)}
+                </Select>
+              </Field>
+            )}
         </div>
       )}
       {finish && pickedOrder && (
         <>
           <h4>Order Details</h4>
           <div className="grid2">
-            <div className="kv"><span>{buy ? 'PO No.' : 'Sales Order'}</span><b>{pickedOrder.ref}</b></div>
+            {buy && <div className="kv"><span>PO No.</span><b>{pickedOrder.ref}</b></div>}
             <div className="kv"><span>Order Date</span><b>{fmtDate(pickedOrder.o.date)}</b></div>
             {pickedOrder.o.deliveryDate && <div className="kv"><span>Delivery By</span><b>{fmtDate(pickedOrder.o.deliveryDate)}</b></div>}
             {pickedOrder.o.custRef && <div className="kv"><span>Customer PO / Ref</span><b>{pickedOrder.o.custRef}</b></div>}
           </div>
           <table className="tbl mini">
-            <thead><tr><th>Item</th><th>Size</th><th>Ordered</th><th>Left to plan</th></tr></thead>
-            <tbody>{pickedOrder.items.map((i, x) => <tr key={x}><td>{i.desc}</td><td>{i.size}</td><td>{i.qty}</td><td><b>{i.left}</b></td></tr>)}</tbody>
+            <thead><tr><th>Item</th>{buy && <th>Size</th>}<th>Ordered</th><th>Left to plan</th></tr></thead>
+            <tbody>{pickedOrder.items.map((i, x) => <tr key={x}><td>{i.desc}</td>{buy && <td>{i.size}</td>}<td>{i.qty}</td><td><b>{i.left}</b></td></tr>)}</tbody>
           </table>
         </>
       )}
       <h4>1. {L.party} Details</h4>
       <div className="form-grid">
-        {I(`${L.party} / Party Name *`, f.party, pickVendor, { options: vendorList.map((v) => v.name) })}
+        {finish && arrivedParty && sameParty(f.party, arrivedParty)
+          ? <Field label={`${L.party} / Party Name`} hint="Taken from Vehicle Arrival"><input value={f.party} readOnly /></Field>
+          : I(`${L.party} / Party Name *`, f.party, pickVendor, { options: vendorList.map((v) => v.name) })}
         <PartyCard name={f.party} type={buy ? 'Purchase' : 'Sales'} />
       </div>
 
@@ -307,17 +339,37 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
 
       <h4>3. Item-wise {act} Details</h4>
       <table className="tbl mini">
-        <thead><tr><th>Product *</th><th>Size</th><th>Required</th><th>Planned *</th>{buy && <th>Thickness</th>}<th /></tr></thead>
+        <thead><tr><th>Product *</th><th>Size</th>{!buy && <th>Type</th>}{!buy && <th>Qty</th>}<th>Required</th><th>Planned *</th>{buy && <th>Thickness</th>}<th /></tr></thead>
         <tbody>
           {f.items.map((it, i) => (
             <tr key={i}>
-              <td>
-                <Select value={master.find((m) => lineIsItem(it, m))?.id || ''} onChange={(e) => pickItem(i, e.target.value)}>
-                  <option value="">{master.length ? '— Pick product —' : '— No products —'}</option>
-                  {master.map((m) => <option key={m.id} value={m.id}>{m.code} – {m.name} {m.size}</option>)}
-                </Select>
-              </td>
-              {['size', 'reqQty', 'planQty'].map((k) => (
+              {buy ? (
+                <td>
+                  <Select value={master.find((m) => lineIsItem(it, m))?.id || ''} onChange={(e) => pickItem(i, e.target.value)}>
+                    <option value="">{master.length ? '— Pick product —' : '— No products —'}</option>
+                    {master.map((m) => <option key={m.id} value={m.id}>{m.code} – {m.name} {m.size}</option>)}
+                  </Select>
+                </td>
+              ) : (
+                <>
+                  {/* Sales: Product → Size → Type (the Sales Order has only the product and its qty) */}
+                  <td>
+                    <Select value={productNames.includes(it.desc) ? it.desc : ''} onChange={(e) => pickName(i, e.target.value)}>
+                      <option value="">{master.length ? '— Pick product —' : '— No products —'}</option>
+                      {productNames.map((n) => <option key={n} value={n}>{n}</option>)}
+                    </Select>
+                  </td>
+                  <td>
+                    <Select value={variantsOf(it.desc).find((m) => lineIsItem(it, m))?.id || ''} onChange={(e) => pickItem(i, e.target.value)}>
+                      <option value="">— Pick size —</option>
+                      {variantsOf(it.desc).map((m) => <option key={m.id} value={m.id}>{[m.size, m.grade].filter(Boolean).join(' · ') || '—'}</option>)}
+                    </Select>
+                  </td>
+                  <td><b>{it.grade || '—'}</b></td>
+                  <td><b>{orderedOf(it) || '—'}</b></td>
+                </>
+              )}
+              {(buy ? ['size', 'reqQty', 'planQty'] : ['reqQty', 'planQty']).map((k) => (
                 <td key={k}><input type={k.endsWith('Qty') ? 'number' : 'text'} value={it[k]} onChange={(e) => setItem(i, k, e.target.value)} /></td>
               ))}
               {buy && (
@@ -335,6 +387,18 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
           No {sub === 'sales' ? 'Sales' : 'Purchase'} products yet. Add one in <b>Master → Products ({sub === 'sales' ? 'Sales' : 'Purchase'} tab)</b> – products added under the other tab are not listed here.
         </div>
       )}
+      {!buy && (pickedOrder || source) && (() => {
+        const ord = pickedOrder || source;
+        const here = f.items.reduce((t, i) => t + (Number(i.planQty) || 0), 0);
+        const before = Math.round((Number(ord.total || 0) - Number(ord.left || 0)) * 1000) / 1000;
+        const left = Math.round((Number(ord.left || 0) - here) * 1000) / 1000;
+        return (
+          <div className={`alert ${left < 0 ? 'warn' : 'info'}`}>
+            Order qty <b>{ord.total}</b> · planned on earlier advices <b>{before}</b> · planned on this truck <b>{Math.round(here * 1000) / 1000}</b> · left after this truck <b>{left}</b>
+            {left < 0 && ' – this truck plans more than the order'}
+          </div>
+        );
+      })()}
       <button className="btn sm" onClick={() => set('items', [...f.items, { ...emptyItem }])}><Ico name="add" />Add item</button>
 
     </Modal>
