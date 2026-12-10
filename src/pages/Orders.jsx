@@ -482,8 +482,8 @@ function SalesOrderPage() {
             ['', (o) => (
               <>
                 <ViewBtn onClick={() => setView(o.id)} />
-                {/* All Orders: only Delete (and only while no Loading Advice is made on it). Qty Pending: only Edit, to add the material */}
-                {tabKey === 'qty' && canEditOrder(o) && can('sales', 'order', 'create') && <EditBtn onClick={() => setEditing(o.id)} />}
+                {/* All Orders: Edit + Delete (Delete only while no Loading Advice is made on it). Qty Pending: only Edit, to add the material */}
+                {canEditOrder(o) && can('sales', 'order', 'create') && <EditBtn onClick={() => setEditing(o.id)} />}
                 {tabKey === 'all' && !o.p.planned && !o.closed && can('sales', 'order', 'create')
                   && <DeleteBtn onClick={() => { if (window.confirm(`Delete Sales Order ${o.no}? This cannot be undone.`)) deleteRow('orders', o.id); }} />}
               </>
