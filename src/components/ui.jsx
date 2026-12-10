@@ -110,11 +110,11 @@ export const fileToDataUrl = (file, max = 1280, quality = 0.72) =>
     r.readAsDataURL(file);
   });
 
-export function PhotoInput({ value, onChange }) {
+export function PhotoInput({ value, onChange, max, quality }) {
   const pick = async (e) => {
     const f = e.target.files?.[0];
     if (!f) return;
-    onChange(await fileToDataUrl(f));
+    onChange(await fileToDataUrl(f, max, quality)); // a bigger max / quality for a printed bill the AI has to read
   };
   return (
     <div className="photo">

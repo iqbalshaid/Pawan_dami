@@ -288,9 +288,13 @@ Deno.serve(async (req) => {
         + 'Find the number written beside "Bilty No.", "LR No." or "Consignment Note No." and return it exactly as printed. '
         + 'Reply with ONLY a JSON object: {"value": "<number>" or null if you cannot find it clearly}.';
     } else if (body.action === 'bill') {
-      prompt = 'This is a photo of a supplier bill / tax invoice for steel material (coils, strips, tubes, pipes). '
-        + 'List every material line: the item name, its size (e.g. 40x40 or 50 NB or width), its thickness in mm, and the quantity (number only, as printed). '
-        + 'Reply with ONLY a JSON object: {"items":[{"desc":"<item name>","size":"<size or empty>","thickness":"<mm or empty>","qty":<number>}]}. Use an empty list if you cannot read any line clearly.';
+      prompt = 'This is a photo of a supplier bill / tax invoice for steel material (coils, strips, tubes, pipes). The photo may be rotated or upside down – read it anyway, turning it in your mind. '
+        + 'Read the printed digits carefully, character by character; never guess a number. '
+        + 'invoiceNo = the number printed beside "Invoice No." (NOT the e-Way Bill No., IRN, Ack No., PO / order no. or a date). Copy it exactly as printed, e.g. 1914/2026-27. '
+        + 'Then list every material line: desc = the item name (e.g. MS STRIPS); size = the width and length / the dimensions printed in the description WITHOUT the thickness (e.g. "148 x 150"); '
+        + 'thickness = the thickness in mm, the number written before "MM" in the description (e.g. in "148 - 150 x 1.60 MM - 13 Pcs" the thickness is 1.60); '
+        + 'qty = the quantity of that line in the Quantity column (number only, as printed, e.g. 35.060 for 35.060 MT). '
+        + 'Reply with ONLY a JSON object: {"invoiceNo":"<invoice number or empty>","items":[{"desc":"<item name>","size":"<size or empty>","thickness":"<mm or empty>","qty":<number>}]}. Use an empty items list if you cannot read any line clearly.';
     } else return fail('Unknown action');
 
     const { text } = await askAi(key, model, m[1], m[2], prompt, body.action === 'bill' ? 1500 : 100);
@@ -301,7 +305,7 @@ Deno.serve(async (req) => {
           desc: String(i.desc || '').trim().slice(0, 80), size: String(i.size || '').trim().slice(0, 40),
           thickness: String(i.thickness || '').trim().slice(0, 20), qty: Number(i.qty) > 0 ? Number(i.qty) : 0,
         })).filter((i: { desc: string }) => i.desc);
-        return reply({ items });
+        return reply({ items, invoiceNo: String(j.invoiceNo || '').trim().slice(0, 40) });
       } catch { return reply({ items: [] }); }
     }
     if (body.action === 'weight') {

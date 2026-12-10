@@ -301,10 +301,11 @@ function ArrivalForm({ sub, onClose }) {
     if (!photo) return;
     setScan((x) => ({ ...x, bill: true, msg: '' }));
     try {
-      const list = await aiReadBill(photo);
+      const { items: list, invoiceNo } = await aiReadBill(photo);
+      if (invoiceNo) setF((s) => ({ ...s, billNo: s.billNo || invoiceNo }));
       if (list.length) {
         setItems(list.map((i) => ({ desc: i.desc, size: i.size, thickness: i.thickness, qty: i.qty ? String(i.qty) : '' })));
-        setScan((x) => ({ ...x, bill: false, msg: `${list.length} item(s) read from the bill – check them below.` }));
+        setScan((x) => ({ ...x, bill: false, msg: `${list.length} item(s)${invoiceNo ? ' and the invoice no.' : ''} read from the bill – check them below.` }));
         return;
       }
       setScan((x) => ({ ...x, bill: false, msg: 'No items could be read from the bill – enter them below.' }));
@@ -357,7 +358,7 @@ function ArrivalForm({ sub, onClose }) {
             )}
             <Field label="Bilty / LR No. *" hint={manualBilty ? 'Enter the number written on the Bilty' : 'Read from the photo – correct it if needed'}><input value={f.biltyNo} onChange={(e) => set('biltyNo', e.target.value.toUpperCase())} /></Field>
             <Field label="Supplier bill photo *">
-              <PhotoInput value={f.billPhoto} onChange={readBill} />
+              <PhotoInput value={f.billPhoto} onChange={readBill} max={1800} quality={0.82} />
               {scan.bill && <small role="status">Reading items from the bill…</small>}
             </Field>
             <Field label="Bill / Invoice No."><input value={f.billNo} onChange={(e) => set('billNo', e.target.value)} /></Field>
