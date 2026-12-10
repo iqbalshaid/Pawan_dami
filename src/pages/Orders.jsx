@@ -5,11 +5,9 @@ import { INDENT_STATUS, deptNameOf, isRejected, lineIsItem, orderProgress, poPro
 import { Badge, Empty, Field, Modal, PageHead, Timeline } from '../components/ui.jsx';
 import Combo from '../components/Combo.jsx';
 import PartyCard from '../components/PartyCard.jsx';
-import SendDoc, { SendIcons } from '../components/SendDoc.jsx';
 import { TermModal, UomModal, VendorModal } from './MasterPages.jsx';
 import { companyOf, formatOf, poPdfBlob, prepareSignature, productOf, saveBlob, stdTermsOfPo, termsOfPo } from '../lib/poPdf.js';
 import TermsEditor, { cleanTerms } from '../components/TermsEditor.jsx';
-import { waNumber } from '../components/SendDoc.jsx';
 import { ItemModal } from './ItemMaster.jsx';
 import { autoRocketColumns, parseAutoRocket } from '../lib/autorocket.js';
 import DataTable from '../components/DataTable.jsx';
@@ -530,12 +528,6 @@ function SalesOrderView({ o, onClose, approve, hidePay }) {
         <Row k="Created By" v={o.by} />
       </div>
       {o.verified && <div className="alert ok">Verified by <b>{o.verified.by}</b> · {fmtDT(o.verified.time)}{o.verified.remark ? ` – “${o.verified.remark}”` : ''}</div>}
-      {!approve && !hidePay && (
-        <SendDoc
-          name={o.party} type="Sales" subject={`Order confirmation ${o.no}`}
-          text={`Order Confirmation – ${o.no}\nCustomer: ${o.party}\n${o.custRef ? `Your PO / Ref: ${o.custRef}\n` : ''}Order date: ${fmtDate(o.date)}${o.deliveryDate ? `\nDelivery by: ${fmtDate(o.deliveryDate)}` : ''}\n\nItems:\n${o.items.map((i) => `• ${i.desc}${i.size ? ` ${i.size}` : ''} – ${i.qty} ${i.uom || unitOf(state.items, i)}`).join('\n')}\n\nFreight: ${termsText('sales', o.freightTerms)}\n\nThank you.\nPawan Putra Tubes`}
-        />
-      )}
       {o.source === 'autorocket' && (
         <>
           <h4>From AutoRocket – Lead To Order</h4>
@@ -608,10 +600,10 @@ function SalesOrderView({ o, onClose, approve, hidePay }) {
         <>
           <h4>Product, size and type chosen on the advices</h4>
           <table className="tbl mini">
-            <thead><tr><th>Advice</th><th>Product</th><th>Size</th><th>Type</th><th>Required</th><th>Planned</th></tr></thead>
+            <thead><tr><th>Advice</th><th>Product</th><th>Size</th><th>Type</th><th>Planned</th></tr></thead>
             <tbody>
               {p.advices.flatMap((a) => a.items.filter((i) => i.desc).map((i, x) => (
-                <tr key={a.id + x}><td>{a.no}</td><td>{i.desc}</td><td>{i.size || '—'}</td><td>{i.grade || '—'}</td><td>{i.reqQty || '—'}</td><td>{i.planQty || '—'}</td></tr>
+                <tr key={a.id + x}><td>{a.no}</td><td>{i.desc}</td><td>{i.size || '—'}</td><td>{i.grade || '—'}</td><td>{i.planQty || '—'}</td></tr>
               )))}
             </tbody>
           </table>
@@ -748,9 +740,8 @@ const nextPoNo = (orders, prefix) => {
   return `${head}${String(Math.max(0, ...used) + 1).padStart(4, '0')}`;
 };
 const vendorOf = (o) => o.po?.supplier || o.vendor || '';
-const poText = (o, state) => `Purchase Order – ${o.po.no}\nVendor: ${o.po.supplier}\nDate: ${fmtDate(o.date)}\n\nItems:\n${o.items.map((i) => `• ${i.desc}${i.size ? ` ${i.size}` : ''} – ${i.qty} ${i.uom || unitOf(state.items, i)}`).join('\n')}\n\nFreight: ${termsText('purchase', o.po.freightTerms)}\n\nPlease confirm.\nPawan Putra Tubes`;
 
-/** PO details: vendor card, items, and the message buttons. `verify` = show the owner's Verify button. */
+/** PO details: vendor card and items. `verify` = show the owner's Verify button. */
 function PoDetail({ o, verify, onClose, title }) {
   const { state } = useStore();
   const [remark, setRemark] = useState('');
@@ -810,7 +801,7 @@ function PurchaseOrderForm({ onClose }) {
   };
   return (
     <Modal title="Create Purchase Order" wide onClose={onClose} footer={<ModalFooter onClose={onClose} onSave={save} disabled={!valid} label="Save Order" />}>
-      <p className="muted">After saving, make the PO in <b>Create PO</b> and send it to the vendor on WhatsApp / Email.</p>
+      <p className="muted">After saving, make the PO in <b>Create PO</b>.</p>
       <div className="form-grid">
         <Field label="Vendor *" hint="Pick from Master → Vendors (Purchase)"><Combo options={names(state, 'Purchase')} value={f.vendor} onChange={(v) => setF({ ...f, vendor: v })} placeholder="Select vendor" /></Field>
         <Field label="Freight Terms (EX / FOR)">
@@ -915,7 +906,7 @@ function PurchaseVerifyPage() {
 
 
 // ─────────────────────────────── Create PO (Purchase only – Sales has no PO) ───────────────────────────────
-// PO Pending → (Generate PO) → PO Sending Pending → (WhatsApp / Email pressed) → PO Created. The PO counts as created only once it is sent.
+// PO Pending → (Generate PO, Save) → PO Created. (Sending the PO on WhatsApp / Email is kept in the whatsapp-email branch.)
 const poSent = (o) => !!o.po && (!!o.po.sentAt || o.status === 'po'); // old indent POs were already in use
 
 function CreatePoQueue() {
@@ -930,8 +921,7 @@ function CreatePoQueue() {
   const vtype = 'Purchase';
   const all = state.orders.filter((o) => o.type === sub && !isRejected(o) && vendorOf(o));
   const tabs = [
-    { key: 'pending', label: 'PO Pending', match: (o) => !o.po },
-    { key: 'sending', label: 'PO Sending Pending', match: (o) => !!o.po && !poSent(o) },
+    { key: 'pending', label: 'PO Pending', match: (o) => !poSent(o) }, // not generated yet, or generated and not sent yet
     { key: 'done', label: 'PO Created', match: (o) => poSent(o) },
   ];
   const tab = tabs.find((t) => t.key === tabKey);
@@ -940,54 +930,22 @@ function CreatePoQueue() {
   const pv = preview && state.orders.find((o) => o.id === preview);
   const fo = form && state.orders.find((o) => o.id === form);
   const canAct = can(sub, 'po', 'action');
-  const text = (o) => `${poText({ ...o, po: { ...o.po, supplier: partyOf(o) } }, state)}
-
-(PO PDF attached)`;
-  const subject = (o) => `Purchase Order ${o.po.no}`;
-  // step 1: Generate PO opens the form (filled from the order); Save keeps it in "PO Sending Pending"
-  // step 2: sending (WhatsApp / Email pressed, or "Save And Send") completes the PO
-  const savePo = (o, patch, andSend) => {
+  // Generate PO opens the form (filled from the order); Save creates the PO ("PO Created") – the PDF is downloaded / printed from the PO PDF button
+  const savePo = (o, patch) => {
     // the PO carries the email / mobile of the user who made it (their profile) – printed on the PDF
     const po = { ...patch.po, by: patch.po.by || user.name, byEmail: patch.po.byEmail || user.email || '', byMobile: patch.po.byMobile || user.mobile || '' };
-    const next = { ...o, ...patch, po };
-    if (!andSend) return updateOrder(o.id, { ...patch, po });
-    const v = (state.vendors || []).find((x) => x.type === vtype && x.name.trim().toLowerCase() === po.supplier.trim().toLowerCase());
-    const phone = waNumber(v?.mobile);
-    const email = po.email || v?.email || '';
-    const via = phone && email ? 'both' : phone ? 'whatsapp' : email ? 'email' : null;
-    if (!via) { // nowhere to send: keep it saved and show the PDF (download / share from there)
-      updateOrder(o.id, { ...patch, po });
-      alert(`No WhatsApp number or email for ${po.supplier}. The PO is saved – add the number / email in Master → Vendors, or download the PDF from the preview.`);
-      setPreview(o.id);
-      return;
-    }
-    const body = text(next);
-    if (phone) window.open(`https://wa.me/${phone}?text=${encodeURIComponent(body)}`, '_blank', 'noopener');
-    if (email) {
-      const a = document.createElement('a');
-      a.href = `mailto:${email}?${cc && cc.toLowerCase() !== email.toLowerCase() ? `cc=${encodeURIComponent(cc)}&` : ''}subject=${encodeURIComponent(subject(next))}&body=${encodeURIComponent(body)}`;
-      a.click();
-    }
-    poPdfBlob(next, state).then(({ blob, filename }) => saveBlob(blob, filename));
-    updateOrder(o.id, { ...patch, status: 'po', po: { ...po, sentAt: nowISO(), sentVia: via, sentBy: user.name } });
+    updateOrder(o.id, { ...patch, status: 'po', po: { ...po, sentAt: po.sentAt || nowISO(), sentBy: po.sentBy || user.name } });
   };
-  // the PO PDF (for the send buttons: it downloads while WhatsApp / mail opens); the logged-in user's own email gets a copy (CC)
-  const attach = (o) => () => poPdfBlob(o, state);
-  const cc = user.email || '';
-  const send = (o) => <SendIcons name={partyOf(o)} type={vtype} subject={subject(o)} text={text(o)} onSent={(via) => sent(o, via)} attach={attach(o)} cc={cc} />;
-  // step 2: sending (WhatsApp / Email pressed) completes the PO
-  const sent = (o, via) => { if (!poSent(o)) updateOrder(o.id, { status: 'po', po: { ...o.po, sentAt: nowISO(), sentVia: via, sentBy: user.name } }); };
   const cols = [
     ['Order No.', noCell], ['PO No.', (o) => o.po?.no || <span className="muted">—</span>], ['Vendor', partyOf],
     ['Material', namesText, 'clip'], ['Size', sizesText, 'clip'], ['Qty', (o) => `${qtyOf(o)}`],
-    ...(tabKey === 'done' ? [['Sent', (o) => (o.po?.sentAt ? <>{fmtDT(o.po.sentAt)}<div className="muted">{o.po.sentVia === 'both' ? 'WhatsApp + Email' : o.po.sentVia === 'email' ? 'Email' : o.po.sentVia === 'whatsapp' ? 'WhatsApp' : o.po.sentVia === 'share' ? 'Shared PDF' : ''}</div></> : '—')]] : []),
+    ...(tabKey === 'done' ? [['PO Date', (o) => (o.po?.sentAt ? fmtDT(o.po.sentAt) : fmtDate(o.po?.date) || '—')]] : []),
     ['', (o) => (
       <>
         <ViewBtn onClick={() => setView(o.id)} />{' '}
         {canAct && !o.po && <button className="btn sm primary" onClick={() => setForm(o.id)}><Ico name="action" />Generate PO</button>}
         {canAct && o.po && <button className="btn sm" onClick={() => setForm(o.id)}><Ico name="edit" />Edit PO</button>}
         {o.po && <button className="btn sm" onClick={() => setPreview(o.id)}><Ico name="pdf" />PO PDF</button>}{' '}
-        {canAct && o.po && !poSent(o) && send(o)}
       </>
     ), 'acts'],
   ];
@@ -995,7 +953,7 @@ function CreatePoQueue() {
     <>
       <PageHead
         title="Purchase · Create PO"
-        sub="Generate the PO of an order, then send it to the vendor with the WhatsApp or Email button. The PO is created only after it is sent."
+        sub="Generate the PO of an order. Saving the PO creates it – download or print the PDF from the PO PDF button."
       />
       <Tabs value={tabKey} onChange={setTabKey} tabs={tabs.map((t) => ({ ...t, count: all.filter(t.match).length }))} />
       <div className="card"><DataTable rows={rows} empty="No orders found." columns={cols} /></div>
@@ -1009,9 +967,9 @@ function CreatePoQueue() {
           </table>
         </Modal>
       )}
-      {fo && <PoForm o={fo} onClose={() => setForm(null)} onSave={(patch, andSend) => savePo(fo, patch, andSend)} onPreview={setDraft} />}
+      {fo && <PoForm o={fo} onClose={() => setForm(null)} onSave={(patch) => savePo(fo, patch)} onPreview={setDraft} />}
       {draft && <PoPreview o={draft} onClose={() => setDraft(null)} />}
-      {pv?.po && <PoPreview o={pv} canEdit={canAct && !poSent(pv)} send={canAct && !poSent(pv) ? send(pv) : null} onClose={() => setPreview(null)} />}
+      {pv?.po && <PoPreview o={pv} canEdit={canAct} onClose={() => setPreview(null)} />}
     </>
   );
 }
@@ -1031,7 +989,7 @@ const Sec = ({ icon, title, sub: s, right, children }) => (
 /**
  * Generate PO / Edit PO form. Everything is filled from the order (party details from Master → Vendors, terms from
  * the PO format, rate / GST from Master → Products) and can be changed before saving.
- * onSave(patch, andSend) – patch = { items, po } plus the order fields it changes.
+ * onSave(patch) – patch = { items, po } plus the order fields it changes.
  */
 function PoForm({ o, onClose, onSave, onPreview }) {
   const { state, user } = useStore();
@@ -1059,10 +1017,7 @@ function PoForm({ o, onClose, onSave, onPreview }) {
       phone: pick('phone', v?.mobile),
       indentNo: pick('indentNo', o.no),
       indentDate: pick('indentDate', String(o.date || '').slice(0, 10)),
-      department: pick('department', deptNameOf(state.departments, o.dept)),
-      rfqNo: pick('rfqNo'),
-      quotationNo: pick('quotationNo'),
-      quotationDate: pick('quotationDate'),
+      department: pick('department', deptNameOf(state.departments, user?.dept) || deptNameOf(state.departments, o.dept)), // the department of the logged-in user
       contact: pick('contact', [user?.name, user?.mobile].filter(Boolean).join(' - ')),
       deliveryDate: pick('deliveryDate', o.deliveryDate || o.requiredBy),
       ourGstin: pick('ourGstin', lastPo?.ourGstin ?? co.gstin),
@@ -1073,13 +1028,12 @@ function PoForm({ o, onClose, onSave, onPreview }) {
       stdTerms: stdTermsOfPo(o, state.settings).map((g) => ({ heading: g.heading || '', lines: [...(g.lines || [])] })), // the format's terms, editable for this PO
       items: o.items.map((i) => {
         const m = productOf(state.items, i);
-        return { ...i, rate: i.rate || (o.items.length === 1 && p.rate) || m?.rate || '', gstPct: i.gstPct ?? m?.gstPct ?? '', hsn: i.hsn || m?.hsn || '', disc: i.disc ?? '' };
+        return { ...i, rate: i.rate || (o.items.length === 1 && p.rate) || m?.rate || '', gstPct: i.gstPct ?? m?.gstPct ?? '', hsn: '', disc: '' };
       }),
     };
   };
   const [f, setF] = useState(init);
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
-  const depts = (state.departments || []).map((d) => d.name).filter(Boolean).sort((a, b) => a.localeCompare(b));
   // Contact (our side): the users of the department picked above, as "Name - mobile"
   const people = [...new Map([...(state.userDir || []), ...(state.users || [])].filter((u) => u?.id).map((u) => [u.id, u])).values()];
   const deptId = (state.departments || []).find((d) => d.name === f.department)?.id;
@@ -1087,12 +1041,6 @@ function PoForm({ o, onClose, onSave, onPreview }) {
   const contacts = f.department
     ? [...new Set(people.filter((u) => u.active !== false && (u.dept === deptId || u.dept === f.department)).map(contactOf).filter(Boolean))].sort((a, b) => a.localeCompare(b))
     : [];
-  // a new department → its first user becomes the contact (blank when it has none)
-  const pickDept = (name) => setF((s) => {
-    const id = (state.departments || []).find((d) => d.name === name)?.id;
-    const first = people.filter((u) => u.active !== false && (u.dept === id || u.dept === name)).map(contactOf).filter(Boolean).sort((a, b) => a.localeCompare(b))[0];
-    return { ...s, department: name, contact: first || '' };
-  });
   const setItem = (x, k, v) => setF((s) => ({ ...s, items: s.items.map((i, n) => (n === x ? { ...i, [k]: v } : i)) }));
   const setTerm = (x, v) => setF((s) => ({ ...s, terms: s.terms.map((t, n) => (n === x ? v : t)) }));
   // a new supplier / customer brings their address, GSTIN and email
@@ -1135,7 +1083,7 @@ function PoForm({ o, onClose, onSave, onPreview }) {
         deliveryDate: f.deliveryDate, billTo: f.billTo.trim(), shipTo: f.shipTo.trim(),
         ourGstin: f.ourGstin.trim().toUpperCase(), ourPan: f.ourPan.trim().toUpperCase(),
         phone: f.phone.trim(), indentNo: f.indentNo.trim(), indentDate: f.indentDate, department: f.department.trim(),
-        rfqNo: f.rfqNo.trim(), quotationNo: f.quotationNo.trim(), quotationDate: f.quotationDate, contact: f.contact.trim(),
+        contact: f.contact.trim(),
         terms: f.terms.map((t) => t.trim()).filter(Boolean), rate: Number(f.items[0]?.rate) || 0,
         // keep this PO's own copy of the standard terms only when they differ from the format (else the format's are used)
         stdTerms: hasStdTerms && (Array.isArray(p.stdTerms) || JSON.stringify(cleanTerms(f.stdTerms)) !== JSON.stringify(fmtTerms)) ? cleanTerms(f.stdTerms) : undefined,
@@ -1155,11 +1103,10 @@ function PoForm({ o, onClose, onSave, onPreview }) {
         <button className="btn" onClick={() => setF(init())} title="Fill everything again from the order"><Ico name="sync" />Reset</button>
         <span style={{ flex: 1 }} />
         <button className="btn" disabled={!valid} onClick={() => onPreview({ ...o, ...patch() })}><Ico name="print" />Preview</button>
-        <button className="btn" disabled={!valid} onClick={() => { onSave(patch(), false); onClose(); }}>Save</button>
-        <button className="btn primary" disabled={!valid} onClick={() => { onSave(patch(), true); onClose(); }}><Ico name="action" />{o.po?.sentAt ? 'Save And Send Again' : 'Save And Send'}</button>
+        <button className="btn primary" disabled={!valid} onClick={() => { onSave(patch()); onClose(); }}><Ico name="action" />Save PO</button>
       </>}>
       {o.po?.sentAt && (
-        <div className="alert info">This PO was already sent on {fmtDT(o.po.sentAt)}. Saving changes the PO <b>and the order</b>; press “Save And Send Again” to send the new PDF to the {who.toLowerCase()}.</div>
+        <div className="alert info">This PO was already created on {fmtDT(o.po.sentAt)}. Saving changes the PO <b>and the order</b>.</div>
       )}
       <Sec icon="pdf" title={`PO & ${who.toLowerCase()}`} sub={`PO number, ${who.toLowerCase()} and delivery date`}>
         <div className="po-grid4">
@@ -1177,16 +1124,7 @@ function PoForm({ o, onClose, onSave, onPreview }) {
         <div className="po-grid4">
           <Field label="IND No. (Indent)"><input value={f.indentNo} onChange={(e) => set('indentNo', e.target.value)} /></Field>
           <Field label="IND Date"><input type="date" value={f.indentDate} onChange={(e) => set('indentDate', e.target.value)} /></Field>
-          <Field label="Department" hint={depts.length ? '' : 'Add departments in Master → Departments'}>
-            <Select value={f.department} onChange={(e) => pickDept(e.target.value)}>
-              <option value="">Select department</option>
-              {f.department && !depts.includes(f.department) && <option value={f.department}>{f.department}</option>}
-              {depts.map((d) => <option key={d} value={d}>{d}</option>)}
-            </Select>
-          </Field>
-          <Field label="RFQ No."><input value={f.rfqNo} onChange={(e) => set('rfqNo', e.target.value)} /></Field>
-          <Field label="Quotation No."><input value={f.quotationNo} onChange={(e) => set('quotationNo', e.target.value)} /></Field>
-          <Field label="Quotation Date"><input type="date" value={f.quotationDate} onChange={(e) => set('quotationDate', e.target.value)} /></Field>
+          <Field label="Department" hint="Taken from your profile"><input value={f.department} readOnly /></Field>
           <Field label="Contact (our side)" hint={!f.department ? 'Select the Department first' : contacts.length ? '' : 'No user in this department'}>
             <Select value={f.contact} onChange={(e) => set('contact', e.target.value)}>
               <option value="">Select contact</option>
@@ -1209,21 +1147,19 @@ function PoForm({ o, onClose, onSave, onPreview }) {
       </Sec>
       <Sec icon="products" title="Items" sub="Qty from the order, rate and GST % from Master → Products – a change here changes the order too">
         <table className="tbl mini">
-          <thead><tr><th>#</th><th>Product</th><th>Size</th><th>HSN</th><th>Qty</th><th>Unit</th><th>Rate (₹)</th><th>Disc %</th><th>GST %</th><th>Amount</th></tr></thead>
+          <thead><tr><th>#</th><th>Product</th><th>Size</th><th>Qty</th><th>Unit</th><th>Rate (₹)</th><th>GST %</th><th>Amount</th></tr></thead>
           <tbody>
             {f.items.map((i, x) => (
               <tr key={x}>
                 <td>{x + 1}</td><td><b>{i.desc}</b></td><td>{[i.size, i.grade].filter(Boolean).join(' / ') || '—'}</td>
-                <td><input style={{ width: 80 }} value={i.hsn} onChange={(e) => setItem(x, 'hsn', e.target.value)} /></td>
                 <td><input type="number" min="0" style={{ width: 90 }} value={i.qty} onChange={(e) => setItem(x, 'qty', e.target.value)} /></td>
                 <td>{i.uom || unitOf(state.items, i) || '—'}</td>
                 <td><input type="number" min="0" style={{ width: 110 }} value={i.rate} onChange={(e) => setItem(x, 'rate', e.target.value)} /></td>
-                <td><input type="number" min="0" max="100" style={{ width: 60 }} value={i.disc} onChange={(e) => setItem(x, 'disc', e.target.value)} /></td>
                 <td><input type="number" min="0" style={{ width: 70 }} value={i.gstPct} onChange={(e) => setItem(x, 'gstPct', e.target.value)} /></td>
                 <td>{inr(lineAmt(i))}</td>
               </tr>
             ))}
-            {amount > 0 && <tr><td colSpan={9}><b>Total (with GST {inr(tax)})</b></td><td><b>{inr(amount + tax)}</b></td></tr>}
+            {amount > 0 && <tr><td colSpan={7}><b>Total (with GST {inr(tax)})</b></td><td><b>{inr(amount + tax)}</b></td></tr>}
           </tbody>
         </table>
       </Sec>
@@ -1252,7 +1188,7 @@ function PoForm({ o, onClose, onSave, onPreview }) {
  * PO Preview: the PDF exactly as it is sent, with Download / Print / Send, and the PO's Terms & Conditions.
  * Until the PO is sent, extra terms can be added ("Add Term") or removed for this PO only; the PO format's own terms always print.
  */
-function PoPreview({ o, canEdit, send, onClose }) {
+function PoPreview({ o, canEdit, onClose }) {
   const { state, updateOrder } = useStore();
   const [url, setUrl] = useState(null);
   const [err, setErr] = useState('');
@@ -1282,7 +1218,6 @@ function PoPreview({ o, canEdit, send, onClose }) {
       footer={<>
         <button className="btn" onClick={download}><Ico name="export" />Download</button>
         <button className="btn" disabled={!url} onClick={() => frame.current?.contentWindow?.print()}><Ico name="print" />Print</button>
-        {send && <span className="po-send"><b>Send:</b>{send}</span>}
       </>}>
       {err && <div className="alert danger">{err}</div>}
       <div className="po-terms">
@@ -1632,10 +1567,6 @@ function IndentView({ o, act, onClose }) {
         <>
           <h4>Purchase Order</h4>
           <VendorCard name={o.po.supplier} />
-          <SendDoc
-            name={o.po.supplier} type="Purchase" subject={`Purchase Order ${o.po.no}`}
-            text={`Purchase Order – ${o.po.no}\nVendor: ${o.po.supplier}\nIndent: ${o.no}\n\nItems:\n${o.items.map((i) => `• ${i.desc}${i.size ? ` ${i.size}` : ''} – ${i.qty} ${i.uom || unitOf(state.items, i)}${o.po.rate ? ` @ ₹${o.po.rate}` : ''}`).join('\n')}\n\nFreight: ${termsText('purchase', o.po.freightTerms)}\n\nPlease confirm.\nPawan Putra Tubes`}
-          />
           <div className="grid2">
             <Row k="PO No." v={o.po.no} />
             <Row k="Supplier" v={o.po.supplier} />

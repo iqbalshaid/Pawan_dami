@@ -148,27 +148,14 @@ begin
     end if;
 
   elsif new.collection = 'orders' then
-    if t = 'sales' then
-      if tg_op = 'INSERT' then
-        if not public.can_do('sales.order', 'create') or st_new not in ('pending', 'approved') then raise exception 'No permission to create this Sales Order'; end if;
-      elsif st_new is distinct from st_old then
-        if st_new = 'pending' and not public.can_do('sales.order', 'create') then raise exception 'No permission to edit this Sales Order'; end if;
-        if st_new in ('approved', 'rejected') and not public.can_do('sales.orderapproval', 'action') then raise exception 'No permission to approve Sales Orders'; end if;
-      end if;
-    else
-      if tg_op = 'INSERT' or st_new is distinct from st_old then
-        if st_new = 'pending' and not public.can_do('purchase.indent', 'create') then raise exception 'No permission to raise / edit indents'; end if;
-        if st_new = 'approved' and new.data ? 'urgent' then          -- urgent: approval skipped by the Purchase Incharge
-          if not public.can_do('purchase.indent', 'action') then raise exception 'No permission for an urgent indent without approval'; end if;
-        elsif st_new in ('approved', 'rejected') and not public.can_do('purchase.indentapproval', 'action') then
-          raise exception 'No permission to approve indents';
-        end if;
-        if st_new = 'po' and not public.can_do('purchase.po', 'action') then raise exception 'No permission to create a PO'; end if;
-      end if;
-      -- Owner / Admin review of an urgent indent
-      if tg_op = 'UPDATE' and (new.data -> 'urgent' -> 'review') is distinct from (old.data -> 'urgent' -> 'review')
-         and not public.can_do('purchase.indentapproval', 'action') then
-        raise exception 'No permission to review urgent indents';
+    -- Orders: whoever may write an order (checked by merge_record / insert_record through can_write_record) may save it in any status
+    -- – the app has no approval step any more, so a new order is saved as 'approved' / 'pending' / 'po' and must never be refused here.
+    -- Only a Reject (and bringing a rejected order back) needs the verification permission.
+    if (st_new = 'rejected' or st_old = 'rejected') and st_new is distinct from st_old then
+      if t = 'sales' then
+        if not public.can_do('sales.orderapproval', 'action') then raise exception 'No permission to reject / approve Sales Orders'; end if;
+      elsif not (public.can_do('purchase.indentapproval', 'action') or public.can_do('purchase.orderapproval', 'action')) then
+        raise exception 'No permission to reject / approve indents';
       end if;
     end if;
   end if;
@@ -201,7 +188,7 @@ AS $function$
     when p_collection = 'orders' and p_data ->> 'type' = 'sales' then
       public.can_do('sales.order', 'create') or public.can_do('sales.orderapproval', 'action')
     when p_collection = 'orders' then
-      public.can_do('purchase.indent', 'create') or public.can_do('purchase.indentapproval', 'action') or public.can_do('purchase.po', 'action')
+      public.can_do('purchase.indent', 'create') or public.can_do('purchase.order', 'create') or public.can_do('purchase.indentapproval', 'action') or public.can_do('purchase.po', 'action')
     when p_collection = 'items' then public.has_menu('products') or public.is_stock_editor()
     else public.has_menu(public.master_page(p_collection)) end
 $function$;

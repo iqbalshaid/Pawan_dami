@@ -223,14 +223,20 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
     const m = master.find((x) => x.id === id);
     if (m) setF((s) => ({ ...s, items: s.items.map((it, x) => (x === i ? { ...it, desc: m.name, size: m.size, grade: m.grade } : it)) }));
   };
-  // Sales: the product list shows each name once, the Size list then offers the sizes (and types) of that product
-  const productNames = [...new Set(master.map((m) => m.name))];
-  const variantsOf = (name) => master.filter((m) => m.name === name);
-  const pickName = (i, name) => {
-    const v = variantsOf(name);
-    if (v.length === 1) return pickItem(i, v[0].id);
-    setF((s) => ({ ...s, items: s.items.map((it, x) => (x === i ? { ...it, desc: name, size: '', grade: '' } : it)) }));
-    return undefined;
+  // Sales: the Product list has each item with its size in the name (e.g. "MS Pipe 96 X 48 · 2.00"); the Type (Regular / J/L) is a separate dropdown
+  const sizeKey = (name, size) => String(name) + '|' + String(size);
+  // the product name already holds its width x height ("MS Pipe 96 X 48") and the size repeats it with the thickness ("96X48X3.00") – show the size only once
+  const itemLabel = (m) => {
+    const t = String(m.name).trim().split(' ');
+    while (t.length > 1 && /^[0-9.xX*]+$/.test(t[t.length - 1])) t.pop();
+    return [t.join(' '), m.size].filter(Boolean).join(' ');
+  };
+  const salesItems = [...new Map(master.map((m) => [sizeKey(m.name, m.size), m])).values()];
+  const pickSalesItem = (i, key) => {
+    const hit = master.filter((m) => sizeKey(m.name, m.size) === key);
+    if (!hit.length) return;
+    const types = [...new Set(hit.map((m) => m.grade).filter(Boolean))];
+    setF((s) => ({ ...s, items: s.items.map((it, x) => (x === i ? { ...it, desc: hit[0].name, size: hit[0].size, grade: types.length === 1 ? types[0] : '' } : it)) }));
   };
   const setItem = (i, k, v) => setF((s) => ({ ...s, items: s.items.map((it, x) => (x === i ? { ...it, [k]: v } : it)) }));
   const buy = sub === 'purchase';
@@ -257,7 +263,7 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
     if (!buy) return { ...s, party: name };
     return { ...s, party: name, vendorInfo: v ? { contact: v.contactName || '', mobile: v.mobile || '', email: v.email || '', address: v.address || '', gst: v.gst || '' } : s.vendorInfo };
   });
-  const valid = f.party && (!source || f.orderRef) && f.items.every((i) => i.desc && i.planQty && (buy || i.size)); // Sales: the size is needed so the stock is counted for the right size
+  const valid = f.party && (!source || f.orderRef) && f.items.every((i) => i.desc && i.planQty && (buy || i.grade)); // Sales: the Type is needed so the stock of the right type goes down
 
   const save = () => {
     const data = {
@@ -339,7 +345,7 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
 
       <h4>3. Item-wise {act} Details</h4>
       <table className="tbl mini">
-        <thead><tr><th>Product *</th><th>Size</th>{!buy && <th>Type</th>}{!buy && <th>Qty</th>}<th>Required</th><th>Planned *</th>{buy && <th>Thickness</th>}<th /></tr></thead>
+        <thead><tr><th>Product *</th>{buy && <th>Size</th>}{!buy && <th>Type *</th>}{!buy && <th>Qty</th>}<th>Planned *</th>{buy && <th>Thickness</th>}<th /></tr></thead>
         <tbody>
           {f.items.map((it, i) => (
             <tr key={i}>
@@ -352,24 +358,24 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
                 </td>
               ) : (
                 <>
-                  {/* Sales: Product → Size → Type (the Sales Order has only the product and its qty) */}
+                  {/* Sales: the item (with its size) and its Type – the stock of that item + type goes down when it is loaded */}
                   <td>
-                    <Select value={productNames.includes(it.desc) ? it.desc : ''} onChange={(e) => pickName(i, e.target.value)}>
+                    <Select value={salesItems.some((m) => sizeKey(m.name, m.size) === sizeKey(it.desc, it.size)) ? sizeKey(it.desc, it.size) : ''} onChange={(e) => pickSalesItem(i, e.target.value)}>
                       <option value="">{master.length ? '— Pick product —' : '— No products —'}</option>
-                      {productNames.map((n) => <option key={n} value={n}>{n}</option>)}
+                      {salesItems.map((m) => <option key={m.id} value={sizeKey(m.name, m.size)}>{itemLabel(m)}</option>)}
                     </Select>
                   </td>
                   <td>
-                    <Select value={variantsOf(it.desc).find((m) => lineIsItem(it, m))?.id || ''} onChange={(e) => pickItem(i, e.target.value)}>
-                      <option value="">— Pick size —</option>
-                      {variantsOf(it.desc).map((m) => <option key={m.id} value={m.id}>{[m.size, m.grade].filter(Boolean).join(' · ') || '—'}</option>)}
+                    <Select value={it.grade || ''} onChange={(e) => setItem(i, 'grade', e.target.value)}>
+                      <option value="">— Type —</option>
+                      <option value="Regular">Regular</option>
+                      <option value="J/L">J/L</option>
                     </Select>
                   </td>
-                  <td><b>{it.grade || '—'}</b></td>
                   <td><b>{orderedOf(it) || '—'}</b></td>
                 </>
               )}
-              {(buy ? ['size', 'reqQty', 'planQty'] : ['reqQty', 'planQty']).map((k) => (
+              {(buy ? ['size', 'planQty'] : ['planQty']).map((k) => (
                 <td key={k}><input type={k.endsWith('Qty') ? 'number' : 'text'} value={it[k]} onChange={(e) => setItem(i, k, e.target.value)} /></td>
               ))}
               {buy && (
