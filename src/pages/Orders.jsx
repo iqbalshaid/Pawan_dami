@@ -7,7 +7,7 @@ import Combo from '../components/Combo.jsx';
 import PartyCard from '../components/PartyCard.jsx';
 import SendDoc, { SendIcons } from '../components/SendDoc.jsx';
 import { TermModal, UomModal, VendorModal } from './MasterPages.jsx';
-import { companyOf, formatOf, poPdfBlob, productOf, saveBlob, stdTermsOfPo, termsOfPo } from '../lib/poPdf.js';
+import { companyOf, formatOf, poPdfBlob, prepareSignature, productOf, saveBlob, stdTermsOfPo, termsOfPo } from '../lib/poPdf.js';
 import TermsEditor, { cleanTerms } from '../components/TermsEditor.jsx';
 import { waNumber } from '../components/SendDoc.jsx';
 import { ItemModal } from './ItemMaster.jsx';
@@ -1254,6 +1254,13 @@ function PoPreview({ o, canEdit, send, onClose }) {
   const frame = React.useRef(null);
   const terms = termsOfPo(o, state.settings);
   const setTerms = (next) => updateOrder(o.id, { po: { ...o.po, terms: next } });
+  // the signature printed on this PO (an image the user uploads here)
+  const signRef = React.useRef(null);
+  const setSign = (signature) => updateOrder(o.id, { po: { ...o.po, signature } });
+  const pickSign = async (file) => {
+    if (!file) return;
+    try { setSign(await prepareSignature(file)); setErr(''); } catch (e) { setErr(`Signature not added: ${e.message}`); }
+  };
   React.useEffect(() => {
     let live = true, made;
     poPdfBlob(o, state).then(({ blob }) => { if (!live) return; made = URL.createObjectURL(blob); setUrl(made); setErr(''); })
@@ -1287,7 +1294,22 @@ function PoPreview({ o, canEdit, send, onClose }) {
             </ol>
           )}
       </div>
-      {url ? <iframe ref={frame} className="po-frame" src={url} title="PO PDF" /> : !err && <div className="page-loading" role="status" aria-label="Loading"><span /></div>}
+      <div className="po-terms">
+        <div className="po-terms-head">
+          <b>Signature on this PO</b>
+          {canEdit && (
+            <span style={{ display: 'inline-flex', gap: 6 }}>
+              <input ref={signRef} type="file" accept="image/*" hidden onChange={(e) => { pickSign(e.target.files?.[0]); e.target.value = ''; }} />
+              <button className="btn sm" onClick={() => signRef.current?.click()}><Ico name="add" />{o.po?.signature ? 'Change signature' : 'Upload signature'}</button>
+              {o.po?.signature && <button className="btn sm danger" onClick={() => setSign('')}>Remove</button>}
+            </span>
+          )}
+        </div>
+        {o.po?.signature
+          ? <img src={o.po.signature} alt="Signature" style={{ maxHeight: 56, maxWidth: 220, background: '#fff', border: '1px solid var(--line)', borderRadius: 6, padding: 4 }} />
+          : <p className="muted">No signature{canEdit ? '. Press “Upload signature” – a photo or scan of the signature on white paper.' : '.'}</p>}
+      </div>
+      {url ? <iframe ref={frame} className="po-frame" src={`${url}#toolbar=0&navpanes=0`} title="PO PDF" /> : !err && <div className="page-loading" role="status" aria-label="Loading"><span /></div>}
       {adding && <TermModal title="Add Term – this PO only" onClose={() => setAdding(false)} onSave={(text) => setTerms([...terms, text])} />}
     </Modal>
   );

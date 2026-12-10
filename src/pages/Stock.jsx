@@ -9,6 +9,7 @@ import { downloadCsv, parseCsv, readFileText } from '../components/csv.js';
 import { usePaged } from '../components/Pager.jsx';
 import Select from '../components/Select.jsx';
 import { RowActions } from '../components/DataTable.jsx';
+import { aiStockSheet } from '../lib/aiScan.js';
 
 // Inventory import format. "Current Stock" = physical stock today; the product's Opening Qty is worked back
 // from it (Current Stock − received + dispatched) so In Stock on this page shows exactly that number.
@@ -95,11 +96,12 @@ export const bandOf = (inStock, max) => {
  * Raw materials = the products we buy (reorder / MOQ / suppliers), finished goods = the products we sell.
  */
 export default function StockPage({ kind = 'purchase' }) {
-  const { state, addRows, updateRow, canMenu, refresh } = useStore();
+  const { state, addRows, updateRow, canMenu, refresh, user, deptName } = useStore();
   const purchase = kind === 'purchase';
   const noun = purchase ? 'Raw Materials' : 'Finished Goods';
   const [msg, setMsg] = useState(null); // { tone, text } after an import
-  const canImport = canMenu('products'); // importing stock changes products
+  // stock updates: Super Admin, or a user from the Accounts & Finance department
+  const canImport = user?.role === 'superadmin' || /account/i.test(deptName(user?.dept) || '');
   const [q, setQ] = useState('');
   const [band, setBand] = useState('');
   const [colsOpen, setColsOpen] = useState(false);
@@ -107,6 +109,20 @@ export default function StockPage({ kind = 'purchase' }) {
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState('table'); // 'table' | 'summary' (Stock Summary like the Excel sheet)
   const [editing, setEditing] = useState(null); // product being edited (id)
+  const [pdf, setPdf] = useState(null); // Update from PDF: null | { reading: true } | { error } | { rows, adjustments } (preview)
+  const pdfRef = React.useRef(null);
+  const readStockFile = async (file) => {
+    if (!file) return;
+    if (!/^(application\/pdf|image\/(jpeg|png|webp|gif))$/.test(file.type)) return setPdf({ error: 'Choose a PDF or a photo (jpeg / png / webp).' });
+    if (file.size > 5 * 1024 * 1024) return setPdf({ error: 'The file is too big – keep it under 5 MB (upload fewer pages).' });
+    setPdf({ reading: true });
+    try {
+      const url = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(new Error('Could not read the file')); r.readAsDataURL(file); });
+      setPdf({ ...(await aiStockSheet(url, kind)), file: file.name });
+    } catch (e) {
+      setPdf({ error: e.noKey ? 'AI is not set up. An Admin must add the API key in Master → AI Photo Scan first.' : e.message });
+    }
+  };
   // every truck's quantities (no party / price) – sent with the Inventory page data (stock_lines)
   const moves = state.stockAdvices || [];
   const stock = (x) => stockOf(x, moves);
@@ -204,6 +220,12 @@ export default function StockPage({ kind = 'purchase' }) {
           </Select>
           <ExportButtons title={`Inventory – ${noun}`} filename={`inventory-${kind}`} rows={rows} columns={ALL.filter((c) => c[2]).map((c) => [c[0], c[2]])} />
           {canImport && <ImportButtons onFormat={downloadFormat} onFile={importFile} />}
+          {canImport && (
+            <>
+              <input ref={pdfRef} type="file" accept="application/pdf,image/*" hidden onChange={(e) => { readStockFile(e.target.files?.[0]); e.target.value = ''; }} />
+              <button type="button" className="btn" title="Upload a stock sheet (PDF / photo); the AI reads it and you confirm the update" onClick={() => pdfRef.current?.click()}>Update from PDF</button>
+            </>
+          )}
           <div className="seg" style={{ display: 'inline-flex' }}>
             <button type="button" className={view === 'table' ? 'on' : ''} onClick={() => setView('table')}>Table</button>
             <button type="button" className={view === 'summary' ? 'on' : ''} onClick={() => setView('summary')}>Stock Summary</button>
@@ -222,6 +244,16 @@ export default function StockPage({ kind = 'purchase' }) {
         )}
         {view === 'table' && pager}
       </div>
+      {pdf && (
+        <StockPdfModal
+          pdf={pdf} items={mine} noun={noun} typed={!purchase} moves={moves} onClose={() => setPdf(null)}
+          onApply={(list) => {
+            list.forEach((u) => updateRow('items', u.id, { openingStock: u.openingStock }));
+            setPdf(null);
+            setMsg({ tone: 'ok', text: `Stock updated from the PDF: ${list.length} product(s).` });
+          }}
+        />
+      )}
       {editing && (() => {
         const x = mine.find((m) => m.id === editing);
         return x ? <StockEditModal item={x} moves={moves} onClose={() => setEditing(null)} onSave={(patch) => { updateRow('items', x.id, patch); setEditing(null); setMsg({ tone: 'ok', text: `${x.code} – ${x.name} updated.` }); }} /> : null;
@@ -329,5 +361,84 @@ function StockSummary({ rows, headName, noun }) {
         </tbody>
       </table>
     </div>
+  );
+}
+
+/**
+ * Update from PDF – preview of what the AI read from a stock sheet. The rows are matched with the products of this list by size
+ * (and type, for Finished Goods); the user ticks what to update. Opening Qty is worked back so In Stock equals the sheet's quantity.
+ */
+const nz = (s) => String(s || '').toUpperCase().replace(/\s+/g, '').replace(/[×*]/g, 'X');
+function StockPdfModal({ pdf, items, noun, typed, moves, onClose, onApply }) {
+  const [zero, setZero] = useState(true); // sheet "-" / 0 → set the stock to 0
+  const [off, setOff] = useState([]); // ids the user un-ticked
+  const plan = React.useMemo(() => {
+    if (!pdf.rows) return null;
+    const hit = new Map(); const missing = []; const unclear = [];
+    pdf.rows.forEach((r) => {
+      let c = items.filter((x) => nz(x.size) === nz(r.size) && (!typed || !r.type || (x.grade || '') === r.type));
+      if (c.length > 1 && r.product) { const by = c.filter((x) => nz(x.name).includes(nz(r.product))); if (by.length) c = by; }
+      if (!c.length) missing.push(r);
+      else if (c.length > 1) unclear.push(r);
+      else hit.set(c[0].id, { item: c[0], qty: r3(Number(r.qty) || 0), row: r });
+    });
+    const rows = [...hit.values()].map((h) => ({ ...h, cur: r3(stockOf(h.item, moves).inStock) }));
+    return { rows, missing, unclear };
+  }, [pdf, items, typed, moves]);
+
+  if (pdf.reading || pdf.error) {
+    return (
+      <Modal title="Update from PDF" onClose={onClose} footer={<button className="btn" onClick={onClose}>Close</button>}>
+        {pdf.reading ? <p>Reading the sheet with AI… this can take up to a minute. Please wait.</p> : <div className="alert danger">{pdf.error}</div>}
+      </Modal>
+    );
+  }
+  const usable = plan.rows.filter((h) => zero || h.qty !== 0);
+  const changes = usable.filter((h) => Math.abs(h.cur - h.qty) > 0.0005);
+  const picked = changes.filter((h) => !off.includes(h.item.id));
+  const apply = () => onApply(picked.map((h) => ({
+    id: h.item.id, openingStock: r3(h.qty - stockOf({ ...h.item, openingStock: 0 }, moves).inStock),
+  })));
+  const label = (x) => [x.name, x.size, x.grade].filter(Boolean).join(' · ');
+  return (
+    <Modal title={`Update ${noun} from PDF`} sub={pdf.file} wide onClose={onClose}
+      footer={<ModalFooter onClose={onClose} onSave={apply} disabled={!picked.length} label={`Update ${picked.length} product(s)`} />}>
+      <div className="alert info">
+        AI read <b>{pdf.rows.length}</b> line(s): <b>{plan.rows.length}</b> matched with your products, <b>{changes.length}</b> with a different stock.
+        {plan.missing.length > 0 && <> <b>{plan.missing.length}</b> not found in Master → Products (skipped).</>}
+        {plan.unclear.length > 0 && <> <b>{plan.unclear.length}</b> match more than one product (skipped).</>}
+        {' '}Check the numbers against your sheet before updating – the AI can misread.
+      </div>
+      <label style={{ display: 'flex', gap: 8, alignItems: 'center', margin: '8px 0' }}>
+        <input type="checkbox" checked={zero} onChange={(e) => setZero(e.target.checked)} />
+        Lines with “-” (no stock) set the stock to 0
+      </label>
+      {changes.length === 0 ? <p className="muted">Nothing to change – the stock of the matched products is already the same as the sheet.</p> : (
+        <div className="tbl-scroll" style={{ maxHeight: '45vh', overflowY: 'auto' }}>
+          <table className="tbl mini">
+            <thead><tr><th><input type="checkbox" checked={!off.length} onChange={(e) => setOff(e.target.checked ? [] : changes.map((h) => h.item.id))} /></th><th>Product</th><th style={{ textAlign: 'right' }}>Now</th><th style={{ textAlign: 'right' }}>Sheet</th></tr></thead>
+            <tbody>
+              {changes.map((h) => (
+                <tr key={h.item.id}>
+                  <td><input type="checkbox" checked={!off.includes(h.item.id)} onChange={(e) => setOff((o) => (e.target.checked ? o.filter((i) => i !== h.item.id) : [...o, h.item.id]))} /></td>
+                  <td>{label(h.item)}</td>
+                  <td style={{ textAlign: 'right' }}>{n(h.cur)}</td>
+                  <td style={{ textAlign: 'right' }}><b>{n(h.qty)}</b></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {plan.missing.length > 0 && (
+        <details style={{ marginTop: 10 }}>
+          <summary>Not found in Master ({plan.missing.length}) – add these products first (Master → Products), then upload again</summary>
+          <div className="muted" style={{ maxHeight: 120, overflowY: 'auto', fontSize: 13 }}>{plan.missing.map((r) => [r.product, r.size, r.type, n(r.qty)].filter(Boolean).join(' · ')).join('  |  ')}</div>
+        </details>
+      )}
+      {(pdf.adjustments || []).length > 0 && (
+        <p className="muted" style={{ fontSize: 13 }}>Not products, so not updated: {pdf.adjustments.map((a) => `${a.name} ${n(a.qty)}`).join(', ')}.</p>
+      )}
+    </Modal>
   );
 }

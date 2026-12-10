@@ -3,6 +3,9 @@
 -- another screen (Sales Order, Create PO, GRN) and so needed that screen's permission too ("No access to this page").
 -- Also: a user with Vehicle Arrival permission may now record an arriving truck (before: needed Advice permission).
 --
+-- Also: Inventory stock updates (Edit / Update from PDF) are open to the Super Admin and to users whose department is
+-- Accounts & Finance (a department whose name contains "account"), as well as to anyone with the Master → Products menu.
+--
 -- Run once: Supabase → SQL Editor → New query → paste this whole file → Run. Safe to run again.
 -- The app works before and after it is run (it falls back to the old page names until this is done).
 
@@ -32,7 +35,7 @@ begin
   elsif p_page = 'inventory' then
     if not public.has_menu('inventory') then raise exception 'No access to Inventory'; end if;
     res := res || jsonb_build_object('stockAdvices', public.stock_lines());
-    masters := array['items', 'groupHeads', 'vendors', 'uoms'];
+    masters := array['items', 'groupHeads', 'vendors', 'uoms', 'departments'];   -- departments: the app checks the user's department for the stock Edit / Update from PDF buttons
 
   elsif p_page = 'tat' then
     if not public.has_menu('tat') then raise exception 'No access to TAT Settings'; end if;
@@ -171,3 +174,34 @@ begin
   end if;
   return new;
 end $function$;
+
+
+-- ── Inventory stock updates: Super Admin + the Accounts & Finance department ──
+CREATE OR REPLACE FUNCTION public.is_stock_editor()
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  select public.is_active_user() and (
+    exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'superadmin')
+    or exists (select 1 from public.profiles p join public.app_records d on d.collection = 'departments' and d.id = p.data ->> 'dept'
+               where p.id = auth.uid() and lower(d.data ->> 'name') like '%account%')
+  )
+$function$;
+
+CREATE OR REPLACE FUNCTION public.can_write_record(p_collection text, p_data jsonb)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  select public.is_active_user() and case
+    when p_collection = 'advices' then public.can_sub(p_data ->> 'type', array['create', 'action'])
+    when p_collection = 'orders' and p_data ->> 'type' = 'sales' then
+      public.can_do('sales.order', 'create') or public.can_do('sales.orderapproval', 'action')
+    when p_collection = 'orders' then
+      public.can_do('purchase.indent', 'create') or public.can_do('purchase.indentapproval', 'action') or public.can_do('purchase.po', 'action')
+    when p_collection = 'items' then public.has_menu('products') or public.is_stock_editor()
+    else public.has_menu(public.master_page(p_collection)) end
+$function$;

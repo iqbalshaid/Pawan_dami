@@ -1,6 +1,6 @@
 // Supabase Edge Function: scan-photo (deployed under the name "smart-action" – src/lib/aiScan.js calls that name)
 // AI reading of photos / PDFs: the weight on a weighbridge display / slip, the Bilty / LR number, the lines of a supplier
-// bill, and Master → PO Format (an uploaded PO turned into an HTML template).
+// bill, a stock sheet (Inventory → Update from PDF), and Master → PO Format (an uploaded PO turned into an HTML template).
 // The API key is added by an Admin in Master → AI Photo Scan and is kept only in the `app_secrets` table (no browser can
 // read it – only this function, with the service role). Works with a key of any of these AI companies – the company is
 // known from how the key starts:
@@ -210,6 +210,43 @@ Deno.serve(async (req) => {
         })).filter((g: { heading: string; lines: string[] }) => g.heading || g.lines.length);
       } catch { /* no terms block – the template may hold them as fixed text */ }
       return reply({ html, terms });
+    }
+
+    // ── Inventory: a stock sheet (PDF / photo) → the stock of each size, for a preview in the app ──
+    // Nothing is saved here. The app matches the rows with Master → Products and the user confirms the update.
+    if (body.action === 'stock_sheet') {
+      const f = /^data:(application\/pdf|image\/(?:jpeg|png|webp|gif));base64,(.+)$/s.exec(String(body.file || ''));
+      if (!f) return fail('Send the stock sheet as a PDF or an image (jpeg / png / webp)');
+      if (f[2].length > 7_000_000) return fail('File is too big – keep it under 5 MB');
+      const typed = body.kind === 'sales';
+      const prompt = [
+        'This is a stock summary sheet of a steel tube company (MT = metric tonnes). Read the stock of every size line.',
+        'Reply with ONLY one JSON object, no other text:',
+        '{"rows":[{"size":"<size / thickness text exactly as printed, e.g. 25X25X2.00>","type":"<type>","qty":<number>,"product":"<the group / shape label of the block, e.g. 25 X 25, or empty>"}],"adjustments":[{"name":"<text>","qty":<number>}]}',
+        'Rules:',
+        '- One row per size line AND per quantity column of that line.',
+        typed
+          ? '- The sheet has separate columns per type, e.g. "Pipe Regular" and "Pipe Joint Less". Read each value by the COLUMN it sits in in the picture (never by the order of text). type = "Regular" for the Regular column and "J/L" for the Joint Less column. Give both columns of a size as two rows.'
+          : '- The sheet has no type columns: type is always "". Use the "Qty" (MT) column; ignore "Pcs" (pieces).',
+        '- qty = the number in MT. A dash "-" or an empty cell means no stock: qty 0. Keep decimals as printed.',
+        '- Copy the size text exactly, including any quote characters (e.g. 50X50X1.60").',
+        '- Skip TOTAL / Grand Total rows and summary blocks (MS Pipe, MS Strip, Stock In Hand, Pending …).',
+        '- Extra lines that are not a size (e.g. Loose Stocks: Mix Pipe, Joint Pipe, Repair Pipe, Scrap & Wastage, Defective Coil) go to "adjustments", not to "rows".',
+      ].join('\n');
+      const { text, cut } = await askAi(key, model, f[1], f[2], prompt, 16000);
+      if (cut) return fail('The sheet is too long for one reading – upload fewer pages');
+      let j: { rows?: unknown; adjustments?: unknown } = {};
+      try { j = JSON.parse(/\{[\s\S]*\}/.exec(text)?.[0] || '{}'); } catch { return fail('The AI answer could not be understood – try a clearer PDF / photo'); }
+      const rows = (Array.isArray(j.rows) ? j.rows : []).slice(0, 800).map((r: Record<string, unknown>) => ({
+        size: String(r.size || '').trim().slice(0, 60),
+        type: typed ? (/joint|j\s*\/?\s*l/i.test(String(r.type)) ? 'J/L' : /reg/i.test(String(r.type)) ? 'Regular' : '') : '',
+        qty: Number.isFinite(Number(r.qty)) ? Math.round(Number(r.qty) * 1000) / 1000 : 0,
+        product: String(r.product || '').trim().slice(0, 60),
+      })).filter((r: { size: string }) => r.size);
+      const adjustments = (Array.isArray(j.adjustments) ? j.adjustments : []).slice(0, 30).map((a: Record<string, unknown>) => ({
+        name: String(a.name || '').trim().slice(0, 60), qty: Number.isFinite(Number(a.qty)) ? Number(a.qty) : 0,
+      })).filter((a: { name: string }) => a.name);
+      return reply({ rows, adjustments });
     }
 
     // ── read a photo ──

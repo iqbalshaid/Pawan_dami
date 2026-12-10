@@ -312,7 +312,10 @@ export async function buildPoPdf(o, state) {
     [`FOR ${t(co.name).toUpperCase()}`, 'Authorized Signatory', true],
   ].forEach(([label, who, italic], i) => {
     const x = M + i * (sw + 20);
-    doc.setDrawColor(...LINE); doc.setLineWidth(0.8); doc.line(x, y, x + sw, y);
+    doc.setDrawColor(...LINE); doc.setLineWidth(0.8);     doc.line(x, y, x + sw, y);
+    if (i === 2 && o.po?.signature) { // the uploaded signature sits on the line of the authorised signatory
+      try { const ip = doc.getImageProperties(o.po.signature); const h = Math.min(40, (sw - 20) * (ip.height / ip.width)); doc.addImage(o.po.signature, 'PNG', x + (sw - h * (ip.width / ip.height)) / 2, y - h - 2, h * (ip.width / ip.height), h); } catch { /* unreadable image – print without it */ }
+    }
     font(8.5, 'bold'); doc.text(label, x + sw / 2, y + 14, { align: 'center' });
     font(8, italic ? 'italic' : 'normal', [107, 114, 128]); doc.text(dash(who), x + sw / 2, y + 28, { align: 'center' });
   });
@@ -385,6 +388,7 @@ export async function poData(o, state) {
     terms: termsOfPo(o, settings).map((term, i) => ({ n: i + 1, term })),
     term_groups: stdTermsOfPo(o, settings).map((g) => ({ heading: g.heading || '', lines: (g.lines || []).map((text, i) => ({ n: i + 1, text })) })),
     prepared_by: po.by || o.by || '', approved_by: o.verified?.by || '',
+    signature: po.signature || '', // the signature image uploaded in the PO preview
   };
 }
 
@@ -452,7 +456,7 @@ async function htmlToPdf(docHtml) {
 
 /** HTML of a PO in an uploaded format (for previews). */
 export async function poHtml(o, state, html) {
-  let filled = fillTemplate(repairTemplate(html), await poData(o, state));
+  let filled = fillTemplate(withSignature(repairTemplate(html)), await poData(o, state));
   // Master → PO Format → "Change text on the format": fixed words the AI copied wrongly, replaced in the filled PO
   for (const { from, to } of textFixesOf(state.settings)) filled = filled.split(esc(from)).join(esc(to));
   return safeDoc(filled + designCss(state.settings?.poDesign));
@@ -471,6 +475,35 @@ export function repairTemplate(html) {
     .replace(/(\{\{\s*company_name\s*\}\})((?:\s|&nbsp;|<br\s*\/?>)*)and\s+Power\b/gi, '$1');
 }
 
+const SIGN_IMG = '<img class="po-sign" src="{{signature}}" style="max-height:60px;max-width:180px">';
+/**
+ * The signature uploaded in the PO preview is printed above the "Authorised Signatory" text of the format; a format without that
+ * text gets it at the bottom, right side. A format that has its own {{signature}} placeholder is left as it is.
+ */
+export function withSignature(html) {
+  const h = String(html);
+  if (/\{\{\s*signature\s*\}\}/.test(h)) return h;
+  let at = -1;
+  for (const m of h.matchAll(/Authori[sz]ed\s+Signator/gi)) at = m.index;
+  if (at >= 0) return `${h.slice(0, at)}{{#signature}}<div style="text-align:center">${SIGN_IMG}</div>{{/signature}}${h.slice(at)}`;
+  return `${h}{{#signature}}<div style="text-align:right;padding:6px 32px;font:12px Arial,sans-serif">${SIGN_IMG}<div>Authorised Signatory</div></div>{{/signature}}`;
+}
+
+/** A picked signature image (photo / scan) → small PNG data URL: at most 400×160 px, the white paper made transparent. */
+export async function prepareSignature(file) {
+  const src = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(new Error('Could not read the file')); r.readAsDataURL(file); });
+  const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('This is not a picture the browser can open')); i.src = src; });
+  const k = Math.min(1, 400 / img.width, 160 / img.height);
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.drawImage(img, 0, 0, c.width, c.height);
+  const d = g.getImageData(0, 0, c.width, c.height);
+  for (let i = 0; i < d.data.length; i += 4) if (d.data[i] > 225 && d.data[i + 1] > 225 && d.data[i + 2] > 225) d.data[i + 3] = 0;
+  g.putImageData(d, 0, 0);
+  return c.toDataURL('image/png');
+}
+
 /** [{ from, to }] text replacements of the uploaded format (blank "from" rows dropped). */
 export const textFixesOf = (settings) => (settings?.poFormat?.purchase?.fixes || []).filter((x) => String(x.from || '').trim());
 
@@ -486,7 +519,7 @@ export function designCss(design) {
   if (d.logoPos) rules.push(`display:block !important;margin-left:${d.logoPos === 'left' ? '0' : 'auto'} !important;margin-right:${d.logoPos === 'right' ? '0' : 'auto'} !important`);
   if (d.dx || d.dy) rules.push(`position:relative !important;left:${Number(d.dx) || 0}mm !important;top:${Number(d.dy) || 0}mm !important`);
   // the logo is the only picture of a filled template (a data: URL)
-  return rules.length ? `<style>img[src^="data:"]{${rules.join(';')}}</style>` : '';
+  return rules.length ? `<style>img[src^="data:"]:not(.po-sign){${rules.join(';')}}</style>` : '';
 }
 
 /** PDF as a Blob + file name (for preview, download, sharing). Uses the uploaded PO format when there is one. */

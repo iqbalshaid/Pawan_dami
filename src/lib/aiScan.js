@@ -39,3 +39,13 @@ export const aiPoTemplate = async (file, sub) => {
   const r = await call({ action: 'po_template', file, sub });
   return { html: r.html, terms: Array.isArray(r.terms) ? r.terms : [] };
 };
+
+/**
+ * Inventory → Update from PDF: a stock sheet (PDF / image data URL) → { rows: [{ size, type, qty, product }], adjustments: [{ name, qty }] }.
+ * `kind` = 'sales' (Finished Goods, with Regular / J/L types) | 'purchase' (Raw Material). Nothing is saved by this call.
+ */
+export const aiStockSheet = async (file, kind) => {
+  const r = await call({ action: 'stock_sheet', file, kind });
+  return { rows: Array.isArray(r.rows) ? r.rows : [], adjustments: Array.isArray(r.adjustments) ? r.adjustments : [] };
+};
+
