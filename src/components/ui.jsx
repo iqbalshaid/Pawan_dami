@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { STAGES, actOf, commonUnit, labelsFor, minText, orderInfo, stageLabel, termsOf, termsText, unitOf } from '../data.js';
+import { STAGES, actOf, commonUnit, isMulti, labelsFor, minText, orderInfo, orderInfos, orderRefText, stageLabel, termsOf, termsText, unitOf } from '../data.js';
 import { useStore } from '../store.jsx';
 
 import { fmtDT, fmtDate } from './format.js';
@@ -126,7 +126,7 @@ export const fileToDataUrl = (file, max = 1280, quality = 0.72) =>
 // phone / tablet (touch screen) = has a camera to take a photo with; a desktop only chooses a file
 const hasTouch = () => typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches;
 
-export function PhotoInput({ value, onChange, max, quality }) {
+export function PhotoInput({ value, onChange, max, quality, pdf }) {
   const [err, setErr] = useState('');
   const touch = hasTouch();
   const pick = async (e) => {
@@ -134,6 +134,7 @@ export function PhotoInput({ value, onChange, max, quality }) {
     e.target.value = ''; // the same photo can be picked again
     if (!f) return;
     setErr('');
+    if (f.type === 'application/pdf' && f.size > 5 * 1024 * 1024) return setErr('The PDF is too big – keep it under 5 MB');
     try {
       onChange(await fileToDataUrl(f, max, quality)); // a bigger max / quality for a printed bill the AI has to read
     } catch (x) {
@@ -144,7 +145,9 @@ export function PhotoInput({ value, onChange, max, quality }) {
     <div className="photo">
       {value ? (
         <div className="photo-prev">
-          <img src={value} alt="slip" />
+          {value.startsWith('data:application/pdf')
+            ? <a href={value} target="_blank" rel="noreferrer">📄 PDF attached – open</a>
+            : <img src={value} alt="slip" />}
           <button type="button" className="btn ghost sm" onClick={() => onChange('')}>Remove</button>
         </div>
       ) : (
@@ -156,8 +159,8 @@ export function PhotoInput({ value, onChange, max, quality }) {
             </label>
           )}
           <label className="btn sm" style={{ cursor: 'pointer' }}>
-            🖼 Choose photo
-            <input type="file" accept="image/*" onChange={pick} style={{ display: 'none' }} />
+            {pdf ? '🖼 Choose photo / PDF' : '🖼 Choose photo'}
+            <input type="file" accept={pdf ? 'image/*,application/pdf' : 'image/*'} onChange={pick} style={{ display: 'none' }} />
           </label>
         </div>
       )}
@@ -222,7 +225,9 @@ export function AdviceSummary({ a, compact, hideItems, minimal, rate, orderBox, 
   const u = (i) => unitOf(state.items, i);
   const tu = commonUnit(state.items, a.items); // unit for totals when every item shares one
   const advRate = rate ? rateOfAdvice(a, state) : 0;
-  const info = orderBox ? orderInfo(state.orders, state.advices, a) : null;
+  const infos = orderBox ? orderInfos(state.orders, state.advices, a) : [];
+  const multi = isMulti(a); // one truck, several orders of the party – every line has its own order and rate
+  const rateShown = multi ? [...new Set(a.items.map((i) => Number(i.rate)).filter((x) => x > 0))].map((x) => rateText(x)).join(' / ') : advRate ? rateText(advRate) : '';
   return (
     <div className="summary">
       <div className="sum-top">
@@ -234,12 +239,13 @@ export function AdviceSummary({ a, compact, hideItems, minimal, rate, orderBox, 
         <Badge a={a} />
       </div>
 
-      {minimal ? <div className="grid2"><Row k={L.party} v={a.party} /><Row k="Order Ref" v={a.orderRef} />{rate && <Row k="Rate (₹/MT)" v={advRate ? rateText(advRate) : ''} />}</div> : <div className="grid2">
+      {minimal ? <div className="grid2"><Row k={L.party} v={a.party} /><Row k="Order Ref" v={orderRefText(a)} />{rate && <Row k="Rate (₹/MT)" v={rateShown} />}{rate && a.billAmount > 0 && <Row k="Bill Amount (₹)" v={Number(a.billAmount).toLocaleString('en-IN')} />}</div> : <div className="grid2">
         <Row k={L.party} v={a.party} />
-        <Row k="Order Ref" v={a.orderRef} />
+        <Row k="Order Ref" v={orderRefText(a)} />
         <Row k="Transporter" v={a.transport.name} />
         <Row k="Bilty / LR" v={a.gateIn?.biltyNo || (a.gateIn?.biltyPhoto ? 'Photo uploaded at Gate-In' : 'Recorded at Gate-In')} />
-        {rate && <Row k="Rate (₹/MT)" v={advRate ? rateText(advRate) : ''} />}
+        {rate && <Row k="Rate (₹/MT)" v={rateShown} />}
+        {rate && a.billAmount > 0 && <Row k="Bill Amount (₹)" v={Number(a.billAmount).toLocaleString('en-IN')} />}
         <Row k="Required Qty" v={a.reqQty ? `${a.reqQty} ${tu}`.trim() : ''} />
         <Row k={`Planned ${act} Qty`} v={total ? `${total} ${tu}`.trim() : ''} />
         <Row k="Freight Terms" v={`${termsText(a.type, termsOf(a))}`} />
@@ -259,15 +265,16 @@ export function AdviceSummary({ a, compact, hideItems, minimal, rate, orderBox, 
       )}
 
       {a.adviceLate && <div className="alert warn">Advice was made late{a.adviceLate.lateMin ? ` by ${minText(a.adviceLate.lateMin)}` : ''} – reason: “{a.adviceLate.reason}”</div>}
-      {info && <OrderBox info={info} showRate={false} />}
+      {infos.map((info) => <OrderBox key={info.ref} info={info} showRate={false} />)}
 
       {!hideItems && <>
       <h4>Material to {act === 'Loading' ? 'load' : 'unload'}</h4>
       <table className="tbl mini">
-        <thead><tr><th>Item</th><th>Size</th><th>Unit</th><th>Req</th><th>Plan</th>{hasLoadQty(a) && <th>{act === 'Loading' ? 'Loaded' : 'Unloaded'}</th>}{rate && <th>Rate (₹/MT)</th>}</tr></thead>
+        <thead><tr>{multi && <th>Order</th>}<th>Item</th><th>Size</th><th>Unit</th><th>Req</th><th>Plan</th>{hasLoadQty(a) && <th>{act === 'Loading' ? 'Loaded' : 'Unloaded'}</th>}{rate && <th>Rate (₹/MT)</th>}</tr></thead>
         <tbody>
           {a.items.map((i, x) => (
             <tr key={x}>
+              {multi && <td>{i.orderRef || a.orderRef}</td>}
               <td>{i.desc}{i.extra && <span className="badge amber" style={{ marginLeft: 6 }}>Extra</span>}</td><td>{i.size}</td><td>{u(i)}</td><td>{i.reqQty}</td><td>{i.planQty}</td>
               {hasLoadQty(a) && <td className={Number(i.loadQty) !== Number(i.planQty) ? 'tone-amber' : ''}><b>{i.loadQty ?? i.planQty}</b></td>}
               {rate && <td>{rateText(i.rate || advRate)}</td>}

@@ -172,7 +172,7 @@ export function ExportButtons({ title, filename, columns, rows, subtitle }) {
  *             file is picked (e.g. our own format / AutoRocket Lead To Order export); the chosen source's
  *             `required` columns and `onImport` are used instead of the ones above.
  */
-export function ImportButtons({ format, onFormat, onImport, onFile, sources }) {
+export function ImportButtons({ format, onFormat, onImport, onFile, sources, extra = [] }) {
   const ref = useRef(null);
   const [up, setUp] = useState(null); // the picked file, waiting for "which columns to import?"
   const [fmt, setFmt] = useState(false); // "which columns in the format file?"
@@ -230,6 +230,7 @@ export function ImportButtons({ format, onFormat, onImport, onFile, sources }) {
         items={[
           { label: 'Download Format', icon: 'format', hint: 'CSV file with the right columns – fill it in Excel', onClick: () => (format ? setFmt(true) : onFormat()) },
           { label: 'Upload CSV / Excel', icon: 'upload', hint: 'Pick the filled CSV or Excel (.xlsx) file, then choose the columns to import', onClick: () => (sources ? setAsking(true) : ref.current?.click()) },
+          ...extra,
         ]}
       />
       <input ref={ref} type="file" accept=".csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; f && pick(f); }} />

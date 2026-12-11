@@ -45,6 +45,9 @@ class AiError extends Error {}
  */
 async function askAi(key: string, model: string, mime: string, b64: string, prompt: string, maxTokens: number) {
   const p = providerOf(key)!;
+  // an Excel / CSV sheet arrives as plain text (tab separated): it goes into the prompt, there is no file to attach
+  const asText = mime === 'text/plain';
+  if (asText) prompt = `The sheet, cells separated by tabs, one row per line:\n${new TextDecoder().decode(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)))}\n\n${prompt}`;
   const rejected = () => { throw new AiError(`The saved API key was rejected by ${PROVIDERS[p].name} – add a valid key in Master → AI Photo Scan`); };
   const failed = async (res: Response) => {
     let why = '';
@@ -59,7 +62,7 @@ async function askAi(key: string, model: string, mime: string, b64: string, prom
     const res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({ model, max_tokens: maxTokens, messages: [{ role: 'user', content: [file, { type: 'text', text: prompt }] }] }),
+      body: JSON.stringify({ model, max_tokens: maxTokens, messages: [{ role: 'user', content: [...(asText ? [] : [file]), { type: 'text', text: prompt }] }] }),
     });
     if (res.status === 401 || res.status === 403) rejected();
     if (!res.ok) await failed(res);
@@ -76,7 +79,7 @@ async function askAi(key: string, model: string, mime: string, b64: string, prom
     const res = await fetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
       headers: { Authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ model, max_completion_tokens: maxTokens, messages: [{ role: 'user', content: [file, { type: 'text', text: prompt }] }] }),
+      body: JSON.stringify({ model, max_completion_tokens: maxTokens, messages: [{ role: 'user', content: [...(asText ? [] : [file]), { type: 'text', text: prompt }] }] }),
     });
     if (res.status === 401 || res.status === 403) rejected();
     if (!res.ok) await failed(res);
@@ -90,7 +93,7 @@ async function askAi(key: string, model: string, mime: string, b64: string, prom
     method: 'POST',
     headers: { 'x-goog-api-key': key, 'content-type': 'application/json' },
     body: JSON.stringify({
-      contents: [{ role: 'user', parts: [{ inline_data: { mime_type: mime, data: b64 } }, { text: prompt }] }],
+      contents: [{ role: 'user', parts: [...(asText ? [] : [{ inline_data: { mime_type: mime, data: b64 } }]), { text: prompt }] }],
       generationConfig: { maxOutputTokens: maxTokens + 4000 },
     }),
   });
@@ -215,14 +218,14 @@ Deno.serve(async (req) => {
     // ── Inventory: a stock sheet (PDF / photo) → the stock of each size, for a preview in the app ──
     // Nothing is saved here. The app matches the rows with Master → Products and the user confirms the update.
     if (body.action === 'stock_sheet') {
-      const f = /^data:(application\/pdf|image\/(?:jpeg|png|webp|gif));base64,(.+)$/s.exec(String(body.file || ''));
-      if (!f) return fail('Send the stock sheet as a PDF or an image (jpeg / png / webp)');
+      const f = /^data:(application\/pdf|text\/plain|image\/(?:jpeg|png|webp|gif));base64,(.+)$/s.exec(String(body.file || ''));
+      if (!f) return fail('Send the stock sheet as a PDF, an image (jpeg / png / webp) or an Excel sheet');
       if (f[2].length > 7_000_000) return fail('File is too big – keep it under 5 MB');
       const typed = body.kind === 'sales';
       const prompt = [
         'This is a stock summary sheet of a steel tube company (MT = metric tonnes). Read the stock of every size line.',
         'Reply with ONLY one JSON object, no other text:',
-        '{"rows":[{"size":"<size / thickness text exactly as printed, e.g. 25X25X2.00>","type":"<type>","qty":<number>,"product":"<the group / shape label of the block, e.g. 25 X 25, or empty>"}],"adjustments":[{"name":"<text>","qty":<number>}]}',
+        '{"rows":[{"size":"<size / thickness text exactly as printed, e.g. 25X25X2.00>","type":"<type>","qty":<number>,"product":"<the group / shape label of the block, e.g. 25 X 25, or empty>"}],"adjustments":[{"name":"<text>","qty":<number>}],"summary":[{"name":"<label as printed>","qty":<number>}],"date":"<the date of the sheet as YYYY-MM-DD, or empty>"}',
         'Rules:',
         '- One row per size line AND per quantity column of that line.',
         typed
@@ -230,12 +233,12 @@ Deno.serve(async (req) => {
           : '- The sheet has no type columns: type is always "". Use the "Qty" (MT) column; ignore "Pcs" (pieces).',
         '- qty = the number in MT. A dash "-" or an empty cell means no stock: qty 0. Keep decimals as printed.',
         '- Copy the size text exactly, including any quote characters (e.g. 50X50X1.60").',
-        '- Skip TOTAL / Grand Total rows and summary blocks (MS Pipe, MS Strip, Stock In Hand, Pending …).',
+        '- Skip the TOTAL / Grand Total row of the size table. The block of totals at the bottom (e.g. MS Pipe, MS Strip, MS Scrap, MS Strip Pending, MS Pipe Pending, MS Scrap Pending, Stock In Hand) goes to "summary", one entry per line, name exactly as printed.',
         '- Extra lines that are not a size (e.g. Loose Stocks: Mix Pipe, Joint Pipe, Repair Pipe, Scrap & Wastage, Defective Coil) go to "adjustments", not to "rows".',
       ].join('\n');
       const { text, cut } = await askAi(key, model, f[1], f[2], prompt, 16000);
       if (cut) return fail('The sheet is too long for one reading – upload fewer pages');
-      let j: { rows?: unknown; adjustments?: unknown } = {};
+      let j: { rows?: unknown; adjustments?: unknown; summary?: unknown; date?: unknown } = {};
       try { j = JSON.parse(/\{[\s\S]*\}/.exec(text)?.[0] || '{}'); } catch { return fail('The AI answer could not be understood – try a clearer PDF / photo'); }
       const rows = (Array.isArray(j.rows) ? j.rows : []).slice(0, 800).map((r: Record<string, unknown>) => ({
         size: String(r.size || '').trim().slice(0, 60),
@@ -246,7 +249,10 @@ Deno.serve(async (req) => {
       const adjustments = (Array.isArray(j.adjustments) ? j.adjustments : []).slice(0, 30).map((a: Record<string, unknown>) => ({
         name: String(a.name || '').trim().slice(0, 60), qty: Number.isFinite(Number(a.qty)) ? Number(a.qty) : 0,
       })).filter((a: { name: string }) => a.name);
-      return reply({ rows, adjustments });
+      const summary = (Array.isArray(j.summary) ? j.summary : []).slice(0, 30).map((a: Record<string, unknown>) => ({
+        name: String(a.name || '').trim().slice(0, 60), qty: Number.isFinite(Number(String(a.qty ?? '').replace(/,/g, ''))) ? Number(String(a.qty ?? '').replace(/,/g, '')) : 0,
+      })).filter((a: { name: string }) => a.name);
+      return reply({ rows, adjustments, summary, date: /^\d{4}-\d{2}-\d{2}$/.test(String(j.date || '')) ? String(j.date) : '' });
     }
 
     // ── Accounts (purchase) / Invoice (sales): a bill (PDF / photo) → the values for the form. Nothing is saved by this call. ──
@@ -273,7 +279,7 @@ Deno.serve(async (req) => {
     }
 
     // ── read a photo ──
-    const m =/^data:(image\/(?:jpeg|png|webp|gif));base64,(.+)$/s.exec(String(body.image || ''));
+    const m = /^data:(image\/(?:jpeg|png|webp|gif)|application\/pdf);base64,(.+)$/s.exec(String(body.image || ''));
     if (!m) return fail('Send the photo as a base64 data URL (jpeg / png / webp)');
 
     let prompt: string;
@@ -291,10 +297,10 @@ Deno.serve(async (req) => {
       prompt = 'This is a photo of a supplier bill / tax invoice for steel material (coils, strips, tubes, pipes). The photo may be rotated or upside down – read it anyway, turning it in your mind. '
         + 'Read the printed digits carefully, character by character; never guess a number. '
         + 'invoiceNo = the number printed beside "Invoice No." (NOT the e-Way Bill No., IRN, Ack No., PO / order no. or a date). Copy it exactly as printed, e.g. 1914/2026-27. '
-        + 'Then list every material line: desc = the item name (e.g. MS STRIPS); size = the width and length / the dimensions printed in the description WITHOUT the thickness (e.g. "148 x 150"); '
-        + 'thickness = the thickness in mm, the number written before "MM" in the description (e.g. in "148 - 150 x 1.60 MM - 13 Pcs" the thickness is 1.60); '
+        + 'Then list every material line: desc = ONLY the plain item name, e.g. "MS STRIPS" – leave out everything in brackets and anything after the name, such as "(FG)", grade, party / brand names, "MM", pieces; '
+        + 'size = ONLY the dimensions together with the thickness, joined with X, in the form 274-276X2.20 (for the description "148 - 150 x 1.60 MM - 13 Pcs" the size is 148-150X1.60); nothing before or after it – no "MM", no pieces / "Pcs" count, no item name; '
         + 'qty = the quantity of that line in the Quantity column (number only, as printed, e.g. 35.060 for 35.060 MT); rate = the number in the Rate column of that line, the price per MT (number only, no commas, e.g. 46300 for "46,300.00"; NOT the Amount, NOT the tax rate %). '
-        + 'Reply with ONLY a JSON object: {"invoiceNo":"<invoice number or empty>","items":[{"desc":"<item name>","size":"<size or empty>","thickness":"<mm or empty>","qty":<number>,"rate":<number>}]}. Use an empty items list if you cannot read any line clearly.';
+        + 'Reply with ONLY a JSON object: {"invoiceNo":"<invoice number or empty>","items":[{"desc":"<item name>","size":"<size or empty>","qty":<number>,"rate":<number>}],"total":<the invoice GRAND TOTAL payable (the big "Total Amount" at the bottom, after tax), number only, no commas, or null>}. Use an empty items list if you cannot read any line clearly.';
     } else return fail('Unknown action');
 
     const { text } = await askAi(key, model, m[1], m[2], prompt, body.action === 'bill' ? 1500 : 100);
@@ -306,7 +312,8 @@ Deno.serve(async (req) => {
           thickness: String(i.thickness || '').trim().slice(0, 20), qty: Number(i.qty) > 0 ? Number(i.qty) : 0,
           rate: Number(String(i.rate ?? '').replace(/,/g, '')) > 0 ? Number(String(i.rate).replace(/,/g, '')) : 0,
         })).filter((i: { desc: string }) => i.desc);
-        return reply({ items, invoiceNo: String(j.invoiceNo || '').trim().slice(0, 40) });
+        const total = Number(String(j.total ?? '').replace(/,/g, ''));
+        return reply({ items, invoiceNo: String(j.invoiceNo || '').trim().slice(0, 40), total: total > 0 ? Math.round(total * 100) / 100 : 0 });
       } catch { return reply({ items: [] }); }
     }
     if (body.action === 'weight') {

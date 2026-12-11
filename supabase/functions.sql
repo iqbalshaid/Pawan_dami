@@ -621,7 +621,7 @@ CREATE OR REPLACE FUNCTION public.strip_money(p_collection text, d jsonb)
  IMMUTABLE
 AS $function$
   select case
-    when p_collection = 'advices' then (d - 'rate' - 'freight')
+    when p_collection = 'advices' then (d - 'rate' - 'freight' - 'billAmount')
       || case when d ? 'billing' then jsonb_build_object('billing',
            (d -> 'billing') - array['rate', 'basic', 'gauge', 'extra', 'freight', 'other', 'taxable', 'gstPct', 'gstAmt', 'total']) else '{}'::jsonb end
     when p_collection = 'orders' then d

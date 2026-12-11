@@ -1,5 +1,6 @@
 import { materialText, netText, rateOfAdvice, plannedTotal, loadedTotal } from '../components/ui.jsx';
 import { fmtDT } from '../components/format.js';
+import { orderRefText } from '../data.js';
 import { printPdf } from './printPdf.js';
 
 // jsPDF's built-in fonts are Latin-1 only
@@ -30,7 +31,7 @@ export async function printTruckSlip(a, state, opts = {}) {
     ['Advice No.', a.no],
     ['Date', fmtDT(a.arrival?.time || a.date)],
     [buy ? 'Supplier' : 'Party', a.party],
-    ['Order Ref', a.orderRef],
+    ['Order Ref', orderRefText(a)],
     ['Vehicle No.', a.transport?.vehicle],
     ['Transporter', a.transport?.name],
     ['Driver', [a.transport?.driver, a.transport?.mobile].filter(Boolean).join(' · ')],

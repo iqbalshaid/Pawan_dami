@@ -264,3 +264,20 @@ begin
   end loop;
   return res;
 end $function$;
+
+
+-- Supplier-bill total (advices.billAmount) is money too: hidden on pages that do not see money
+CREATE OR REPLACE FUNCTION public.strip_money(p_collection text, d jsonb)
+ RETURNS jsonb
+ LANGUAGE sql
+ IMMUTABLE
+AS $function$
+  select case
+    when p_collection = 'advices' then (d - 'rate' - 'freight' - 'billAmount')
+      || case when d ? 'billing' then jsonb_build_object('billing',
+           (d -> 'billing') - array['rate', 'basic', 'gauge', 'extra', 'freight', 'other', 'taxable', 'gstPct', 'gstAmt', 'total']) else '{}'::jsonb end
+    when p_collection = 'orders' then d
+      || jsonb_build_object('items', coalesce((select jsonb_agg(i - 'rate') from jsonb_array_elements(coalesce(d -> 'items', '[]'::jsonb)) i), '[]'::jsonb))
+      || case when d ? 'po' then jsonb_build_object('po', (d -> 'po') - 'rate') else '{}'::jsonb end
+    else d end
+$function$;

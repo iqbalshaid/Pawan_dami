@@ -398,14 +398,32 @@ const loadedOf = (a) => a.items.reduce((t, i) => t + Number(i.loadQty ?? i.planQ
 export const salesDone = (a) => Number(a.billing?.qty ?? (a.loading?.end || a.gateOut ? loadedOf(a) : 0));
 export const purchaseDone = (a) => (a.grn ? Number(a.grn.netQty ?? a.grn.invoiceQty ?? loadedOf(a)) : a.loading?.end ? loadedOf(a) : 0);
 
+/**
+ * One truck can carry the material of SEVERAL orders of the same party: then every item line has its own orderRef (and rate).
+ * refsOf = the orders a truck takes material of · linkedTo = does it take material of order `ref` · isMulti = more than one order ·
+ * linesFor = the lines of that truck which belong to order `ref` (all lines when the truck is for one order only) ·
+ * doneFor = qty of order `ref` that really went (Sales: loaded / billed) or came (Purchase: unloaded / received) on that truck.
+ */
+export const refsOf = (a) => [...new Set([a.orderRef, ...(a.items || []).map((i) => i.orderRef)].filter(Boolean))];
+export const linkedTo = (a, ref) => refsOf(a).includes(ref);
+export const orderRefText = (a) => refsOf(a).join(', ');
+export const isMulti = (a) => new Set((a.items || []).map((i) => i.orderRef).filter(Boolean)).size > 1;
+export const linesFor = (a, ref) => (isMulti(a) ? a.items.filter((i) => (i.orderRef || a.orderRef) === ref) : a.items);
+export const doneFor = (a, ref) => {
+  if (!isMulti(a)) return a.type === 'purchase' ? purchaseDone(a) : salesDone(a);
+  if (a.type === 'sales' && a.billing?.lines?.length) return a.billing.lines.filter((l) => l.orderRef === ref).reduce((t, l) => t + Number(l.qty || 0), 0);
+  const started = a.type === 'purchase' ? (a.grn || a.loading?.end) : (a.loading?.end || a.gateOut);
+  return started ? linesFor(a, ref).reduce((t, i) => t + Number(i.loadQty ?? i.planQty ?? 0), 0) : 0;
+};
+
 /** Ordered vs. advised vs. dispatched quantity of a Sales Order (advices are linked by orderRef = SO no.). */
 export function orderProgress(o, advices) {
-  const linked = advices.filter((a) => a.type === 'sales' && a.orderRef === o.no && !a.arrivalRejected);
-  const plan = (a) => a.items.reduce((s, i) => s + Number(i.planQty || 0), 0);
+  const linked = advices.filter((a) => a.type === 'sales' && linkedTo(a, o.no) && !a.arrivalRejected);
+  const plan = (a) => linesFor(a, o.no).reduce((s, i) => s + Number(i.planQty || 0), 0);
   const r = (n) => Math.round(n * 100) / 100;
   const ordered = r(o.items.reduce((s, i) => s + Number(i.qty || 0), 0));
   const planned = r(linked.reduce((s, a) => s + plan(a), 0));
-  const dispatched = r(linked.reduce((s, a) => s + salesDone(a), 0));
+  const dispatched = r(linked.reduce((s, a) => s + doneFor(a, o.no), 0));
   // An order closed by hand (Sales Order → View → Close Order) is Completed – e.g. an AutoRocket order with no qty.
   const status =
     o.closed || (dispatched >= ordered && ordered > 0) ? 'Completed'
@@ -418,12 +436,12 @@ export function orderProgress(o, advices) {
 
 /** Ordered vs. advised vs. received quantity of a Purchase Order (advices are linked by orderRef = PO no.). Received = GRN quantity. */
 export function poProgress(o, advices) {
-  const linked = o.po?.no ? advices.filter((a) => a.type === 'purchase' && a.orderRef === o.po.no && !a.arrivalRejected) : [];
-  const plan = (a) => a.items.reduce((s, i) => s + Number(i.planQty || 0), 0);
+  const linked = o.po?.no ? advices.filter((a) => a.type === 'purchase' && linkedTo(a, o.po.no) && !a.arrivalRejected) : [];
+  const plan = (a) => linesFor(a, o.po?.no).reduce((s, i) => s + Number(i.planQty || 0), 0);
   const r = (n) => Math.round(n * 100) / 100;
   const ordered = r(o.items.reduce((s, i) => s + Number(i.qty || 0), 0));
   const planned = r(linked.reduce((s, a) => s + plan(a), 0));
-  const received = r(linked.reduce((s, a) => s + purchaseDone(a), 0));
+  const received = r(linked.reduce((s, a) => s + doneFor(a, o.po?.no), 0));
   const status =
     received >= ordered && ordered > 0 ? 'Completed'
       : received > 0 ? 'Partly Received'
@@ -566,14 +584,14 @@ export const sourcesFor = (sub, orders) =>
 const keyOf = (i) => `${i.desc}|${i.size}`;
 export function pendingFrom(sub, orders, advices) {
   return sourcesFor(sub, orders).map((src) => {
-    const done = advices.filter((a) => a.type === sub && a.orderRef === src.ref && !a.arrivalRejected);
+    const done = advices.filter((a) => a.type === sub && linkedTo(a, src.ref) && !a.arrivalRejected);
     const single = src.o.items.length === 1; // an order of one product: every advice of the order is for that product, whatever size / name the advice line carries
     const items = src.o.items.map((i) => {
       // a Sales Order line has only the product (size and type are chosen on the advice): it counts the planned qty of every size of that product
       // (the advice line is named with its size, e.g. order "MS PIPE" → advice "MS Pipe 96 X 48")
       const same = (x) => single || (i.size ? keyOf(x) === keyOf(i) : norm(x.desc) === norm(i.desc) || (sub === 'sales' && norm(x.desc).startsWith(norm(i.desc))));
       // a truck already billed counts with its invoice qty (what really went), the others with their loaded / planned qty
-      const qtyOfAdvice = (a) => (single && sub === 'sales' && a.billing?.qty != null ? Number(a.billing.qty) : a.items.filter(same).reduce((n, x) => n + Number(x.loadQty ?? x.planQty ?? 0), 0));
+      const qtyOfAdvice = (a) => (single && sub === 'sales' && a.billing?.qty != null && !isMulti(a) ? Number(a.billing.qty) : linesFor(a, src.ref).filter(same).reduce((n, x) => n + Number(x.loadQty ?? x.planQty ?? 0), 0));
       const used = done.reduce((t, a) => t + qtyOfAdvice(a), 0);
       return { ...i, left: r3(Math.max(0, Number(i.qty || 0) - used)) };
     });
@@ -594,16 +612,16 @@ export function pendingFrom(sub, orders, advices) {
 export function orderStatus(o, advices) {
   const sub = o.type;
   const ref = sub === 'purchase' ? (o.po?.no || o.no) : o.no;
-  const linked = (advices || []).filter((x) => x.type === sub && x.orderRef === ref && !x.arrivalRejected);
-  const plan = (x) => x.items.reduce((t, i) => t + Number(i.planQty || 0), 0);
+  const linked = (advices || []).filter((x) => x.type === sub && linkedTo(x, ref) && !x.arrivalRejected);
+  const plan = (x) => linesFor(x, ref).reduce((t, i) => t + Number(i.planQty || 0), 0);
   const ordered = r3(o.items.reduce((t, i) => t + Number(i.qty || 0), 0));
   const planned = r3(linked.reduce((t, x) => t + plan(x), 0));
-  const done = r3(linked.reduce((t, x) => t + (sub === 'purchase' ? purchaseDone(x) : salesDone(x)), 0));
+  const done = r3(linked.reduce((t, x) => t + doneFor(x, ref), 0));
   const rate = Number(o.items.find((i) => Number(i.rate) > 0)?.rate) || Number(o.po?.rate) || 0;
   // date-wise: every truck that has taken / brought material of this order, oldest first, with what was still pending after it
   let left = ordered;
   const lines = linked
-    .map((x) => ({ no: x.no, vehicle: x.transport?.vehicle || '', qty: r3(sub === 'purchase' ? purchaseDone(x) : salesDone(x)), date: sub === 'purchase' ? (x.grn?.time || x.loading?.end) : (x.gateOut?.time || x.billing?.time || x.loading?.end) }))
+    .map((x) => ({ no: x.no, vehicle: x.transport?.vehicle || '', qty: r3(doneFor(x, ref)), date: sub === 'purchase' ? (x.grn?.time || x.loading?.end) : (x.gateOut?.time || x.billing?.time || x.loading?.end) }))
     .filter((x) => x.qty > 0)
     .sort((p, q) => String(p.date || '').localeCompare(String(q.date || '')))
     .map((x) => { left = r3(left - x.qty); return { ...x, pendingAfter: Math.max(0, left) }; });
@@ -618,6 +636,8 @@ export function orderInfo(orders, advices, a) {
   const o = (orders || []).find((x) => x.type === a.type && (a.type === 'purchase' ? (x.po?.no || x.no) : x.no) === a.orderRef);
   return o ? orderStatus(o, advices) : null;
 }
+/** Every order a truck takes material of (one for an ordinary truck, several for a multi-order truck). */
+export const orderInfos = (orders, advices, a) => refsOf(a || { items: [] }).map((ref) => orderInfo(orders, advices, { type: a.type, orderRef: ref })).filter(Boolean);
 /** Orders a vehicle can still come for: not closed and not fully dispatched / received. */
 export const openOrders = (sub, orders, advices) =>
   sourcesFor(sub, orders).filter((s) => !s.o.closed).map((s) => orderStatus(s.o, advices)).filter((x) => x.ordered === 0 || x.toCome > 0);

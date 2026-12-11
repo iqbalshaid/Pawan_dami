@@ -4,8 +4,9 @@ import { ITEM_CATEGORIES, blankItem, itemErrors, nextSku, stockOf } from '../dat
 import { Empty, Field, Modal, PageHead } from '../components/ui.jsx';
 import ModalFooter from '../components/ModalFooter.jsx';
 import { lc } from '../components/format.js';
-import { ColumnPicker, ExportButtons, ImportButtons, ImportMsg } from '../components/DataIO.jsx';
+import { ColumnPicker, Dropdown, ExportButtons, ImportMsg } from '../components/DataIO.jsx';
 import { downloadCsv, parseCsv, readFileText } from '../components/csv.js';
+import { readXlsxRows } from '../components/xlsx.js';
 import { usePaged } from '../components/Pager.jsx';
 import Select from '../components/Select.jsx';
 import { RowActions } from '../components/DataTable.jsx';
@@ -96,7 +97,7 @@ export const bandOf = (inStock, max) => {
  * Raw materials = the products we buy (reorder / MOQ / suppliers), finished goods = the products we sell.
  */
 export default function StockPage({ kind = 'purchase' }) {
-  const { state, addRows, updateRow, canMenu, refresh, user, deptName } = useStore();
+  const { state, addRows, updateRow, canMenu, refresh, user, deptName, saveSettings } = useStore();
   const purchase = kind === 'purchase';
   const noun = purchase ? 'Raw Materials' : 'Finished Goods';
   const [msg, setMsg] = useState(null); // { tone, text } after an import
@@ -111,13 +112,24 @@ export default function StockPage({ kind = 'purchase' }) {
   const [editing, setEditing] = useState(null); // product being edited (id)
   const [pdf, setPdf] = useState(null); // Update from PDF: null | { reading: true } | { error } | { rows, adjustments } (preview)
   const pdfRef = React.useRef(null);
+  const parseCsvRows = (text) => text.replace(/^\ufeff/, '').split(/\r?\n/).map((l) => l.split(','));
   const readStockFile = async (file) => {
     if (!file) return;
-    if (!/^(application\/pdf|image\/(jpeg|png|webp|gif))$/.test(file.type)) return setPdf({ error: 'Choose a PDF or a photo (jpeg / png / webp).' });
+    const sheet = /\.(xlsx|csv)$/i.test(file.name); // Excel / CSV: its cells are sent to the AI as text
+    if (/\.xls$/i.test(file.name)) return setPdf({ error: 'Old Excel (.xls) files cannot be read. Open it in Excel and save as .xlsx.' });
+    if (!sheet && !/^(application\/pdf|image\/(jpeg|png|webp|gif))$/.test(file.type)) return setPdf({ error: 'Choose a PDF, a photo (jpeg / png / webp) or an Excel (.xlsx) file.' });
     if (file.size > 5 * 1024 * 1024) return setPdf({ error: 'The file is too big – keep it under 5 MB (upload fewer pages).' });
     setPdf({ reading: true });
     try {
-      const url = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(new Error('Could not read the file')); r.readAsDataURL(file); });
+      let url;
+      if (sheet) {
+        const rows = /\.xlsx$/i.test(file.name) ? await readXlsxRows(file) : parseCsvRows(await readFileText(file));
+        const text = rows.map((r) => r.map((c) => String(c ?? '').replace(/[\t\r\n]+/g, ' ').trim()).join('\t')).filter((l) => l.replace(/\t/g, '')).join('\n');
+        if (!text) return setPdf({ error: 'The file has no rows.' });
+        url = `data:text/plain;base64,${btoa(unescape(encodeURIComponent(text)))}`;
+      } else {
+        url = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(new Error('Could not read the file')); r.readAsDataURL(file); });
+      }
       setPdf({ ...(await aiStockSheet(url, kind)), file: file.name });
     } catch (e) {
       setPdf({ error: e.noKey ? 'AI is not set up. An Admin must add the API key in Master → AI Photo Scan first.' : e.message });
@@ -219,11 +231,13 @@ export default function StockPage({ kind = 'purchase' }) {
             {BANDS.map((b) => <option key={b.key} value={b.key}>{b.label}</option>)}
           </Select>
           <ExportButtons title={`Inventory – ${noun}`} filename={`inventory-${kind}`} rows={rows} columns={ALL.filter((c) => c[2]).map((c) => [c[0], c[2]])} />
-          {canImport && <ImportButtons onFormat={downloadFormat} onFile={importFile} />}
           {canImport && (
             <>
-              <input ref={pdfRef} type="file" accept="application/pdf,image/*" hidden onChange={(e) => { readStockFile(e.target.files?.[0]); e.target.value = ''; }} />
-              <button type="button" className="btn" title="Upload a stock sheet (PDF / photo); the AI reads it and you confirm the update" onClick={() => pdfRef.current?.click()}>Update from PDF</button>
+              <input ref={pdfRef} type="file" accept="application/pdf,image/*,.xlsx,.csv" hidden onChange={(e) => { readStockFile(e.target.files?.[0]); e.target.value = ''; }} />
+              <Dropdown label="Update stock" icon="import" items={[
+                { label: 'From Excel', icon: 'upload', hint: 'Upload the stock sheet (.xlsx / CSV); the AI reads it and you confirm the update', onClick: () => pdfRef.current?.click() },
+                { label: 'From PDF / photo', icon: 'upload', hint: 'Upload the stock sheet (PDF / photo); the AI reads it and you confirm the update', onClick: () => pdfRef.current?.click() },
+              ]} />
             </>
           )}
           <div className="seg" style={{ display: 'inline-flex' }}>
@@ -234,6 +248,7 @@ export default function StockPage({ kind = 'purchase' }) {
           <button type="button" className="btn" disabled={busy} onClick={recalc}>{busy ? 'Recalculating…' : 'Recalculate & Verify'}</button>
         </div>
         <div className="inv-total"><span>Stock Total</span><b>{inr0(totalValue)}</b></div>
+        <SheetExtras sheet={state.settings?.stockSheet?.[kind]} />
         {view === 'summary' && rows.length > 0 ? <StockSummary rows={rows} headName={headName} noun={noun} /> : rows.length === 0 ? <Empty text={`No ${noun.toLowerCase()} found. Add ${purchase ? 'purchase' : 'sales'} products in Master → Products.`} /> : (
           <div className="tbl-scroll"><table className="tbl">
             <thead><tr>{cols.map((c) => <th key={c[0]}>{c[0]}</th>)}</tr></thead>
@@ -247,10 +262,11 @@ export default function StockPage({ kind = 'purchase' }) {
       {pdf && (
         <StockPdfModal
           pdf={pdf} items={mine} noun={noun} typed={!purchase} moves={moves} onClose={() => setPdf(null)}
-          onApply={(list) => {
+          onApply={(list, extra) => {
             list.forEach((u) => updateRow('items', u.id, { openingStock: u.openingStock }));
+            if (extra) saveSettings({ stockSheet: { ...state.settings?.stockSheet, [kind]: { ...extra, at: new Date().toISOString(), by: user?.name || '' } } });
             setPdf(null);
-            setMsg({ tone: 'ok', text: `Stock updated from the PDF: ${list.length} product(s).` });
+            setMsg({ tone: 'ok', text: `Stock updated from the sheet: ${list.length} product(s)${extra ? ' and the loose stocks / summary of the sheet saved' : ''}.` });
           }}
         />
       )}
@@ -296,7 +312,9 @@ function StockEditModal({ item, moves, onClose, onSave }) {
 }
 
 /** Stock Summary – like the Excel stock sheet: Group → Product → Size, one column per Type (Regular / J/L), TOTAL at the bottom. Qty = In Stock. */
-function StockSummary({ rows, headName, noun }) {
+function StockSummary({ rows: all, headName, noun }) {
+  // Finished Goods have a Type (Regular / J/L): a product without a type has no place in the sheet, so it is left out (no "No type" column)
+  const rows = all.some((x) => x.grade) ? all.filter((x) => x.grade) : all;
   const today = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: '2-digit' }).replace(/ /g, '-');
   const hasType = rows.some((x) => x.grade);
   const types = [...new Set(rows.map((x) => x.grade || ''))].sort((a, b) => (a === '' ? 1 : b === '' ? -1 : a === 'Regular' ? -1 : b === 'Regular' ? 1 : a.localeCompare(b))); // Regular first, like the sheet
@@ -372,6 +390,7 @@ const nz = (s) => String(s || '').toUpperCase().replace(/\s+/g, '').replace(/[×
 function StockPdfModal({ pdf, items, noun, typed, moves, onClose, onApply }) {
   const [zero, setZero] = useState(true); // sheet "-" / 0 → set the stock to 0
   const [off, setOff] = useState([]); // ids the user un-ticked
+  const [keepExtra, setKeepExtra] = useState(true); // also save the sheet's Loose Stocks + bottom summary
   const plan = React.useMemo(() => {
     if (!pdf.rows) return null;
     const hit = new Map(); const missing = []; const unclear = [];
@@ -396,13 +415,14 @@ function StockPdfModal({ pdf, items, noun, typed, moves, onClose, onApply }) {
   const usable = plan.rows.filter((h) => zero || h.qty !== 0);
   const changes = usable.filter((h) => Math.abs(h.cur - h.qty) > 0.0005);
   const picked = changes.filter((h) => !off.includes(h.item.id));
+  const hasExtra = (pdf.adjustments || []).length > 0 || (pdf.summary || []).length > 0;
   const apply = () => onApply(picked.map((h) => ({
     id: h.item.id, openingStock: r3(h.qty - stockOf({ ...h.item, openingStock: 0 }, moves).inStock),
-  })));
+  })), hasExtra && keepExtra ? { date: pdf.date || '', loose: pdf.adjustments || [], summary: pdf.summary || [], file: pdf.file || '' } : null);
   const label = (x) => [x.name, x.size, x.grade].filter(Boolean).join(' · ');
   return (
     <Modal title={`Update ${noun} from PDF`} sub={pdf.file} wide onClose={onClose}
-      footer={<ModalFooter onClose={onClose} onSave={apply} disabled={!picked.length} label={`Update ${picked.length} product(s)`} />}>
+      footer={<ModalFooter onClose={onClose} onSave={apply} disabled={!picked.length && !(hasExtra && keepExtra)} label={`Update ${picked.length} product(s)${hasExtra && keepExtra ? ' + sheet summary' : ''}`} />}>
       <div className="alert info">
         AI read <b>{pdf.rows.length}</b> line(s): <b>{plan.rows.length}</b> matched with your products, <b>{changes.length}</b> with a different stock.
         {plan.missing.length > 0 && <> <b>{plan.missing.length}</b> not found in Master → Products (skipped).</>}
@@ -436,9 +456,35 @@ function StockPdfModal({ pdf, items, noun, typed, moves, onClose, onApply }) {
           <div className="muted" style={{ maxHeight: 120, overflowY: 'auto', fontSize: 13 }}>{plan.missing.map((r) => [r.product, r.size, r.type, n(r.qty)].filter(Boolean).join(' · ')).join('  |  ')}</div>
         </details>
       )}
-      {(pdf.adjustments || []).length > 0 && (
-        <p className="muted" style={{ fontSize: 13 }}>Not products, so not updated: {pdf.adjustments.map((a) => `${a.name} ${n(a.qty)}`).join(', ')}.</p>
+      {hasExtra && (
+        <div style={{ marginTop: 10 }}>
+          <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <input type="checkbox" checked={keepExtra} onChange={(e) => setKeepExtra(e.target.checked)} />
+            Also save the Loose Stocks and the summary of the sheet (shown in Inventory)
+          </label>
+          <p className="muted" style={{ fontSize: 13, margin: '4px 0 0' }}>
+            {(pdf.adjustments || []).length > 0 && <>Loose stocks: {pdf.adjustments.map((a) => `${a.name} ${n(a.qty)}`).join(', ')}. </>}
+            {(pdf.summary || []).length > 0 && <>Summary: {pdf.summary.map((a) => `${a.name} ${n(a.qty)}`).join(', ')}.</>}
+          </p>
+        </div>
       )}
     </Modal>
+  );
+}
+
+/** Loose Stocks (Mix / Joint / Repair Pipe, Scrap & Wastage) and the bottom summary (MS Pipe, MS Strip, Pending, Stock In Hand) of the last stock sheet that was uploaded. */
+function SheetExtras({ sheet }) {
+  if (!sheet || (!(sheet.loose || []).length && !(sheet.summary || []).length)) return null;
+  const when = sheet.date ? new Date(sheet.date).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '';
+  const box = { border: '1px solid #d8dee8', borderRadius: 8, padding: '8px 12px', minWidth: 260 };
+  const row = (a, bold) => <div key={a.name} style={{ display: 'flex', justifyContent: 'space-between', gap: 24, padding: '2px 0', fontWeight: bold ? 700 : 400 }}><span>{a.name}</span><span>{a.qty ? n(a.qty) : '-'}</span></div>;
+  return (
+    <div style={{ margin: '12px 0' }}>
+      <div className="muted" style={{ fontSize: 13, marginBottom: 6 }}>As per the stock sheet{when ? ` of ${when}` : ''} – saved when it was uploaded (not worked out live)</div>
+      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+        {(sheet.loose || []).length > 0 && <div style={box}><b>Loose Stocks / Scrap (MT)</b>{sheet.loose.map((a) => row(a))}</div>}
+        {(sheet.summary || []).length > 0 && <div style={box}><b>Sheet Summary (MT)</b>{sheet.summary.map((a) => row(a, /in hand/i.test(a.name)))}</div>}
+      </div>
+    </div>
   );
 }

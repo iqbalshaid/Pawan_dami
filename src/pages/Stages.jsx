@@ -14,7 +14,7 @@ import { Field, PhotoInput, materialText, kg, loadedTotal, netOf, netText, plann
 import History from '../components/History.jsx';
 import { doneBy, fmtDT, fmtDate, inr, nowISO } from '../components/format.js';
 import { useStore } from '../store.jsx';
-import { actOf, afterStage, commonUnit, lineIsItem, orderInfo, unitOf, exitTat, labelsFor, minText, openOrders, termsOf, termsText } from '../data.js';
+import { actOf, afterStage, commonUnit, isMulti, lineIsItem, linesFor, orderInfo, orderRefText, refsOf, unitOf, exitTat, labelsFor, minText, openOrders, termsOf, termsText } from '../data.js';
 import Select from '../components/Select.jsx';
 
 // Sales truck comes empty and leaves loaded; Purchase truck comes loaded and leaves empty.
@@ -277,13 +277,13 @@ function GateInHistory({ a }) {
 }
 
 /* ═══════════ 1. Vehicle Arrival – the driver reaches the gate with the transport details ═══════════ */
-const blankArrival = { orderRef: '', party: '', transporter: '', vehicle: '', driver: '', mobile: '', biltyNo: '', biltyPhoto: '', billNo: '', billPhoto: '' };
+const blankArrival = { orderRef: '', party: '', transporter: '', vehicle: '', driver: '', mobile: '', biltyNo: '', biltyPhoto: '', billNo: '', billPhoto: '', billAmount: '' };
 
 function ArrivalForm({ sub, onClose }) {
   const { state, createAdvice, user } = useStore();
   const buy = sub === 'purchase';
   const [f, setF] = useState(blankArrival);
-  const [items, setItems] = useState([{ desc: '', size: '', thickness: '', qty: '', rate: '' }]);
+  const [items, setItems] = useState([{ desc: '', size: '', qty: '', rate: '' }]); // rate: read from the bill / the order – kept in the background, not shown
   const [scan, setScan] = useState({ bilty: false, bill: false, msg: '' });
   const [biltyMethod, setBiltyMethod] = useState('photo'); // 'photo' | 'manual'
   const manualBilty = biltyMethod === 'manual';
@@ -294,11 +294,16 @@ function ArrivalForm({ sub, onClose }) {
   const pickTransporter = (name) => set('transporter', name);
   // the vehicle comes for an order: only orders not yet fully dispatched (Sales) / received (Purchase) are listed – the party is the order's party
   const orders = openOrders(sub, state.orders || [], state.advices);
-  const info = orders.find((x) => x.ref === f.orderRef);
-    const pickOrder = (ref) => {
-    const x = orders.find((y) => y.ref === ref);
-    setF((s) => ({ ...s, orderRef: ref, party: x ? x.party : '' }));
-    if (x && x.rate > 0) setItems((l) => l.map((it) => (Number(it.rate) > 0 ? it : { ...it, rate: String(x.rate) })));
+  // the truck is for a PARTY: every party that still has an open order is listed once; the order(s) are picked on the Loading / Unloading Advice
+  // (a truck can take the material of several orders of the party). A party with just one open order is linked to it straight away.
+  const parties = [...new Set(orders.map((x) => x.party))];
+  const partyOrders = orders.filter((x) => x.party === f.party);
+  const info = partyOrders[0];
+  const pickParty = (name) => {
+    const mine = orders.filter((y) => y.party === name);
+    setF((s) => ({ ...s, party: name, orderRef: mine.length === 1 ? mine[0].ref : '' }));
+    const rate = mine.find((y) => y.rate > 0)?.rate;
+    if (rate) setItems((l) => l.map((it) => (Number(it.rate) > 0 ? it : { ...it, rate: String(rate) })));
   };
   const readBilty = async (photo) => {
     setF((s) => ({ ...s, biltyPhoto: photo, biltyNo: photo ? s.biltyNo : '' }));
@@ -312,11 +317,12 @@ function ArrivalForm({ sub, onClose }) {
     if (!photo) return;
     setScan((x) => ({ ...x, bill: true, msg: '' }));
     try {
-      const { items: list, invoiceNo } = await aiReadBill(photo);
+      const { items: list, invoiceNo, total } = await aiReadBill(photo);
       if (invoiceNo) setF((s) => ({ ...s, billNo: s.billNo || invoiceNo }));
+      if (total > 0) setF((s) => ({ ...s, billAmount: String(total) }));
       if (list.length) {
-        setItems(list.map((i) => ({ desc: i.desc, size: i.size, thickness: i.thickness, qty: i.qty ? String(i.qty) : '', rate: i.rate > 0 ? String(i.rate) : info?.rate > 0 ? String(info.rate) : '' })));
-        setScan((x) => ({ ...x, bill: false, msg: `${list.length} item(s)${invoiceNo ? ' and the invoice no.' : ''} read from the bill – check them below.` }));
+        setItems(list.map((i) => ({ desc: i.desc, size: i.size, qty: i.qty ? String(i.qty) : '', rate: i.rate > 0 ? String(i.rate) : info?.rate > 0 ? String(info.rate) : '' })));
+        setScan((x) => ({ ...x, bill: false, msg: `${list.length} item(s)${invoiceNo ? ' and the invoice no.' : ''}${total > 0 ? ' and the bill total' : ''} read from the bill – check them below.` }));
         return;
       }
       setScan((x) => ({ ...x, bill: false, msg: 'No items could be read from the bill – enter them below.' }));
@@ -326,22 +332,22 @@ function ArrivalForm({ sub, onClose }) {
   };
   const setItem = (i, k, v) => setItems((l) => l.map((it, x) => (x === i ? { ...it, [k]: v } : it)));
   const goodItems = items.filter((i) => i.desc.trim());
-  const ok = f.orderRef && f.party.trim() && f.transporter.trim() && f.vehicle.trim() && f.driver.trim() && (!buy || (f.biltyNo.trim() && (manualBilty || f.biltyPhoto) && (manualBill ? f.billNo.trim() : f.billPhoto) && goodItems.length > 0 && goodItems.every((i) => Number(i.qty) > 0 && Number(i.rate) > 0)));
+  const ok = f.party.trim() && f.transporter.trim() && f.vehicle.trim() && f.driver.trim() && (!buy || (f.biltyNo.trim() && (manualBilty || f.biltyPhoto) && (manualBill ? f.billNo.trim() : f.billPhoto) && goodItems.length > 0 && goodItems.every((i) => Number(i.qty) > 0)));
   // what is still missing – shown beside Save Arrival, so it is clear why the button is off
   const missing = [
-    !f.orderRef && (buy ? 'Purchase Order' : 'Sales Order'), !f.transporter.trim() && 'Transporter name', !f.vehicle.trim() && 'Vehicle number', !f.driver.trim() && 'Driver name',
+    !f.party.trim() && (buy ? 'Vendor' : 'Party'), !f.transporter.trim() && 'Transporter name', !f.vehicle.trim() && 'Vehicle number', !f.driver.trim() && 'Driver name',
     ...(buy ? [
       !manualBilty && !f.biltyPhoto && 'Bilty / LR photo', !f.biltyNo.trim() && 'Bilty / LR number', (manualBill ? !f.billNo.trim() && 'Bill / Invoice number' : !f.billPhoto && 'Supplier bill photo'),
-      goodItems.length === 0 ? 'At least one item on the bill' : !goodItems.every((i) => Number(i.qty) > 0) ? 'Qty of every item' : !goodItems.every((i) => Number(i.rate) > 0) && 'Rate (₹/MT) of every item',
+      goodItems.length === 0 ? 'At least one item on the bill' : !goodItems.every((i) => Number(i.qty) > 0) && 'Qty of every item',
     ] : []),
   ].filter(Boolean);
   const save = () => {
     const advItems = buy
-      ? goodItems.map((i) => ({ desc: i.desc.trim(), size: i.size.trim(), thickness: i.thickness.trim(), grade: '', reqQty: Number(i.qty), planQty: Number(i.qty), rate: Number(i.rate) }))
+      ? goodItems.map((i) => ({ desc: i.desc.trim(), size: i.size.trim(), thickness: '', grade: '', reqQty: Number(i.qty), planQty: Number(i.qty), rate: Number(i.rate) || Number(info?.rate) || 0 }))
       : [{ desc: '', size: '', grade: '', reqQty: 0, planQty: 0 }];
     const v = transporters.find((t) => t.name === f.transporter);
     createAdvice(sub, {
-      purpose: buy ? 'unloading' : 'loading', party: f.party.trim(), acName: '', orderRef: f.orderRef, rate: buy ? advItems[0]?.rate || '' : '', reqQty: 0,
+      purpose: buy ? 'unloading' : 'loading', party: f.party.trim(), acName: '', orderRef: f.orderRef, rate: buy ? advItems[0]?.rate || '' : '', ...(buy && Number(f.billAmount) > 0 ? { billAmount: Number(f.billAmount) } : {}), reqQty: 0,
       billingInfo: { party: '', address: '', gst: '', instr: '' },
       transport: { name: f.transporter.trim(), vehicle: f.vehicle.trim().toUpperCase(), driver: f.driver.trim(), mobile: f.mobile.trim(), ...(v ? { contact: v.contactName || '' } : {}) },
       items: advItems, remarks: { special: '', customer: '', packing: '', handling: '' }, freight: 0, freightTerms: buy ? 'for' : 'ex',
@@ -355,11 +361,10 @@ function ArrivalForm({ sub, onClose }) {
       footer={<>{missing.length > 0 && <small className="muted" style={{ marginRight: 'auto' }}>Still needed: {missing.join(' · ')}</small>}<button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!ok} onClick={save}>Save Arrival</button></>}>
       <h4>Order</h4>
       <div className="form-grid">
-        <Field label={buy ? 'Purchase Order *' : 'Sales Order *'} span={2} hint={orders.length ? 'Only orders that are not completely dispatched / received are listed – the party is taken from the order' : 'No open order – make the order first (an order that is fully dispatched / received is not listed)'}>
-          <Select value={f.orderRef} onChange={(e) => pickOrder(e.target.value)}>
-            <option value="">— Select order —</option>
-            {/* only the party name – the order no. is added just for a party that has more than one open order, so they can be told apart */}
-            {orders.map((x) => <option key={x.ref} value={x.ref}>{orders.filter((y) => y.party === x.party).length > 1 ? `${x.party} · ${x.ref}` : x.party}</option>)}
+        <Field label={buy ? 'Vendor *' : 'Party *'} span={2} hint={parties.length ? 'Only parties that still have an order pending (not completely dispatched / received) are listed' : 'No party has a pending order – make the order first (an order that is fully dispatched / received is not listed)'}>
+          <Select value={f.party} onChange={(e) => pickParty(e.target.value)}>
+            <option value="">— Select party —</option>
+            {parties.map((x) => <option key={x} value={x}>{x}</option>)}
           </Select>
         </Field>
       </div>
@@ -393,8 +398,8 @@ function ArrivalForm({ sub, onClose }) {
           </div>
           <div className="form-grid">
             {!manualBill && (
-              <Field label="Supplier bill photo *">
-                <PhotoInput value={f.billPhoto} onChange={readBill} max={1800} quality={0.82} />
+              <Field label="Supplier bill photo / PDF *">
+                <PhotoInput value={f.billPhoto} onChange={readBill} max={1800} quality={0.82} pdf />
                 {scan.bill && <small role="status">Reading items from the bill…</small>}
               </Field>
             )}
@@ -403,19 +408,24 @@ function ArrivalForm({ sub, onClose }) {
           {scan.msg && <div className="alert info">{scan.msg}</div>}
           <h4>Items on the Bill</h4>
           <table className="tbl mini">
-            <thead><tr><th>Item *</th><th>Size</th><th>Thickness (mm)</th><th>Qty *</th><th>Rate (₹/MT) *</th><th /></tr></thead>
+            <thead><tr><th>Item *</th><th>Size</th><th>Qty *</th><th /></tr></thead>
             <tbody>
               {items.map((it, i) => (
                 <tr key={i}>
-                  {['desc', 'size', 'thickness', 'qty', 'rate'].map((k) => (
-                    <td key={k}><input type={k === 'qty' || k === 'rate' ? 'number' : 'text'} value={it[k]} onChange={(e) => setItem(i, k, e.target.value)} /></td>
+                  {['desc', 'size', 'qty'].map((k) => (
+                    <td key={k}><input type={k === 'qty' ? 'number' : 'text'} value={it[k]} onChange={(e) => setItem(i, k, e.target.value)} /></td>
                   ))}
                   <td>{items.length > 1 && <button className="icon-btn" onClick={() => setItems((l) => l.filter((_, x) => x !== i))}>✕</button>}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          <button className="btn sm" onClick={() => setItems((l) => [...l, { desc: '', size: '', thickness: '', qty: '', rate: '' }])}><Ico name="add" />Add item</button>
+          <button className="btn sm" onClick={() => setItems((l) => [...l, { desc: '', size: '', qty: '', rate: '' }])}><Ico name="add" />Add item</button>
+          <div className="form-grid" style={{ marginTop: 12 }}>
+            <Field label="Bill Total Amount (₹)" hint={f.billAmount ? 'Read from the bill – correct it if needed. Shown on the Advice, Accounts and Invoice pages (not on the others)' : 'Not read from the bill – type the grand total of the bill (optional)'}>
+              <input type="number" min="0" step="0.01" value={f.billAmount} onChange={(e) => set('billAmount', e.target.value)} />
+            </Field>
+          </div>
         </>
       )}
       {!buy && <p className="muted">The material to load is taken from the Sales Order when the Loading Advice is made next.</p>}
@@ -457,7 +467,7 @@ export function ArrivalPage({ sub }) {
                   <td>{fmtDT(a.arrival.time)}<div className="muted">{a.arrival.by}</div></td>
                   <td><span className="truck sm">{a.transport.vehicle}</span></td>
                   <td>{a.party || '—'}</td>
-                  <td>{a.orderRef || '—'}</td>
+                  <td>{orderRefText(a) || '—'}</td>
                   <td>{a.transport.name}</td><td>{a.transport.driver}</td><td>{a.transport.mobile || '—'}</td>
                   {sub === 'purchase' && <td>{a.arrival.biltyNo || '—'}</td>}
                   {tab === 'rejected' ? (
@@ -582,10 +592,19 @@ function WeightForm({ a, sub, done, mode }) {
   const net = !first && w && typeof tare === 'number' ? Math.abs(Number(w) - tare) : null;
   const planned = loadedTotal(a) * 1000; // compare with what was actually loaded (edited at Loading end)
   const valid = manual ? Number(mw) > 0 : !!photo && Number(slip.w) > 0 && !slip.ocr.reading;
-  const submit = () => {
+  // Final weighment: more OR less material than the ADVICE says (e.g. advice 20 MT, weighbridge 21 or 19 MT) needs a reason from the weighbridge man,
+  // after he has seen the remark the loading supervisor wrote – asked in a popup before the weighment is saved.
+  const adviceKg = plannedTotal(a) * 1000;
+  const diffKg = !first && net != null && adviceKg > 0 && Math.abs(net - adviceKg) > adviceKg * 0.005 ? Math.round(net - adviceKg) : 0; // + more, − less
+  const extraKg = Math.abs(diffKg);
+  const less = diffKg < 0;
+  const [askExtra, setAskExtra] = useState(false);
+  const [extraRemark, setExtraRemark] = useState('');
+  const submit = (extra) => {
     const rec = manual
       ? { weight: Number(mw), photo: '', remark: remark.trim(), method, time: nowISO(), by: who }
       : { weight: Number(slip.w), photo, remark: '', method, time: nowISO(), by: who };
+    if (extra) rec.extra = { kg: extraKg, less, adviceKg, loadingRemark: a.loading?.changeNote || '', remark: extra };
     updateAdvice(a.id, first ? { stage: 'TARE_DONE', tare: rec } : { stage: 'FINAL_DONE', final: rec });
     done();
   };
@@ -624,25 +643,48 @@ function WeightForm({ a, sub, done, mode }) {
           {a.type === 'purchase' ? `Difference ${kg(Math.max(Number(tare), Number(w)))} − ${kg(Math.min(Number(tare), Number(w)))} = Material received` : 'Net weight'}: <b>{kg(net)}</b> {planned ? `· ${a.type === 'purchase' ? 'Ordered' : 'Planned'} ${kg(planned)}` : ''}
         </div>
       )}
-      <button className="btn primary" disabled={!valid} onClick={submit}>
+      <button className="btn primary" disabled={!valid} onClick={() => (extraKg > 0 ? setAskExtra(true) : submit())}>
         Save
       </button>
+      {askExtra && (
+        <Modal title={less ? 'Less material – reason needed' : 'Extra material – reason needed'} onClose={() => setAskExtra(false)}
+          footer={<><button className="btn" onClick={() => setAskExtra(false)}>Cancel</button><button className="btn primary" disabled={!extraRemark.trim()} onClick={() => submit(extraRemark.trim())}>Save Final Weighment</button></>}>
+          <div className="alert warn">
+            Advice <b>{kg(adviceKg)}</b> · Net weight <b>{kg(net)}</b> · <b>{kg(extraKg)} {less ? 'less' : 'more'}</b> than the advice.
+          </div>
+          <h4>Remark of {actOf(a).toLowerCase()} {a.loading?.endBy || a.loading?.by ? `(${a.loading.endBy || a.loading.by})` : ''}</h4>
+          <div className="kv"><b>{a.loading?.changeNote || 'No remark was written at loading.'}</b></div>
+          <Field label={`Your remark – why was ${less ? 'less' : 'extra'} material ${a.type === 'purchase' ? 'received' : 'loaded'}? *`}>
+            <textarea rows={3} value={extraRemark} onChange={(e) => setExtraRemark(e.target.value)} placeholder={less ? 'Reason for the less weight' : 'Reason for the extra weight'} />
+          </Field>
+        </Modal>
+      )}
     </>
   );
 }
 
 /** Read-only record of a weighing – kept visible on every later stage. */
 function WeightHistory({ a, mode }) {
+  const { state } = useStore();
   const r = mode === 'first' ? a.tare : a.final;
+  const unit = commonUnit(state.items, a.items);
   return (
     <History
       rec={r} notDone={`This ${mode === 'first' ? 'first weighment' : 'final weighment'} is not done yet.`} title={`${weightName(a.type, mode)} – History`}
       rows={(w) => [
         ['Method', w.method === 'photo' ? 'Slip photo' : 'Manual entry'],
-        ['Weight', typeof w.weight === 'number' ? kg(w.weight) : 'In slip photo (see below)'],
+        ...(mode === 'final' ? [
+          [a.type === 'purchase' ? 'Ordered / advice qty' : 'Advice qty', `${plannedTotal(a)} ${unit}`.trim()],
+          ...(a.loading?.end && loadedTotal(a) !== plannedTotal(a) ? [[a.type === 'purchase' ? 'Unloaded qty' : 'Loaded qty', `${loadedTotal(a)} ${unit}`.trim()]] : []),
+        ] : []),
+        ...(mode === 'final' ? [[`${weightName(a.type, 'first')}`, a.tare ? wtLabel(a.tare) : 'Not done']] : []),
+        [mode === 'final' ? weightName(a.type, 'final') : 'Weight', typeof w.weight === 'number' ? kg(w.weight) : 'In slip photo (see below)'],
         ['Time', doneBy(w.time, w.by)],
         w.remark && ['Remark', w.remark],
         mode === 'final' && netOf(a) != null && ['Net Weight', netText(a)],
+        w.extra && [w.extra.less ? 'Less than advice' : 'Extra over advice', kg(w.extra.kg)],
+        w.extra && ['Loading remark', w.extra.loadingRemark || '—'],
+        w.extra && [`Weighment remark (why ${w.extra.less ? 'less' : 'extra'})`, w.extra.remark],
       ]}
     >
       {r?.photo && <img src={r.photo} alt={`${mode === 'first' ? 'First weighment' : 'Final weighment'} slip`} style={{ maxWidth: 260, marginTop: 10, borderRadius: 6, border: '1px solid #e3e8ef' }} />}
@@ -1025,6 +1067,21 @@ function BillingForm({ a, sub, done, edit }) {
   const masterHsn = ((state.items || []).find((m) => m.hsn && a.items.some((i) => lineIsItem(i, m)))
     || (state.items || []).find((m) => m.hsn && a.items.some((i) => String(i.desc || '').trim().toLowerCase() === String(m.name || '').trim().toLowerCase())))?.hsn || '';
   const [hsn, setHsn] = useState(old?.hsn || masterHsn);
+  // a truck that took material of several orders of the party: one invoice line per order, each with the qty and the rate of that order
+  const multi = isMulti(a);
+  const [lines, setLines] = useState(() => {
+    if (!multi) return [];
+    if (old?.lines?.length) return old.lines.map((l) => ({ orderRef: l.orderRef, qty: String(l.qty), rate: String(l.rate) }));
+    const out = refsOf(a).map((ref) => {
+      const mine = linesFor(a, ref);
+      const ord = orderInfo(state.orders, state.advices, { type: a.type, orderRef: ref });
+      return { orderRef: ref, qty: Math.round(mine.reduce((t, i) => t + Number(i.loadQty ?? i.planQty ?? 0), 0) * 1000) / 1000, rate: Number(mine.find((i) => Number(i.rate) > 0)?.rate) || ord?.rate || Number(a.rate) || 0 };
+    });
+    // the weighbridge net weight is what really went: the difference to the loaded qty is put on the last order
+    if (net != null && out.length) { const diff = net / 1000 - out.reduce((t, l) => t + l.qty, 0); out[out.length - 1].qty = Math.max(0, Math.round((out[out.length - 1].qty + diff) * 1000) / 1000); }
+    return out.map((l) => ({ ...l, qty: String(l.qty), rate: String(l.rate || '') }));
+  });
+  const setLine = (i, k, v) => setLines((l) => l.map((x, n) => (n === i ? { ...x, [k]: v } : x)));
   const [verified, setVerified] = useState(a.docVerify ? a.docVerify.verified || 'Yes' : ''); // '' | 'Yes' | 'No'
   const [verificationRemark, setVerificationRemark] = useState(a.docVerify?.remark || '');
   const [f, setF] = useState(old ? {
@@ -1039,12 +1096,14 @@ function BillingForm({ a, sub, done, edit }) {
   });
   const n = (k) => Number(f[k]) || 0;
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
-  const basic = n('qty') * n('rate');
+  const linesQty = lines.reduce((t, l) => t + (Number(l.qty) || 0), 0);
+  const basic = multi ? lines.reduce((t, l) => t + (Number(l.qty) || 0) * (Number(l.rate) || 0), 0) : n('qty') * n('rate');
+  const qtyRateOk = multi ? lines.length > 0 && lines.every((l) => Number(l.qty) > 0 && Number(l.rate) > 0) : n('qty') > 0 && n('rate') > 0;
   const freightAmt = exWorks ? 0 : n('freight');
   const taxable = basic + n('gauge') + n('extra') + freightAmt + n('other');
   const gstAmt = (taxable * n('gstPct')) / 100;
   const total = taxable + gstAmt;
-  const ok = f.invoiceNo.trim() && hsn.trim() && f.ewayBill.trim() && n('qty') > 0 && n('rate') > 0 && verified && (verified === 'Yes' || verificationRemark.trim());
+  const ok = f.invoiceNo.trim() && hsn.trim() && f.ewayBill.trim() && qtyRateOk && verified && (verified === 'Yes' || verificationRemark.trim());
 
   return (
     <>
@@ -1058,8 +1117,8 @@ function BillingForm({ a, sub, done, edit }) {
 
       <h4>Invoice Value</h4>
       <div className="form-grid">
-        <Field label="Final billing quantity *" hint="From the verified final weighment"><input type="number" step="0.001" value={f.qty} onChange={set('qty')} /></Field>
-        <Field label="Applicable order rate (₹/MT) *"><input type="number" value={f.rate} onChange={set('rate')} /></Field>
+        {!multi && <Field label="Final billing quantity *" hint="From the verified final weighment"><input type="number" step="0.001" value={f.qty} onChange={set('qty')} /></Field>}
+        {!multi && <Field label="Applicable order rate (₹/MT) *"><input type="number" value={f.rate} onChange={set('rate')} /></Field>}
         <Field label="Gauge / size difference (₹)"><input type="number" value={f.gauge} onChange={set('gauge')} placeholder="0" /></Field>
         <Field label="Additional charges (₹)"><input type="number" value={f.extra} onChange={set('extra')} placeholder="0" /></Field>
         <Field label="Freight / transport charges (₹)" hint={exWorks ? 'Ex-Works – freight is paid by the party, not added to invoice' : 'FOR – freight is added to invoice'}>
@@ -1068,6 +1127,26 @@ function BillingForm({ a, sub, done, edit }) {
         <Field label="Other approved adjustments (₹)"><input type="number" value={f.other} onChange={set('other')} placeholder="0" /></Field>
       </div>
 
+      {multi && (
+        <>
+          <p className="muted" style={{ margin: '0 0 6px' }}>This truck took material of {lines.length} orders – one invoice line per order, each at the rate of its order. Total qty should match the final weighment{net != null ? ' (' + (net / 1000).toFixed(3) + ')' : ''}.</p>
+          <table className="tbl mini">
+            <thead><tr><th>Order</th><th>Material</th><th>Qty *</th><th>Rate (₹/MT) *</th><th>Amount</th></tr></thead>
+            <tbody>
+              {lines.map((l, i) => (
+                <tr key={l.orderRef}>
+                  <td><b>{l.orderRef}</b></td>
+                  <td>{linesFor(a, l.orderRef).map((x) => [x.desc, x.size, x.grade].filter(Boolean).join(' ')).join(', ')}</td>
+                  <td><input type="number" step="0.001" value={l.qty} onChange={(e) => setLine(i, 'qty', e.target.value)} style={{ width: 100 }} /></td>
+                  <td><input type="number" value={l.rate} onChange={(e) => setLine(i, 'rate', e.target.value)} style={{ width: 100 }} /></td>
+                  <td>{inr((Number(l.qty) || 0) * (Number(l.rate) || 0))}</td>
+                </tr>
+              ))}
+              <tr><td colSpan={2}><b>Total</b></td><td><b>{Math.round(linesQty * 1000) / 1000}</b></td><td /><td><b>{inr(basic)}</b></td></tr>
+            </tbody>
+          </table>
+        </>
+      )}
       <table className="tbl mini amt">
         <tbody>
           <tr><td>Basic value ({f.qty || 0} × ₹ {Number(f.rate || 0).toLocaleString('en-IN')})</td><td>{inr(basic)}</td></tr>
@@ -1106,7 +1185,8 @@ function BillingForm({ a, sub, done, edit }) {
       <button className="btn primary" disabled={!ok} onClick={() => {
         const time = nowISO();
         const billing = {
-          qty: n('qty'), rate: n('rate'), basic, gauge: n('gauge'), extra: n('extra'), freight: freightAmt, terms: termsOf(a), other: n('other'),
+          qty: multi ? Math.round(linesQty * 1000) / 1000 : n('qty'), rate: multi ? (linesQty ? Math.round((basic / linesQty) * 100) / 100 : 0) : n('rate'), basic, gauge: n('gauge'),
+          ...(multi ? { lines: lines.map((l) => ({ orderRef: l.orderRef, qty: Number(l.qty) || 0, rate: Number(l.rate) || 0, basic: (Number(l.qty) || 0) * (Number(l.rate) || 0) })) } : {}), extra: n('extra'), freight: freightAmt, terms: termsOf(a), other: n('other'),
           taxable, gstPct: n('gstPct'), gstAmt, total,
           invoiceNo: f.invoiceNo.trim(), hsn: hsn.trim(), ewayBill: f.ewayBill.trim(), remark: f.remark.trim(),
           time: old?.time || time, by: old?.by || who, ...(old ? { editedBy: who, editedAt: time } : {}),
@@ -1116,10 +1196,18 @@ function BillingForm({ a, sub, done, edit }) {
           ...(a.docVerify ? { editedBy: who, editedAt: time } : {}),
         };
         // the rate typed here is the rate of this truck's advice and of its (single-product) order – every page then shows the same rate
-        const newRate = n('rate');
-        updateAdvice(a.id, { ...(edit ? {} : { stage: 'GATEPASS' }), billing, docVerify, rate: newRate });
-        const ord = orderInfo(state.orders, state.advices, a)?.o;
-        if (ord && ord.items.length === 1 && Number(ord.items[0].rate) !== newRate) updateOrder(ord.id, { items: [{ ...ord.items[0], rate: newRate }] });
+        const newRate = multi ? Number(lines[0]?.rate) || 0 : n('rate');
+        const rateOfRef = (ref) => Number(lines.find((l) => l.orderRef === ref)?.rate) || newRate;
+        updateAdvice(a.id, {
+          ...(edit ? {} : { stage: 'GATEPASS' }), billing, docVerify, rate: newRate,
+          ...(multi ? { items: a.items.map((i) => ({ ...i, rate: rateOfRef(i.orderRef || a.orderRef) })) } : {}),
+        });
+        // the rate typed here is also the rate of each (single-product) order of this truck
+        (multi ? refsOf(a) : [a.orderRef]).forEach((ref) => {
+          const ord = orderInfo(state.orders, state.advices, { type: a.type, orderRef: ref })?.o;
+          const rt = multi ? rateOfRef(ref) : newRate;
+          if (ord && ord.items.length === 1 && Number(ord.items[0].rate) !== rt) updateOrder(ord.id, { items: [{ ...ord.items[0], rate: rt }] });
+        });
         done();
       }}>
         {edit ? 'Save Changes' : 'Save Invoice'}
@@ -1134,7 +1222,7 @@ function BillingHistory({ a }) {
     <History
       rec={a.billing} notDone="Invoice and document verification are not complete yet." title="Invoice & Document Verification History"
       rows={(b) => [
-        ['Qty × Rate', `${b.qty} × ${inr(b.rate)}`],
+        ...(b.lines?.length ? b.lines.map((l) => [`${l.orderRef} – Qty × Rate`, `${l.qty} × ${inr(l.rate)} = ${inr(l.basic)}`]) : [['Qty × Rate', `${b.qty} × ${inr(b.rate)}`]]),
         ['Basic Value', inr(b.basic)],
         ['Taxable Value', inr(b.taxable)],
         [`GST (${b.gstPct}%)`, inr(b.gstAmt)],
@@ -1371,7 +1459,7 @@ function AccountsForm({ a, sub, done, edit }) {
   const old = a.accounts || {};
   const saved = !!a.accounts;
   const [f, setF] = useState({
-    billNo: old.billNo ?? a.gateIn?.invoiceNo ?? '', billDate: old.billDate || '', amount: old.amount ?? '', billPhoto: old.billPhoto || a.gateIn?.invoicePhoto || '',
+    billNo: old.billNo ?? a.gateIn?.invoiceNo ?? '', billDate: old.billDate || '', amount: old.amount ?? (a.billAmount > 0 ? a.billAmount : ''), billPhoto: old.billPhoto || a.gateIn?.invoicePhoto || '',
     status: old.status === 'Paid' ? 'Paid' : 'Pending', payDate: old.payDate || '', mode: old.mode || PAY_MODES[0], ref: old.ref || '', remark: old.remark || '',
   });
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }));

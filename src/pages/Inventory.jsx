@@ -1,8 +1,8 @@
 import PartyCard from '../components/PartyCard.jsx';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Ico from '../components/Icon.jsx';
 import { useStore } from '../store.jsx';
-import { actOf, labelsFor, lineIsItem, minText, orderInfo, pendingFrom, sourcesFor, stepTat, tatRuleFor, tatStatusText, termsText } from '../data.js';
+import { actOf, isMulti, labelsFor, lineIsItem, minText, orderInfo, orderRefText, pendingFrom, sourcesFor, stepTat, tatRuleFor, tatStatusText, termsText } from '../data.js';
 import { PrintSlipButton } from '../components/PrintSlipButton.jsx';
 import { AdviceSummary, Badge, Empty, Field, Modal, OrderBox, PageHead, biltyOf, biltyPending, fmtDT, materialNames, materialSizes, plannedTotal, rateOfAdvice, rateText, statusText } from '../components/ui.jsx';
 import { ExportButtons } from '../components/DataIO.jsx';
@@ -64,7 +64,7 @@ export function InventoryPage({ sub }) {
             <ExportButtons
               title={`${sub === 'sales' ? 'Sales' : 'Purchase'} ${L.advice}`} filename={`${sub}-advices`} rows={rows}
               columns={[
-                ['Advice', (a) => a.no], ['Date', (a) => fmtDT(a.date)], [L.party, (a) => a.party], ['Order Ref', (a) => a.orderRef], ['Material', materialNames], ['Size', materialSizes], ['Rate (₹/MT)', (a) => rateText(rateOfAdvice(a, state))],
+                ['Advice', (a) => a.no], ['Date', (a) => fmtDT(a.date)], [L.party, (a) => a.party], ['Order Ref', (a) => orderRefText(a)], ['Material', materialNames], ['Size', materialSizes], ['Rate (₹/MT)', (a) => rateText(rateOfAdvice(a, state))],
                 ['Plan Qty', plannedTotal], ['Truck', (a) => a.transport.vehicle], ['Transporter', (a) => a.transport.name],
                 ...(sub === 'purchase' ? [['Bilty / LR', (a) => biltyOf(a) || biltyPending(a)]] : []), ['Status', statusText],
               ]}
@@ -88,7 +88,7 @@ export function InventoryPage({ sub }) {
                   <td>{fmtDT(a.arrival.time)}<div className="muted">{a.arrival.by}</div></td>
                   <td><span className="truck sm">{a.transport.vehicle}</span></td>
                   <td>{a.party || '—'}</td><td>{a.transport.name}</td>
-                  <td>{a.orderRef || '—'}</td>
+                  <td>{orderRefText(a) || '—'}</td>
                   {sub === 'purchase' && <td>{a.arrival.biltyNo || '—'}</td>}
                   {sub === 'purchase' && <td className="clip">{materialNames(a) || '—'}</td>}
                   <td>{rateText(rateOfAdvice(a, state))}</td>
@@ -292,11 +292,38 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
   // qty of that product on the order this advice is for
   const orderedOf = () => (pickedOrder || source)?.total || 0; // the qty on the order (the order has just the product and its qty)
   // advice for an arrived vehicle: pick the order here – it fills the party (and, for Sales, the items to load)
-  const allOrderSources = finish ? pendingFrom(sub, state.orders || [], state.advices) : [];
+  const forOrders = finish || (!!advice && isMulti(advice)); // the order(s) are picked on this form
+  const advicesExcl = advice ? state.advices.filter((x) => x.id !== advice.id) : state.advices; // what is left on an order, not counting this truck itself
+  const allOrderSources = forOrders ? pendingFrom(sub, state.orders || [], advicesExcl) : [];
   // the party is already known from Vehicle Arrival: list only that party's open orders (all of them when it has none)
-  const arrivedParty = finish ? advice?.party : '';
+  const arrivedParty = forOrders ? advice?.party : '';
   const partyOrders = arrivedParty ? allOrderSources.filter((x) => sameParty(x.party, arrivedParty)) : [];
   const orderSources = partyOrders.length ? partyOrders : allOrderSources;
+  // A party with SEVERAL open orders: this one truck can take material of each of them – every item line gets its own order (oldest first)
+  const multiMode = forOrders && partyOrders.length > 1;
+  const orderQ = [...partyOrders].sort((x, y) => String(x.o.date || '').localeCompare(String(y.o.date || '')));
+  const round3 = (n) => Math.round(n * 1000) / 1000;
+  const usedOn = (ref, items = f.items) => items.filter((i) => i.orderRef === ref).reduce((t, i) => t + (Number(i.planQty) || 0), 0);
+  const overOf = (it) => { const o = orderQ.find((x) => x.ref === it.orderRef); return o ? round3(usedOn(o.ref) - o.left) : 0; };
+  const rateOfSrc = (src) => Number(src?.o.items?.find((i) => Number(i.rate) > 0)?.rate) || Number(src?.o.po?.rate) || 0;
+  useEffect(() => {
+    if (!multiMode || !f.items.some((i) => !orderQ.some((o) => o.ref === i.orderRef))) return;
+    const first = (orderQ.find((o) => o.left > 0) || orderQ[0]).ref;
+    setF((s) => ({ ...s, items: s.items.map((i) => (orderQ.some((o) => o.ref === i.orderRef) ? i : { ...i, orderRef: first })) }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [multiMode, f.items.length]);
+  // the qty above an order's pending moves to the next order that still has something pending
+  const splitRow = (i) => setF((s) => {
+    const it = s.items[i]; const src = orderQ.find((o) => o.ref === it.orderRef);
+    if (!src) return s;
+    const over = round3(usedOn(src.ref, s.items) - src.left);
+    const next = orderQ.find((o) => o.ref !== src.ref && round3(o.left - usedOn(o.ref, s.items)) > 0);
+    if (over <= 0 || !next) return s;
+    const move = Math.min(over, Number(it.planQty) || 0);
+    const items = s.items.map((x, n) => (n === i ? { ...x, planQty: String(round3((Number(x.planQty) || 0) - move)) } : x));
+    items.splice(i + 1, 0, { ...it, planQty: String(move), orderRef: next.ref, reqQty: '' });
+    return { ...s, items };
+  });
   const pickedOrder = orderSources.find((x) => x.ref === f.orderRef);
   const pickOrderRef = (ref) => setF((s) => {
     const src = orderSources.find((x) => x.ref === ref);
@@ -312,7 +339,7 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
     if (!buy) return { ...s, party: name };
     return { ...s, party: name, vendorInfo: v ? { contact: v.contactName || '', mobile: v.mobile || '', email: v.email || '', address: v.address || '', gst: v.gst || '' } : s.vendorInfo };
   });
-  const valid = f.party && (!source || f.orderRef) && f.items.every((i) => i.desc && i.planQty && (buy || i.grade)) && (!late || lateReason.trim()); // Sales: the Type is needed so the stock of the right type goes down
+  const valid = f.party && (!source || f.orderRef) && (!multiMode || f.items.every((i) => i.orderRef)) && f.items.every((i) => i.desc && i.planQty && (buy || i.grade)) && (!late || lateReason.trim()); // Sales: the Type is needed so the stock of the right type goes down
 
   const save = () => {
     const data = {
@@ -321,6 +348,18 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
       freight: weBear ? Number(f.freight) || 0 : 0,
       items: f.items.map((i) => ({ ...i, reqQty: Number(i.reqQty) || 0, planQty: Number(i.planQty) || 0, ...(i.rate !== undefined ? { rate: Number(i.rate) || 0 } : {}) })),
     };
+    if (multiMode) {
+      // every line carries its order and that order's rate; the advice's own order ref / rate are those of the first line
+      const distinct = [...new Set(data.items.map((i) => i.orderRef).filter(Boolean))];
+      data.items = data.items.map((i) => {
+        const rate = rateOfSrc(orderQ.find((o) => o.ref === i.orderRef)) || Number(i.rate) || 0;
+        const { orderRef, ...rest } = i;
+        return { ...rest, ...(distinct.length > 1 ? { orderRef } : {}), ...(rate ? { rate } : {}) };
+      });
+      data.orderRef = distinct[0] || data.orderRef;
+      data.rate = Number(data.items[0]?.rate) || data.rate;
+      data.reqQty = round3(distinct.reduce((t, ref) => t + (Number(orderQ.find((o) => o.ref === ref)?.left) || 0), 0));
+    }
     if (advice && finish) {
       updateAdvice(advice.id, { ...data, adviceDone: true, adviceBy: user.name, adviceTime: new Date().toISOString(), ...(late ? { adviceLate: { reason: lateReason.trim(), lateMin: tat.lateMin } } : {}) });
       return onClose();
@@ -358,10 +397,10 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
       {f.transport.name && (
         <>
           <h4>Transporter Details</h4>
-          <PartyCard name={f.transport.name} type="Transport" style={{ marginBottom: 12 }} />
+          <PartyCard name={f.transport.name} type="Transport" style={{ marginBottom: 12 }} editable />
         </>
       )}
-      {finish && (
+      {finish && !multiMode && (
         <div className="form-grid">
           {orderSources.length === 1 && f.orderRef === orderSources[0].ref
             // the party has just one open order and it is already picked: nothing to choose, so no dropdown
@@ -376,8 +415,29 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
             )}
         </div>
       )}
-      {finish && f.orderRef && <OrderBox info={orderInfo(state.orders, state.advices, { type: sub, orderRef: f.orderRef })} />}
-      {finish && pickedOrder && (
+      {multiMode && (
+        <>
+          <h4>Open orders of {arrivedParty}</h4>
+          <p className="muted" style={{ margin: '0 0 6px' }}>This party has {orderQ.length} orders pending. One truck can take material of each: pick the order of every line below (the oldest order first). Qty above an order's pending can be moved to the next order.</p>
+          <table className="tbl mini">
+            <thead><tr><th>Order</th><th>Date</th><th>Rate (₹/MT)</th><th>Ordered</th><th>Pending</th><th>On this truck</th><th>After this truck</th></tr></thead>
+            <tbody>
+              {orderQ.map((o) => {
+                const here = round3(usedOn(o.ref)); const after = round3(o.left - here);
+                return (
+                  <tr key={o.ref}>
+                    <td><b>{o.ref}</b></td><td>{fmtDate(o.o.date)}</td><td>{rateOfSrc(o) ? rateOfSrc(o).toLocaleString('en-IN') : '—'}</td>
+                    <td>{o.total}</td><td><b>{o.left}</b></td><td>{here || '—'}</td><td className={after < 0 ? 'tone-red' : ''}><b>{after}</b>{after < 0 && ' – more than pending'}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {[...new Set(f.items.map((i) => i.orderRef).filter(Boolean))].map((ref) => <OrderBox key={ref} info={orderInfo(state.orders, state.advices, { type: sub, orderRef: ref })} />)}
+        </>
+      )}
+      {finish && !multiMode && f.orderRef && <OrderBox info={orderInfo(state.orders, state.advices, { type: sub, orderRef: f.orderRef })} />}
+      {finish && !multiMode && pickedOrder && (
         <>
           <h4>Order Items</h4>
           <div className="grid2">
@@ -397,7 +457,7 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
         {finish && arrivedParty && sameParty(f.party, arrivedParty)
           ? <Field label={`${L.party} / Party Name`} hint="Taken from Vehicle Arrival"><input value={f.party} readOnly /></Field>
           : I(`${L.party} / Party Name *`, f.party, pickVendor, { options: vendorList.map((v) => v.name) })}
-        <PartyCard name={f.party} type={buy ? 'Purchase' : 'Sales'} />
+        <PartyCard name={f.party} type={buy ? 'Purchase' : 'Sales'} editable />
       </div>
 
       <h4>2. Freight</h4>
@@ -411,10 +471,17 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
 
       <h4>3. Item-wise {act} Details</h4>
       <table className="tbl mini">
-        <thead><tr><th>Product *</th>{!buy && <th>Type *</th>}{!buy && <th>Qty</th>}<th>Planned *</th>{buy && <th>Thickness</th>}<th /></tr></thead>
+        <thead><tr>{multiMode && <th>Order *</th>}<th>Product *</th>{!buy && <th>Type *</th>}{!buy && !multiMode && <th>Qty</th>}<th>Planned *</th>{buy && <th>Thickness</th>}<th /></tr></thead>
         <tbody>
           {f.items.map((it, i) => (
             <tr key={i}>
+              {multiMode && (
+                <td>
+                  <Select value={it.orderRef || ''} onChange={(e) => setItem(i, 'orderRef', e.target.value)}>
+                    {orderQ.map((o) => <option key={o.ref} value={o.ref}>{o.ref} · pending {o.left}</option>)}
+                  </Select>
+                </td>
+              )}
               {buy ? (
                 <td>
                   <Select value={master.find((m) => lineIsItem(it, m))?.id || ''} onChange={(e) => pickItem(i, e.target.value)}>
@@ -438,11 +505,16 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
                       <option value="J/L">J/L</option>
                     </Select>
                   </td>
-                  <td><b>{orderedOf(it) || '—'}</b></td>
+                  {!multiMode && <td><b>{orderedOf(it) || '—'}</b></td>}
                 </>
               )}
               {['planQty'].map((k) => (
-                <td key={k}><input type={k.endsWith('Qty') ? 'number' : 'text'} value={it[k]} onChange={(e) => setItem(i, k, e.target.value)} /></td>
+                <td key={k}>
+                  <input type={k.endsWith('Qty') ? 'number' : 'text'} value={it[k]} onChange={(e) => setItem(i, k, e.target.value)} />
+                  {multiMode && overOf(it) > 0 && orderQ.some((o) => o.ref !== it.orderRef && round3(o.left - usedOn(o.ref)) > 0) && (
+                    <button type="button" className="btn sm" style={{ marginTop: 4 }} onClick={() => splitRow(i)}>Move {Math.min(overOf(it), Number(it.planQty) || 0)} to next order</button>
+                  )}
+                </td>
               ))}
               {buy && (
                 <>
@@ -459,7 +531,7 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
           No {sub === 'sales' ? 'Sales' : 'Purchase'} products yet. Add one in <b>Master → Products ({sub === 'sales' ? 'Sales' : 'Purchase'} tab)</b> – products added under the other tab are not listed here.
         </div>
       )}
-      {!buy && (pickedOrder || source) && (() => {
+      {!buy && !multiMode && (pickedOrder || source) && (() => {
         const ord = pickedOrder || source;
         const here = f.items.reduce((t, i) => t + (Number(i.planQty) || 0), 0);
         const before = Math.round((Number(ord.total || 0) - Number(ord.left || 0)) * 1000) / 1000;

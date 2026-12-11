@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import Ico from '../components/Icon.jsx';
 import { useStore } from '../store.jsx';
-import { INDENT_STATUS, deptNameOf, isRejected, lineIsItem, orderProgress, orderStatus, poProgress, soApproved, termsText, unitOf } from '../data.js';
+import { INDENT_STATUS, deptNameOf, isRejected, lineIsItem, linkedTo, orderProgress, orderStatus, poProgress, soApproved, termsText, unitOf } from '../data.js';
 import { Badge, Empty, Field, Modal, OrderBox, PageHead, Timeline } from '../components/ui.jsx';
 import { useListFilter } from '../components/ListFilter.jsx';
 import Combo from '../components/Combo.jsx';
@@ -763,7 +763,7 @@ const vendorOf = (o) => o.po?.supplier || o.vendor || '';
 function PoDetail({ o, verify, onClose, title }) {
   const { state } = useStore();
   const [remark, setRemark] = useState('');
-  const advices = state.advices.filter((a) => a.type === 'purchase' && o.po?.no && a.orderRef === o.po.no);
+  const advices = state.advices.filter((a) => a.type === 'purchase' && o.po?.no && linkedTo(a, o.po.no));
   return (
     <Modal title={title || `${o.po.no} – Purchase Order`} wide onClose={onClose}
       footer={verify ? <DecisionFooter o={o} remark={remark} onClose={onClose} /> : null}>

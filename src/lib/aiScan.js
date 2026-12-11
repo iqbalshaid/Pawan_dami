@@ -28,10 +28,10 @@ export const aiScanClearKey = () => call({ action: 'clear_key' });
 export const aiReadWeight = async (image, want) => (await call({ action: 'weight', image, want })).value;
 /** Bilty / LR number on a Bilty photo. Returns string | null. */
 export const aiReadBilty = async (image) => (await call({ action: 'bilty', image })).value;
-/** A supplier bill / invoice photo → { invoiceNo ('' when not readable), items: [{ desc, size, thickness, qty }] (empty list when nothing readable) }. */
+/** A supplier bill / invoice photo or PDF → { invoiceNo ('' when not readable), items: [{ desc, size, thickness, qty }] (empty list when nothing readable) }. */
 export const aiReadBill = async (image) => {
   const r = await call({ action: 'bill', image });
-  return { invoiceNo: String(r.invoiceNo || ''), items: r.items || [] };
+  return { invoiceNo: String(r.invoiceNo || ''), items: r.items || [], total: Number(r.total) || 0 };
 };
 
 /**
@@ -49,7 +49,10 @@ export const aiPoTemplate = async (file, sub) => {
  */
 export const aiStockSheet = async (file, kind) => {
   const r = await call({ action: 'stock_sheet', file, kind });
-  return { rows: Array.isArray(r.rows) ? r.rows : [], adjustments: Array.isArray(r.adjustments) ? r.adjustments : [] };
+  return {
+    rows: Array.isArray(r.rows) ? r.rows : [], adjustments: Array.isArray(r.adjustments) ? r.adjustments : [],
+    summary: Array.isArray(r.summary) ? r.summary : [], date: r.date || '',
+  };
 };
 
 

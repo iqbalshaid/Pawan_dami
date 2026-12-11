@@ -1,7 +1,7 @@
 // Tax Invoice of a sales truck as a PDF (A4) – the bill the customer gets with the vehicle.
 // Layout (like a standard Indian tax invoice): title → seller / consignee / buyer + invoice details → goods table with charges and GST
 // → amount in words → HSN / tax summary → tax in words → PAN, declaration, bank details, signature.
-import { orderInfo, lineIsItem, termsOf, unitOf } from '../data.js';
+import { linesFor, orderInfo, orderRefText, lineIsItem, termsOf, unitOf } from '../data.js';
 import { companyOf, interState } from './poPdf.js';
 import { printPdf } from './printPdf.js';
 
@@ -97,8 +97,8 @@ export async function downloadInvoice(a, state) {
   const right = [
     [pair('Invoice No.', b.invoiceNo), pair('Dated', dmy(b.time))],
     [pair('Delivery Note', a.no), pair('Mode/Terms of Payment', order?.paymentTerms)],
-    [pair('Reference No. & Date.', a.orderRef ? `${a.orderRef}${order?.date ? ' dt. ' + dmy(order.date) : ''}` : ''), pair('Other References', b.ewayBill ? `E-Way Bill: ${b.ewayBill}` : '')],
-    [pair("Buyer's Order No.", order?.custRef || a.orderRef), pair('Dated', dmy(order?.date))],
+    [pair('Reference No. & Date.', a.orderRef ? `${orderRefText(a)}${order?.date ? ' dt. ' + dmy(order.date) : ''}` : ''), pair('Other References', b.ewayBill ? `E-Way Bill: ${b.ewayBill}` : '')],
+    [pair("Buyer's Order No.", order?.custRef || orderRefText(a)), pair('Dated', dmy(order?.date))],
     [pair('Dispatch Doc No.', a.dispatch?.gatePassNo), pair('Delivery Note Date', dmy(a.dispatch?.time || b.time))],
     [pair('Dispatched through', a.transport?.name), pair('Destination', a.shipTo || order?.shipTo || '')],
     [pair('Bill of Lading/LR-RR No.', ''), pair('Motor Vehicle No.', a.transport?.vehicle)],
@@ -116,7 +116,13 @@ export async function downloadInvoice(a, state) {
   // ── goods: item, charges, GST ──
   const qty = Number(b.qty) || 0;
   const desc = a.items.map((i) => t(`${i.desc} ${i.size || ''}`.trim())).filter(Boolean);
-  const rows = [[
+  const lineRows = (b.lines || []).map((l, i) => [
+    { content: String(i + 1), styles: { halign: 'center' } },
+    { content: t(linesFor(a, l.orderRef).map((x) => `${x.desc} ${x.size || ''}`.trim()).join('\n') || 'Goods'), styles: { fontStyle: 'bold' } },
+    hsn, { content: `${Number(l.qty).toFixed(3)} ${unit}`, styles: { halign: 'right', fontStyle: 'bold' } },
+    { content: money(l.rate), styles: { halign: 'right' } }, unit, { content: money(l.basic), styles: { halign: 'right' } },
+  ]);
+  const rows = lineRows.length ? lineRows : [[
     { content: '1', styles: { halign: 'center' } },
     { content: `${desc[0] || 'Goods'}${desc.length > 1 ? '\n' + desc.slice(1).join('\n') : ''}`, styles: { fontStyle: 'bold' } },
     hsn, { content: `${qty.toFixed(3)} ${unit}`, styles: { halign: 'right', fontStyle: 'bold' } },
