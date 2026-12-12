@@ -84,6 +84,8 @@ input[type=checkbox] { width: auto; }
 .badge { display: inline-block; padding: 2px 9px; border-radius: 99px; font-size: 12px; font-weight: 600; white-space: nowrap; }
 .badge.gray { background: #e8edf3; color: var(--gray); } .badge.blue { background: #dbeafe; color: var(--blue); }
 .badge.amber { background: #fef3c7; color: var(--amber); } .badge.purple { background: #ede9fe; color: var(--purple); }
+.badge.special { background: #db2777; color: #fff; font-weight: 700; margin-left: 6px; white-space: nowrap; }
+.badge.advance { background: #0f766e; color: #fff; font-weight: 700; margin-left: 6px; white-space: nowrap; }
 .badge.indigo { background: #e0e7ff; color: var(--indigo); }
 .badge.teal { background: #ccfbf1; color: var(--teal); } .badge.green { background: #dcfce7; color: var(--green); }
 .truck { background: #fde68a; border: 2px solid #111; border-radius: 5px; padding: 2px 10px; font-weight: 800; letter-spacing: .06em; color: #111; font-size: 16px; }
@@ -999,3 +1001,5 @@ input:focus, select:focus, textarea:focus { outline: 3px solid rgba(29, 78, 216,
 .list-filter > input[placeholder] { flex: 1 1 220px; min-width: 180px; }
 .list-filter .lf-date, .so-filters .lf-date { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--muted, #667085); }
 .list-filter .lf-date input, .so-filters .lf-date input { min-width: 140px; flex: 0 0 auto; }
+.special-chk { display: flex; align-items: center; gap: 8px; height: 38px; cursor: pointer; } .special-chk input { width: 18px; height: 18px; }
+.so-filters { flex-wrap: wrap; align-items: flex-end; gap: 10px; } .so-filters > input[placeholder] { flex: 1 1 220px; min-width: 180px; }

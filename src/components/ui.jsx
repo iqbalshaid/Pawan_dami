@@ -181,6 +181,11 @@ export const rateOfAdvice = (a, state) =>
   Number(a.rate) || Number(a.items.find((i) => Number(i.rate) > 0)?.rate) || Number(orderInfo(state.orders, state.advices, a)?.rate) || 0;
 export const rateText = (r) => (Number(r) > 0 ? Number(r).toLocaleString('en-IN') : '—');
 
+/** Pink "★ Special Party" marker – shown next to the party name wherever it appears. */
+export const SpecialTag = ({ on, remark }) => (on ? <span className="badge special" title={remark || 'Special party'}>★ Special Party</span> : null);
+/** Teal "Advance Payment" marker. */
+export const AdvanceTag = ({ on }) => (on ? <span className="badge advance">Advance Payment</span> : null);
+
 /** The order of a truck / order record: ordered, dispatched (Sales) or received (Purchase) so far, still pending and the rate. */
 export function OrderBox({ info, showRate = true }) {
   const { state } = useStore();
@@ -192,7 +197,7 @@ export function OrderBox({ info, showRate = true }) {
     <div className="order-box">
       <h4>Order Details</h4>
       <div className="alert info" style={{ marginBottom: 8 }}>
-        <b>{info.party}</b> ordered <b>{info.ordered} {unit}</b> on <b>{fmtDate(info.date)}</b> ({info.ref}) – <b>{info.done} {unit}</b> {verb} so far, <b>{info.pending} {unit}</b> pending.
+        <b>{info.party}</b><SpecialTag on={info.special} remark={info.specialRemark} /><AdvanceTag on={info.advance} /> ordered <b>{info.ordered} {unit}</b> on <b>{fmtDate(info.date)}</b> ({info.ref}) – <b>{info.done} {unit}</b> {verb} so far, <b>{info.pending} {unit}</b> pending.
       </div>
       <div className="grid2">
         <Row k={buy ? 'PO No.' : 'Sales Order'} v={info.ref} />
@@ -200,15 +205,18 @@ export function OrderBox({ info, showRate = true }) {
         <Row k="Ordered Qty" v={`${info.ordered} ${unit}`} />
         <Row k={buy ? 'Received so far' : 'Dispatched so far'} v={`${info.done} ${unit}`} />
         <Row k="Pending Qty" v={`${info.pending} ${unit}`} />
+        {!buy && <Row k="Payment Terms" v={info.payText} />}
+        {buy && info.advance && <Row k="Payment Terms" v={info.payText || 'Advance Payment'} />}
+        {info.special && <Row k="Special Party" v={`Yes${info.specialRemark ? ' – ' + info.specialRemark : ''}`} />}
         {showRate && <Row k="Rate (₹/MT)" v={info.rate > 0 ? rateText(info.rate) : ''} />}
       </div>
       <h4>{buy ? 'Received' : 'Dispatched'} date-wise</h4>
       {info.lines.length === 0 ? <div className="muted">Nothing {verb} yet – the whole {info.ordered} {unit} is pending.</div> : (
         <table className="tbl mini">
-          <thead><tr><th>Date</th><th>Advice</th><th>Truck</th><th>{buy ? 'Received' : 'Dispatched'}</th><th>Pending after</th></tr></thead>
+          <thead><tr><th>Date</th><th>Advice</th><th>Truck</th>{!buy && <th>Type</th>}<th>{buy ? 'Received' : 'Dispatched'}</th><th>Pending after</th></tr></thead>
           <tbody>
-            {info.lines.map((l, i) => <tr key={i}><td>{fmtDate(l.date)}</td><td>{l.no}</td><td>{l.vehicle || '—'}</td><td><b>{l.qty} {unit}</b></td><td>{l.pendingAfter} {unit}</td></tr>)}
-            <tr><td colSpan={3}><b>Total</b></td><td><b>{info.done} {unit}</b></td><td><b>{info.pending} {unit}</b></td></tr>
+            {info.lines.map((l, i) => <tr key={i}><td>{fmtDate(l.date)}</td><td>{l.no}</td><td>{l.vehicle || '—'}</td>{!buy && <td>{l.type || '—'}</td>}<td><b>{l.qty} {unit}</b></td><td>{l.pendingAfter} {unit}</td></tr>)}
+            <tr><td colSpan={buy ? 3 : 4}><b>Total</b></td><td><b>{info.done} {unit}</b></td><td><b>{info.pending} {unit}</b></td></tr>
           </tbody>
         </table>
       )}
@@ -225,7 +233,14 @@ export function AdviceSummary({ a, compact, hideItems, minimal, rate, orderBox, 
   const u = (i) => unitOf(state.items, i);
   const tu = commonUnit(state.items, a.items); // unit for totals when every item shares one
   const advRate = rate ? rateOfAdvice(a, state) : 0;
-  const infos = orderBox ? orderInfos(state.orders, state.advices, a) : [];
+  const allInfos = orderInfos(state.orders, state.advices, a);
+  const infos = orderBox ? allInfos : [];
+  // payment terms / special party: from the order(s) when this page has them, else what the advice saved
+  const special = allInfos.some((x) => x.special) || !!a.special;
+  const specialRemark = allInfos.find((x) => x.special)?.specialRemark || a.specialRemark || '';
+  const payList = allInfos.length ? [...new Set(allInfos.map((x) => (x.sub === 'purchase' ? (x.advance ? x.payText || 'Advance Payment' : '') : x.payText)).filter(Boolean))] : (a.payTerms ? [a.payTerms] : []);
+  const payText = payList.join(' / ');
+  const advance = allInfos.some((x) => x.advance) || /advance/i.test(a.payTerms || '');
   const multi = isMulti(a); // one truck, several orders of the party – every line has its own order and rate
   const rateShown = multi ? [...new Set(a.items.map((i) => Number(i.rate)).filter((x) => x > 0))].map((x) => rateText(x)).join(' / ') : advRate ? rateText(advRate) : '';
   return (
@@ -238,12 +253,14 @@ export function AdviceSummary({ a, compact, hideItems, minimal, rate, orderBox, 
         <div className="truck">{a.transport.vehicle || '—'}</div>
         <Badge a={a} />
       </div>
+      {(special || advance) && <div style={{ margin: '6px 0' }}><SpecialTag on={special} remark={specialRemark} /><AdvanceTag on={advance} />{special && specialRemark && <span className="muted"> {specialRemark}</span>}</div>}
 
-      {minimal ? <div className="grid2"><Row k={L.party} v={a.party} /><Row k="Order Ref" v={orderRefText(a)} />{rate && <Row k="Rate (₹/MT)" v={rateShown} />}{rate && a.billAmount > 0 && <Row k="Bill Amount (₹)" v={Number(a.billAmount).toLocaleString('en-IN')} />}</div> : <div className="grid2">
+      {minimal ? <div className="grid2"><Row k={L.party} v={a.party} /><Row k="Order Ref" v={orderRefText(a)} />{rate && <Row k="Rate (₹/MT)" v={rateShown} />}{rate && a.billAmount > 0 && <Row k="Bill Amount (₹)" v={Number(a.billAmount).toLocaleString('en-IN')} />}{payText && <Row k="Payment Terms" v={payText} />}</div> : <div className="grid2">
         <Row k={L.party} v={a.party} />
         <Row k="Order Ref" v={orderRefText(a)} />
         <Row k="Transporter" v={a.transport.name} />
         <Row k="Bilty / LR" v={a.gateIn?.biltyNo || (a.gateIn?.biltyPhoto ? 'Photo uploaded at Gate-In' : 'Recorded at Gate-In')} />
+        {payText && <Row k="Payment Terms" v={payText} />}
         {rate && <Row k="Rate (₹/MT)" v={rateShown} />}
         {rate && a.billAmount > 0 && <Row k="Bill Amount (₹)" v={Number(a.billAmount).toLocaleString('en-IN')} />}
         <Row k="Required Qty" v={a.reqQty ? `${a.reqQty} ${tu}`.trim() : ''} />

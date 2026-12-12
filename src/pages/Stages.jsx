@@ -9,7 +9,7 @@ import PartyCard from '../components/PartyCard.jsx';
 import Combo from '../components/Combo.jsx';
 import Tabs from '../components/Tabs.jsx';
 import { useListFilter } from '../components/ListFilter.jsx';
-import { Badge, Empty, Modal, PageHead, fileToDataUrl } from '../components/ui.jsx';
+import { AdvanceTag, Badge, SpecialTag, Empty, Modal, PageHead, fileToDataUrl } from '../components/ui.jsx';
 import { Field, PhotoInput, materialText, kg, loadedTotal, netOf, netText, plannedTotal, wtLabel } from '../components/ui.jsx';
 import History from '../components/History.jsx';
 import { doneBy, fmtDT, fmtDate, inr, nowISO } from '../components/format.js';
@@ -352,6 +352,7 @@ function ArrivalForm({ sub, onClose }) {
       transport: { name: f.transporter.trim(), vehicle: f.vehicle.trim().toUpperCase(), driver: f.driver.trim(), mobile: f.mobile.trim(), ...(v ? { contact: v.contactName || '' } : {}) },
       items: advItems, remarks: { special: '', customer: '', packing: '', handling: '' }, freight: 0, freightTerms: buy ? 'for' : 'ex',
       manual: true, adviceDone: false,
+      payTerms: [...new Set(partyOrders.map((x) => (buy ? (x.advance ? x.payText || 'Advance Payment' : '') : x.payText)).filter(Boolean))].join(' / '), special: partyOrders.some((x) => x.special), specialRemark: partyOrders.find((x) => x.special)?.specialRemark || '',
       arrival: { time: nowISO(), by: user.name, biltyNo: f.biltyNo.trim().toUpperCase(), biltyPhoto: manualBilty ? '' : f.biltyPhoto, billNo: f.billNo.trim(), billPhoto: manualBill ? '' : f.billPhoto },
     });
     onClose();
@@ -364,10 +365,16 @@ function ArrivalForm({ sub, onClose }) {
         <Field label={buy ? 'Vendor *' : 'Party *'} span={2} hint={parties.length ? 'Only parties that still have an order pending (not completely dispatched / received) are listed' : 'No party has a pending order – make the order first (an order that is fully dispatched / received is not listed)'}>
           <Select value={f.party} onChange={(e) => pickParty(e.target.value)}>
             <option value="">— Select party —</option>
-            {parties.map((x) => <option key={x} value={x}>{x}</option>)}
+            {parties.map((x) => <option key={x} value={x}>{x}{orders.some((o) => o.party === x && o.special) ? '  ★ Special Party' : ''}</option>)}
           </Select>
         </Field>
       </div>
+      {partyOrders.length > 0 && (
+        <div className="alert info" style={{ marginBottom: 8 }}>
+          <SpecialTag on={partyOrders.some((x) => x.special)} remark={partyOrders.find((x) => x.special)?.specialRemark} /><AdvanceTag on={partyOrders.some((x) => x.advance)} />
+          {' '}Payment terms: <b>{[...new Set(partyOrders.map((x) => (buy ? (x.advance ? x.payText || 'Advance Payment' : '') : x.payText)).filter(Boolean))].join(' / ') || '—'}</b>
+        </div>
+      )}
       <h4>Transport Details</h4>
       <div className="form-grid">
         <Field label="Transporter Name *"><Combo value={f.transporter} onChange={pickTransporter} options={transporters.map((t) => t.name)} placeholder="Select transporter" /></Field>
@@ -466,7 +473,7 @@ export function ArrivalPage({ sub }) {
                 <tr key={a.id}>
                   <td>{fmtDT(a.arrival.time)}<div className="muted">{a.arrival.by}</div></td>
                   <td><span className="truck sm">{a.transport.vehicle}</span></td>
-                  <td>{a.party || '—'}</td>
+                  <td>{a.party || '—'}<SpecialTag on={a.special} remark={a.specialRemark} /><AdvanceTag on={/advance/i.test(a.payTerms || '')} /></td>
                   <td>{orderRefText(a) || '—'}</td>
                   <td>{a.transport.name}</td><td>{a.transport.driver}</td><td>{a.transport.mobile || '—'}</td>
                   {sub === 'purchase' && <td>{a.arrival.biltyNo || '—'}</td>}
@@ -1719,6 +1726,7 @@ function GatePassForm({ a, sub, done }) {
   const { updateAdvice, state } = useStore();
   const [who, whoField] = useIncharge(sub, 'gatepass');
   const [gatePassNo, setGatePassNo] = useState('');
+  const [photos, setPhotos] = useState([]); // one or more photos of the gate pass / documents
   const generate = () => {
     const seq = String(state.advices.filter((x) => x.dispatch?.gatePassNo).length + 1).padStart(4, '0');
     setGatePassNo(`GP-${new Date().getFullYear()}-${seq}`);
@@ -1737,8 +1745,21 @@ function GatePassForm({ a, sub, done }) {
         </Field>
       </div>
       <GatePassTable a={a} gatePassNo={gatePassNo.trim()} />
+      <h4>Photos (one or more)</h4>
+      {photos.length > 0 && (
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 8 }}>
+          {photos.map((p, i) => (
+            <div key={i} className="photo-prev">
+              <a href={p} target="_blank" rel="noreferrer"><img src={p} alt={'gate pass photo ' + (i + 1)} style={{ maxHeight: 110 }} /></a>
+              <button type="button" className="btn ghost sm" onClick={() => setPhotos(photos.filter((_, x) => x !== i))}>Remove</button>
+            </div>
+          ))}
+        </div>
+      )}
+      <PhotoInput value="" onChange={(v) => v && setPhotos((l) => [...l, v])} />
+      <small className="muted" style={{ display: 'block', margin: '4px 0 10px' }}>{photos.length ? photos.length + ' photo(s) added – add more if needed.' : 'Optional – add the photo(s) of the gate pass / documents.'}</small>
       <button className="btn primary" disabled={!gatePassNo.trim()} onClick={() => {
-        updateAdvice(a.id, { stage: 'CLEARED', dispatch: { gatePassNo: gatePassNo.trim(), time: nowISO(), by: who } });
+        updateAdvice(a.id, { stage: 'CLEARED', dispatch: { gatePassNo: gatePassNo.trim(), time: nowISO(), by: who, ...(photos.length ? { photos } : {}) } });
         done();
       }}>Save Gate Pass</button>
     </>
@@ -1749,7 +1770,7 @@ function GatePassHistory({ a }) {
   return (
     <History
       rec={a.dispatch} notDone="Gate pass is not generated yet." title="Gate Pass History"
-      rows={(d) => [['Gate Pass No.', <b>{d.gatePassNo}</b>], ['Issued', doneBy(d.time, d.by)]]}
+      rows={(d) => [['Gate Pass No.', <b>{d.gatePassNo}</b>], ['Issued', doneBy(d.time, d.by)], ...(d.photos?.length ? [['Photos', <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>{d.photos.map((p, i) => <a key={i} href={p} target="_blank" rel="noreferrer"><img src={p} alt={'photo ' + (i + 1)} style={{ maxHeight: 70 }} /></a>)}</span>]] : [])]}
     >
       <GatePassTable a={a} gatePassNo={a.dispatch?.gatePassNo} />
       <GatePassDownload a={a} />

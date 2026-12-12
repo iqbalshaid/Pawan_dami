@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import Ico from '../components/Icon.jsx';
 import { useStore } from '../store.jsx';
-import { INDENT_STATUS, deptNameOf, isRejected, lineIsItem, linkedTo, orderProgress, orderStatus, poProgress, soApproved, termsText, unitOf } from '../data.js';
-import { Badge, Empty, Field, Modal, OrderBox, PageHead, Timeline } from '../components/ui.jsx';
+import { INDENT_STATUS, deptNameOf, isRejected, lineIsItem, isAdvance, linkedTo, orderProgress, orderStatus, payTermsText, poProgress, soApproved, termsText, unitOf } from '../data.js';
+import { AdvanceTag, Badge, Empty, Field, Modal, OrderBox, PageHead, SpecialTag, Timeline } from '../components/ui.jsx';
 import { useListFilter } from '../components/ListFilter.jsx';
 import Combo from '../components/Combo.jsx';
 import PartyCard from '../components/PartyCard.jsx';
@@ -32,6 +32,7 @@ const qtyOf = (o) => o.items.reduce((s, i) => s + Number(i.qty || 0), 0);
 const itemsText = (o) => o.items.map((i) => `${i.desc} ${i.size}`.trim()).join(', ') || '—';
 // item names and their sizes as two separate columns (same order, so row N of one matches row N of the other)
 const namesText = (o) => o.items.map((i) => i.desc).filter(Boolean).join(', ') || '—';
+const typesText = (o) => o.items.map((i) => i.grade || '—').join(', ') || '—';
 const sizesText = (o) => o.items.map((i) => i.size || '—').join(', ') || '—';
 // rate of each item, one per item (same order as Material / Size)
 const ratesText = (o) => o.items.map((i) => (Number(i.rate) > 0 ? Number(i.rate).toLocaleString('en-IN') : '—')).join(', ') || '—';
@@ -48,6 +49,9 @@ const Row = ({ k, v }) => (
   <div className="kv"><span>{k}</span><b>{v || '—'}</b></div>
 );
 
+// J/L pipes cost this much more per MT than Regular: the rate typed on the order is the Regular rate
+const JL_EXTRA = 500;
+const finalRate = (i) => (Number(i.rate) || 0) + (i.grade === 'J/L' ? JL_EXTRA : 0);
 const emptyLine = { desc: '', size: '', grade: '', qty: '', rate: '' };
 
 // Party suggestions from Master: type 'Purchase' = Suppliers (PO / indent), 'Sales' = Customers (Sales Order).
@@ -58,7 +62,7 @@ const names = (state, type) => (state.vendors || []).filter((v) => v.type === ty
  * `use` ('sales' | 'purchase') = which Master → Products (Sales / Purchase tab) are offered in the "Product" picker; picking one fills
  * name / size / grade exactly (and the price when the row has a rate), so Inventory can count the line.
  */
-function ItemTable({ items, cols, onChange, use, hideAdd, nameOnly, onlyProduct }) {
+function ItemTable({ items, cols, onChange, use, hideAdd, nameOnly, onlyProduct, typeCol }) {
   const { state } = useStore();
   const setItem = (i, k, v) => onChange(items.map((it, x) => (x === i ? { ...it, [k]: v } : it)));
   // onlyProduct = offer just that one product name (Sales Order: MS PIPE)
@@ -80,7 +84,7 @@ function ItemTable({ items, cols, onChange, use, hideAdd, nameOnly, onlyProduct 
   return (
     <>
       <table className="tbl mini">
-        <thead><tr><th>Product *</th>{cols.map(([k, label]) => <th key={k}>{label}</th>)}{use === 'sales' && !nameOnly && <th>Type</th>}<th>Unit</th><th /></tr></thead>
+        <thead><tr><th style={typeCol ? { width: '28%' } : undefined}>Product *</th>{cols.map(([k, label]) => <th key={k} style={typeCol ? { width: '15%' } : undefined}>{label}</th>)}{typeCol && <th style={{ width: '16%' }}>Type *</th>}{typeCol && <th>Final Rate (₹/MT)</th>}{use === 'sales' && !nameOnly && <th>Type</th>}<th>Unit</th><th /></tr></thead>
         <tbody>
           {items.map((it, i) => (
             <tr key={i}>
@@ -104,6 +108,16 @@ function ItemTable({ items, cols, onChange, use, hideAdd, nameOnly, onlyProduct 
                 }
                 return <td key={k}><input type={type || 'text'} value={it[k]} onChange={(e) => setItem(i, k, e.target.value)} /></td>;
               })}
+              {typeCol && (
+                <td>
+                  <Select value={it.grade || ''} onChange={(e) => setItem(i, 'grade', e.target.value)}>
+                    <option value="">— Type —</option>
+                    <option value="Regular">Regular</option>
+                    <option value="J/L">J/L</option>
+                  </Select>
+                </td>
+              )}
+              {typeCol && <td><b>{Number(it.rate) > 0 ? finalRate(it).toLocaleString('en-IN') : '—'}</b>{it.grade === 'J/L' && Number(it.rate) > 0 && <div className="muted">{Number(it.rate).toLocaleString('en-IN')} + {JL_EXTRA}</div>}</td>}
               {use === 'sales' && !nameOnly && <td><b>{it.grade || '—'}</b></td>}
               <td><b>{products.find((m) => lineIsItem(it, m))?.uom || products.find((m) => m.name === it.desc)?.uom || it.uom || '—'}</b></td>
               <td>{items.length > 1 && <button className="icon-btn" onClick={() => onChange(items.filter((_, x) => x !== i))}>✕</button>}</td>
@@ -264,8 +278,8 @@ function SalesVerifyPage() {
           <ExportButtons
             title={`Order Verification – ${tab.label}`} filename={`order-verification-${tab.key}`} rows={rows}
             columns={[
-              ['SO No.', (o) => o.no], ['Date', (o) => fmtDate(o.date)], ['Customer', (o) => o.party], ['Material', namesText], ['Size', sizesText], ['Rate (₹/MT)', ratesText], ['Qty', qtyOf],
-              ['Payment Terms', (o) => o.paymentTerms],
+              ['SO No.', (o) => o.no], ['Date', (o) => fmtDate(o.date)], ['Customer', (o) => o.party], ['Material', namesText], ['Type', typesText], ['Rate (₹/MT)', ratesText], ['Qty', qtyOf],
+              ['Payment Terms', (o) => payTermsText(o)], ['Special Party', (o) => (o.special ? 'Yes' : 'No')],
               ['Created By', (o) => o.by], ['Verified', (o) => (o.verified ? `${o.verified.by} · ${fmtDT(o.verified.time)}` : 'Not yet')],
             ]}
           />
@@ -278,10 +292,11 @@ function SalesVerifyPage() {
           rows={rows} empty="No orders found."
           columns={[
             ['SO No.', noCell],
-            ['Customer', (o) => o.party],
+            ['Customer', (o) => <>{o.party}<SpecialTag on={o.special} remark={o.remarks} /></>],
             ['Material', namesText, 'clip'],
-            ['Size', sizesText, 'clip'],
+            ['Type', typesText, 'clip'],
             ['Rate (₹/MT)', ratesText, 'clip'],
+            ['Payment Terms', (o) => payTermsText(o) || '—'],
             ['Qty', (o) => `${qtyOf(o)}`], ['Dispatched', (o) => orderStatus(o, state.advices).done], ['Pending', (o) => orderStatus(o, state.advices).pending],
             ['Created By', (o) => o.by],
             ['Verified', (o) => (isRejected(o) ? <span className="badge red">Rejected</span> : o.verified ? <span className="badge green">Verified</span> : <span className="badge amber">To verify</span>)],
@@ -312,13 +327,12 @@ function SalesOrderPage() {
   const [q, setQ] = useState('');
   const [fCust, setFCust] = useState('');
   const [fNo, setFNo] = useState('');
-  const [fTr, setFTr] = useState('');
   const [fFrom, setFFrom] = useState('');
   const [fTo, setFTo] = useState('');
   const allSales = state.orders.filter((o) => o.type === 'sales');
   const rows = allSales.filter((o) =>
     (!q || [o.no, o.party, o.custRef, o.salesPerson, itemsText(o)].join(' ').toLowerCase().includes(q.toLowerCase()))
-    && (!fCust || o.party === fCust) && (!fNo || String(o.no) === fNo) && (!fTr || o.freightTerms === fTr)
+    && (!fCust || o.party === fCust) && (!fNo || String(o.no) === fNo)
     && (!fFrom || String(o.date || '').slice(0, 10) >= fFrom) && (!fTo || String(o.date || '').slice(0, 10) <= fTo)
   );
   const sel = view && state.orders.find((o) => o.id === view);
@@ -470,7 +484,6 @@ function SalesOrderPage() {
           <input placeholder="Search by SO number, PO ref, customer, item…" value={q} onChange={(e) => setQ(e.target.value)} />
           <Select value={fCust} onChange={(e) => setFCust(e.target.value)}><option value="">All Customers</option>{custOpts.map((c) => <option key={c} value={c}>{c}</option>)}</Select>
           <Select value={fNo} onChange={(e) => setFNo(e.target.value)}><option value="">All Order Nos</option>{allSales.map((o) => <option key={o.id} value={String(o.no)}>{o.no}</option>)}</Select>
-          <Select value={fTr} onChange={(e) => setFTr(e.target.value)}><option value="">All Transport</option><option value="ex">EX</option><option value="for">FOR</option></Select>
           <label className="lf-date"><span>From</span><input type="date" value={fFrom} onChange={(e) => setFFrom(e.target.value)} /></label>
           <label className="lf-date"><span>To</span><input type="date" value={fTo} onChange={(e) => setFTo(e.target.value)} /></label>
         </div>
@@ -478,10 +491,11 @@ function SalesOrderPage() {
           rows={rows.map((o) => ({ ...o, p: orderProgress(o, state.advices) }))} empty="No Sales Orders found."
           columns={[
             ['SO No.', (o) => <>{noCell(o)}{o.source === 'autorocket' && <span className="src-tag" title="Imported from AutoRocket">AutoRocket{o.enquiryNo ? ` · ${o.enquiryNo}` : ''}</span>}</>],
-            ['Customer', (o) => o.party],
+            ['Customer', (o) => <>{o.party}<SpecialTag on={o.special} remark={o.remarks} /></>],
             ['Material', namesText, 'clip'],
-            ['Size', sizesText, 'clip'],
+            ['Type', typesText, 'clip'],
             ['Rate (₹/MT)', ratesText, 'clip'],
+            ['Payment Terms', (o) => payTermsText(o) || '—'],
             ['Order Qty', (o) => (o.p.openQty ? '—' : `${o.p.ordered}`)],
             ['Advice Qty', (o) => `${o.p.planned}`],
             ['Dispatched', (o) => `${o.p.dispatched}`],
@@ -532,7 +546,7 @@ function SalesOrderView({ o, onClose, approve, hidePay }) {
       <OrderBox info={orderStatus(o, state.advices)} />
       <div className="grid2">
         <Row k="Order Date" v={fmtDate(o.date)} />
-        <Row k="Customer" v={o.party} />
+        <Row k="Customer" v={<>{o.party}<SpecialTag on={o.special} remark={o.remarks} /></>} />
         <Row k="Customer PO / Ref" v={o.custRef} />
         {o.poFile && <Row k="PO File" v={<a href={o.poFile.data} download={o.poFile.name}>{o.poFile.name}</a>} />}
         <Row k="Sales Person" v={o.salesPerson} />
@@ -542,7 +556,8 @@ function SalesOrderView({ o, onClose, approve, hidePay }) {
         <Row k="Ship To / Destination" v={o.shipTo} />
         <Row k="Freight Terms" v={termsText('sales', o.freightTerms)} />
         <Row k="Delivery By" v={fmtDate(o.deliveryDate)} />
-        {!hidePay && <Row k="Payment Terms" v={o.paymentTerms} />}
+        <Row k="Payment Terms" v={payTermsText(o)} />
+        {o.special && <Row k="Special Party" v={<SpecialTag on remark={o.remarks} />} />}
         <Row k="Created By" v={o.by} />
       </div>
       {o.verified && <div className="alert ok">Verified by <b>{o.verified.by}</b> · {fmtDT(o.verified.time)}{o.verified.remark ? ` – “${o.verified.remark}”` : ''}</div>}
@@ -642,14 +657,14 @@ function SalesOrderForm({ onClose, order }) {
     ? {
         date: order.date || today(), party: order.party || '', acName: order.acName || '', custRef: order.custRef || '', salesPerson: order.salesPerson || '',
         billingInfo: { party: '', address: '', gst: '', ...order.billingInfo }, shipTo: order.shipTo || '',
-        items: order.items.map((i) => ({ ...emptyLine, ...i, qty: String(i.qty ?? ''), rate: String(i.rate ?? '') })),
-        freightTerms: order.freightTerms || 'for', deliveryDate: order.deliveryDate || '', paymentTerms: order.paymentTerms || '', remarks: order.remarks || '',
+        items: order.items.map((i) => ({ ...emptyLine, ...i, qty: String(i.qty ?? ''), rate: String(i.baseRate ?? i.rate ?? '') })),
+        freightTerms: order.freightTerms || 'for', deliveryDate: order.deliveryDate || '', paymentTerms: order.paymentTerms || '', payTerms: order.payTerms || '', payDays: String(order.payDays ?? ''), advanceAmt: String(order.advanceAmt ?? (order.payTerms === 'advance' ? String(order.paymentTerms || '').replace(/[^0-9]/g, '') : '')), special: !!order.special, remarks: order.remarks || '',
         poValue: String(order.poValue ?? ''), poFile: order.poFile || null,
       }
     : {
         date: today(), party: '', acName: '', custRef: '', salesPerson: user.name,
         billingInfo: { party: '', address: '', gst: '' }, shipTo: '',
-        items: [newLine()], freightTerms: 'for', deliveryDate: '', paymentTerms: '', remarks: '', poValue: '', poFile: null,
+        items: [newLine()], freightTerms: 'for', deliveryDate: '', paymentTerms: '', payTerms: '', payDays: '', advanceAmt: '', special: false, remarks: '', poValue: '', poFile: null,
       });
   const [addingCust, setAddingCust] = useState(false);
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
@@ -660,13 +675,14 @@ function SalesOrderForm({ onClose, order }) {
     if (!v) return { ...s, party: name };
     return { ...s, party: name, shipTo: s.shipTo || v.address || '', billingInfo: { ...s.billingInfo, gst: s.billingInfo.gst || v.gst || '', address: s.billingInfo.address || v.address || '' } };
   });
-  const valid = f.party && f.date && f.items.every((i) => i.desc && Number(i.qty) > 0 && Number(i.rate) > 0);
+  const valid = f.party && f.date && f.payTerms && (f.payTerms !== 'custom' || Number(f.payDays) > 0) && (f.payTerms !== 'advance' || Number(f.advanceAmt) > 0) && f.items.every((i) => i.desc && i.grade && Number(i.qty) > 0 && Number(i.rate) > 0);
 
   const save = () => {
     const data = {
-      ...f, poValue: Number(f.poValue) || 0,
+      ...f, poValue: Number(f.poValue) || 0, payDays: f.payTerms === 'custom' ? Number(f.payDays) || 0 : '', advanceAmt: f.payTerms === 'advance' ? Number(f.advanceAmt) || 0 : '',
+      paymentTerms: payTermsText({ payTerms: f.payTerms, payDays: f.payDays, advanceAmt: f.advanceAmt, paymentTerms: f.payTerms || !(order && !order.payTerms) ? '' : f.paymentTerms }),
       billingInfo: { ...f.billingInfo, party: f.billingInfo.party || f.party },
-      items: f.items.map((i) => ({ ...i, qty: Number(i.qty) || 0, rate: Number(i.rate) || 0 })),
+      items: f.items.map((i) => ({ ...i, qty: Number(i.qty) || 0, baseRate: Number(i.rate) || 0, rate: finalRate(i) })),
     };
     if (order) updateOrder(order.id, { ...data, editedBy: user.name, editedAt: new Date().toISOString() });
     else createOrder('sales', { ...data, by: user.name, status: 'approved', verified: null }); // no approval step – the owner verifies it afterwards
@@ -704,14 +720,32 @@ function SalesOrderForm({ onClose, order }) {
             <option value="for">{termsText('sales', 'for')}</option>
           </Select>
         </Field>
+        <Field label="Payment Terms *">
+          <Select value={f.payTerms} onChange={(e) => set('payTerms', e.target.value)}>
+            <option value="">{!f.payTerms && f.paymentTerms ? f.paymentTerms + ' (old)' : '— Select —'}</option>
+            <option value="advance">Advance Payment</option>
+            <option value="7">7 Days</option>
+            <option value="15">15 Days</option>
+            <option value="custom">Custom (enter days)</option>
+          </Select>
+        </Field>
+        {f.payTerms === 'custom' && <Field label="Number of days *"><input type="number" min="1" value={f.payDays} onChange={(e) => set('payDays', e.target.value)} placeholder="e.g. 30" /></Field>}
+        {f.payTerms === 'advance' && <Field label="Advance Amount (₹) *"><input type="number" min="1" value={f.advanceAmt} onChange={(e) => set('advanceAmt', e.target.value)} placeholder="e.g. 500000" /></Field>}
+        <Field label="Special Party">
+          <div style={{ display: 'flex', gap: 22 }}>
+            <label className="special-chk"><input type="checkbox" checked={f.special} onChange={() => set('special', true)} /> <b>Yes</b></label>
+            <label className="special-chk"><input type="checkbox" checked={!f.special} onChange={() => set('special', false)} /> <b>No</b></label>
+          </div>
+        </Field>
+        <Field label={f.special ? 'Remark (shown with the special-party mark)' : 'Remark'} span={2}><input value={f.remarks} onChange={(e) => set('remarks', e.target.value)} placeholder="Any note about this order / party" /></Field>
       </div>
 
       <Step n={2} title="Order Items *" right={<button type="button" className="so-add" onClick={() => set('items', [...f.items, newLine()])}><Ico name="add" />Add Item</button>} />
       <ItemTable
-        use="sales" hideAdd nameOnly onlyProduct="mspipe"
+        use="sales" hideAdd nameOnly typeCol onlyProduct="mspipe"
         items={f.items}
         onChange={(v) => set('items', v)}
-        cols={[['qty', 'Qty *', 'number'], ['rate', 'Rate (₹/MT) *', 'number']]}
+        cols={[['qty', 'Qty *', 'number'], ['rate', 'Rate (₹/MT) – Regular *', 'number']]}
       />
 
       {addingCust && <VendorModal type="Sales" vendor={null} onSaved={(d) => pickCustomer(d.name)} onClose={() => setAddingCust(false)} />}
@@ -773,6 +807,7 @@ function PoDetail({ o, verify, onClose, title }) {
       <div className="grid2">
         <Row k="PO No." v={o.po.no} /><Row k="Vendor" v={o.po.supplier} />
         <Row k="Date" v={fmtDate(o.date)} /><Row k="Freight Terms" v={termsText('purchase', o.po.freightTerms)} />
+        <Row k="Payment Terms" v={isAdvance(o) ? payTermsText(o) || 'Advance Payment' : ''} />
         <Row k="Created By" v={o.po.by || o.by} />
         <Row k="Verified" v={o.verified ? `${o.verified.by} · ${fmtDT(o.verified.time)}${o.verified.remark ? ` – ${o.verified.remark}` : ''}` : 'Not yet'} />
       </div>
@@ -808,13 +843,14 @@ function PoDetail({ o, verify, onClose, title }) {
 
 function PurchaseOrderForm({ onClose }) {
   const { state, createOrder, user } = useStore();
-  const [f, setF] = useState({ vendor: '', freightTerms: 'for', items: [{ ...emptyLine }] });
-  const valid = f.vendor.trim() && f.items.every((i) => i.desc && Number(i.qty) > 0 && Number(i.rate) > 0);
+  const [f, setF] = useState({ vendor: '', freightTerms: 'for', advance: false, advanceAmt: '', items: [{ ...emptyLine }] });
+  const valid = f.vendor.trim() && f.items.every((i) => i.desc && Number(i.qty) > 0 && Number(i.rate) > 0) && (!f.advance || Number(f.advanceAmt) > 0);
   const save = () => {
     const items = f.items.map((i) => ({ ...i, qty: Number(i.qty) || 0, rate: Number(i.rate) || 0 }));
     createOrder('purchase', {
       date: today(), dept: 'Purchase', requiredBy: '', priority: 'Normal', purpose: '', by: user.name, items, status: 'approved', verified: null,
       vendor: f.vendor.trim(), freightTerms: f.freightTerms,
+      payTerms: f.advance ? 'advance' : '', advanceAmt: f.advance ? Number(f.advanceAmt) || 0 : '', paymentTerms: f.advance ? payTermsText({ payTerms: 'advance', advanceAmt: f.advanceAmt }) : '',
     });
     onClose();
   };
@@ -829,6 +865,13 @@ function PurchaseOrderForm({ onClose }) {
             <option value="for">{termsText('purchase', 'for')}</option>
           </Select>
         </Field>
+        <Field label="Advance Payment?">
+          <div style={{ display: 'flex', gap: 22 }}>
+            <label className="special-chk"><input type="checkbox" checked={f.advance} onChange={() => setF({ ...f, advance: true })} /> <b>Yes</b></label>
+            <label className="special-chk"><input type="checkbox" checked={!f.advance} onChange={() => setF({ ...f, advance: false, advanceAmt: '' })} /> <b>No</b></label>
+          </div>
+        </Field>
+        {f.advance && <Field label="Advance Amount (₹) *"><input type="number" min="1" value={f.advanceAmt} onChange={(e) => setF({ ...f, advanceAmt: e.target.value })} placeholder="e.g. 500000" /></Field>}
         <PartyCard name={f.vendor} type="Purchase" />
       </div>
       <h4>Material</h4>
@@ -858,7 +901,7 @@ export function PurchaseOrderPage() {
           columns={[
             ['Order No.', noCell],
             ['Vendor', vendorOf],
-            ['Material', namesText, 'clip'], ['Size', sizesText, 'clip'], ['Rate (₹/MT)', ratesText, 'clip'], ['Qty', (o) => `${qtyOf(o)}`], ['Received', (o) => orderStatus(o, state.advices).done], ['Pending', (o) => orderStatus(o, state.advices).pending],
+            ['Material', namesText, 'clip'], ['Size', sizesText, 'clip'], ['Rate (₹/MT)', ratesText, 'clip'], ['Payment Terms', (o) => (isAdvance(o) ? <AdvanceTag on /> : '—')], ['Qty', (o) => `${qtyOf(o)}`], ['Received', (o) => orderStatus(o, state.advices).done], ['Pending', (o) => orderStatus(o, state.advices).pending],
             ['PO No.', (o) => o.po?.no || <span className="muted">Not made</span>],
             ['Verified', (o) => (isRejected(o) ? <span className="badge red">Rejected</span> : o.verified ? <span className="badge green">Verified</span> : <span className="badge amber">To verify</span>)],
             ['', (o) => <ViewBtn onClick={() => setView(o.id)} />, 'acts'],
@@ -880,7 +923,7 @@ function OrderDetail({ o, onClose, verify }) {
       <RejectNote o={o} />
       <OrderBox info={orderStatus(o, state.advices)} />
       <PartyCard name={vendorOf(o)} type="Purchase" style={{ marginBottom: 10 }} />
-      <div className="grid2"><Row k="Date" v={fmtDate(o.date)} /><Row k="Freight Terms" v={termsText('purchase', o.freightTerms)} /><Row k="Created By" v={o.by} /><Row k="PO" v="Not made yet – see Create PO" /></div>
+      <div className="grid2"><Row k="Date" v={fmtDate(o.date)} /><Row k="Freight Terms" v={termsText('purchase', o.freightTerms)} /><Row k="Payment Terms" v={isAdvance(o) ? payTermsText(o) || 'Advance Payment' : ''} /><Row k="Created By" v={o.by} /><Row k="PO" v="Not made yet – see Create PO" /></div>
       <h4>Items</h4>
       <table className="tbl mini">
         <thead><tr><th>Item</th><th>Size</th><th>Unit</th><th>Qty</th><th>Rate (₹/MT)</th></tr></thead>
@@ -916,7 +959,7 @@ function PurchaseVerifyPage() {
           columns={[
             ['Order No.', noCell], ['PO No.', (o) => o.po?.no || <span className="muted">Not made</span>],
             ['Vendor', vendorOf],
-            ['Material', namesText, 'clip'], ['Size', sizesText, 'clip'], ['Rate (₹/MT)', ratesText, 'clip'], ['Qty', (o) => `${qtyOf(o)}`], ['Received', (o) => orderStatus(o, state.advices).done], ['Pending', (o) => orderStatus(o, state.advices).pending],
+            ['Material', namesText, 'clip'], ['Size', sizesText, 'clip'], ['Rate (₹/MT)', ratesText, 'clip'], ['Payment Terms', (o) => (isAdvance(o) ? <AdvanceTag on /> : '—')], ['Qty', (o) => `${qtyOf(o)}`], ['Received', (o) => orderStatus(o, state.advices).done], ['Pending', (o) => orderStatus(o, state.advices).pending],
             ['Created By', (o) => o.po?.by || o.by],
             ['', (o) => (<><ViewBtn onClick={() => setView({ id: o.id, verify: false })} />{' '}{canAct && <ActionBtn onClick={() => setView({ id: o.id, verify: true })} />}</>), 'acts'],
           ]}

@@ -609,6 +609,15 @@ export function pendingFrom(sub, orders, advices) {
  * One Sales Order / Purchase Order with what is ordered, what has gone (Sales: dispatched = Gate-Out done, Purchase: received = GRN done)
  * and what is still pending. `toCome` = ordered minus what advices already cover (an order with nothing left to come is not offered at Vehicle Arrival).
  */
+/** Payment terms of an order as text: Advance Payment / 7 Days / 15 Days / N Days (custom), else the older free text. */
+export const payTermsText = (o) => {
+  const t = o?.payTerms;
+  if (t === 'advance') return Number(o.advanceAmt) > 0 ? `Advance Payment (₹ ${Number(o.advanceAmt).toLocaleString('en-IN')})` : 'Advance Payment';
+  if (t === '7' || t === '15') return t + ' Days';
+  if (t === 'custom' && Number(o.payDays) > 0) return Number(o.payDays) + ' Days';
+  return o?.paymentTerms || '';
+};
+export const isAdvance = (o) => o?.payTerms === 'advance' || /advance/i.test(o?.paymentTerms || '');
 export function orderStatus(o, advices) {
   const sub = o.type;
   const ref = sub === 'purchase' ? (o.po?.no || o.no) : o.no;
@@ -621,13 +630,14 @@ export function orderStatus(o, advices) {
   // date-wise: every truck that has taken / brought material of this order, oldest first, with what was still pending after it
   let left = ordered;
   const lines = linked
-    .map((x) => ({ no: x.no, vehicle: x.transport?.vehicle || '', qty: r3(doneFor(x, ref)), date: sub === 'purchase' ? (x.grn?.time || x.loading?.end) : (x.gateOut?.time || x.billing?.time || x.loading?.end) }))
+    .map((x) => ({ no: x.no, vehicle: x.transport?.vehicle || '', type: [...new Set(linesFor(x, ref).map((i) => i.grade).filter(Boolean))].join(', '), qty: r3(doneFor(x, ref)), date: sub === 'purchase' ? (x.grn?.time || x.loading?.end) : (x.gateOut?.time || x.billing?.time || x.loading?.end) }))
     .filter((x) => x.qty > 0)
     .sort((p, q) => String(p.date || '').localeCompare(String(q.date || '')))
     .map((x) => { left = r3(left - x.qty); return { ...x, pendingAfter: Math.max(0, left) }; });
   return {
     o, ref, sub, lines, party: sub === 'purchase' ? (o.vendor || o.po?.supplier || '') : o.party, date: o.date,
     ordered, planned, done, pending: r3(Math.max(0, ordered - done)), toCome: r3(Math.max(0, ordered - Math.max(planned, done))), rate, trucks: linked.length,
+    payText: payTermsText(o), advance: isAdvance(o), special: !!o.special, specialRemark: o.special ? (o.remarks || '') : '',
   };
 }
 /** The order an advice belongs to (matched by its orderRef), with its status – null when the advice has no order. */

@@ -2,9 +2,9 @@ import PartyCard from '../components/PartyCard.jsx';
 import React, { useEffect, useState } from 'react';
 import Ico from '../components/Icon.jsx';
 import { useStore } from '../store.jsx';
-import { actOf, isMulti, labelsFor, lineIsItem, minText, orderInfo, orderRefText, pendingFrom, sourcesFor, stepTat, tatRuleFor, tatStatusText, termsText } from '../data.js';
+import { actOf, isMulti, labelsFor, lineIsItem, minText, orderInfo, orderInfos, orderRefText, pendingFrom, sourcesFor, stepTat, tatRuleFor, tatStatusText, termsText } from '../data.js';
 import { PrintSlipButton } from '../components/PrintSlipButton.jsx';
-import { AdviceSummary, Badge, Empty, Field, Modal, OrderBox, PageHead, biltyOf, biltyPending, fmtDT, materialNames, materialSizes, plannedTotal, rateOfAdvice, rateText, statusText } from '../components/ui.jsx';
+import { AdvanceTag, AdviceSummary, Badge, SpecialTag, Empty, Field, Modal, OrderBox, PageHead, biltyOf, biltyPending, fmtDT, materialNames, materialSizes, plannedTotal, rateOfAdvice, rateText, statusText } from '../components/ui.jsx';
 import { ExportButtons } from '../components/DataIO.jsx';
 import ModalFooter from '../components/ModalFooter.jsx';
 import Tabs from '../components/Tabs.jsx';
@@ -87,7 +87,7 @@ export function InventoryPage({ sub }) {
                   <td className="acts"><button className="btn primary sm" disabled={!can(sub, 'inventory', 'create')} title={can(sub, 'inventory', 'create') ? '' : 'You do not have permission for this step'} onClick={() => setFinishing(a.id)}><Ico name="action" />Action</button></td>
                   <td>{fmtDT(a.arrival.time)}<div className="muted">{a.arrival.by}</div></td>
                   <td><span className="truck sm">{a.transport.vehicle}</span></td>
-                  <td>{a.party || '—'}</td><td>{a.transport.name}</td>
+                  <td>{a.party || '—'}<SpecialTag on={a.special} remark={a.specialRemark} /><AdvanceTag on={/advance/i.test(a.payTerms || '')} /></td><td>{a.transport.name}</td>
                   <td>{orderRefText(a) || '—'}</td>
                   {sub === 'purchase' && <td>{a.arrival.biltyNo || '—'}</td>}
                   {sub === 'purchase' && <td className="clip">{materialNames(a) || '—'}</td>}
@@ -108,7 +108,7 @@ export function InventoryPage({ sub }) {
                     {canEditAdvice(a) && can(sub, 'inventory', 'create') && <button className="btn sm" onClick={() => setEditing(a.id)}><Ico name="edit" />Edit</button>}
                   </td>
                   <td><b>{a.no}</b><div className="muted">{fmtDT(a.date)}</div></td>
-                  <td>{a.party}</td>
+                  <td>{a.party}<SpecialTag on={a.special} remark={a.specialRemark} /><AdvanceTag on={/advance/i.test(a.payTerms || '')} /></td>
                   <td className="clip">{materialNames(a)}</td><td className="clip">{materialSizes(a)}</td>
                   <td>{rateText(rateOfAdvice(a, state))}</td>
                   <td>{plannedTotal(a)}</td>
@@ -359,6 +359,13 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
       data.orderRef = distinct[0] || data.orderRef;
       data.rate = Number(data.items[0]?.rate) || data.rate;
       data.reqQty = round3(distinct.reduce((t, ref) => t + (Number(orderQ.find((o) => o.ref === ref)?.left) || 0), 0));
+    }
+    // keep the order's payment terms / special-party mark on the advice (pages that do not get the orders still show it)
+    const oi = orderInfos(state.orders, state.advices, { type: sub, orderRef: data.orderRef, items: data.items });
+    if (oi.length) {
+      data.payTerms = [...new Set(oi.map((x) => (sub === 'purchase' ? (x.advance ? x.payText || 'Advance Payment' : '') : x.payText)).filter(Boolean))].join(' / ');
+      data.special = oi.some((x) => x.special);
+      data.specialRemark = oi.find((x) => x.special)?.specialRemark || '';
     }
     if (advice && finish) {
       updateAdvice(advice.id, { ...data, adviceDone: true, adviceBy: user.name, adviceTime: new Date().toISOString(), ...(late ? { adviceLate: { reason: lateReason.trim(), lateMin: tat.lateMin } } : {}) });

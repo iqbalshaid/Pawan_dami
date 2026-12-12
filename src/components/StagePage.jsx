@@ -4,7 +4,7 @@ import { useStore } from '../store.jsx';
 import { labelsFor, stepTat, tatRuleFor, tatStatusText } from '../data.js';
 import { fmtWeekDT } from './format.js';
 import { PrintSlipButton } from './PrintSlipButton.jsx';
-import { AdviceSummary, Badge, Empty, Modal, PageHead, fmtDT, materialNames, materialSizes, rateOfAdvice, rateText, statusText } from './ui.jsx';
+import { AdvanceTag, AdviceSummary, Badge, SpecialTag, Empty, Modal, PageHead, fmtDT, materialNames, materialSizes, rateOfAdvice, rateText, statusText } from './ui.jsx';
 import { ExportButtons } from './DataIO.jsx';
 import Tabs from './Tabs.jsx';
 import { usePaged } from './Pager.jsx';
@@ -108,7 +108,7 @@ export default function StagePage({ sub, module, title, subtitle, tabs, minimalS
                   </td>
                   <td><b>{a.no}</b><div className="muted">{fmtDT(a.date)}</div></td>
                   <td><span className="truck sm">{a.transport.vehicle}</span></td>
-                  <td>{a.party}</td>
+                  <td>{a.party}<SpecialTag on={a.special} remark={a.specialRemark} /><AdvanceTag on={/advance/i.test(a.payTerms || '')} /></td>
                   <td className="clip">{materialNames(a)}</td>
                   <td className="clip">{materialSizes(a)}</td>
                   {cols.map((c) => (
