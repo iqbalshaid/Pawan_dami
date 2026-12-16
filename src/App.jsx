@@ -9,7 +9,7 @@ import Profile from './pages/Profile.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import { InventoryPage } from './pages/Inventory.jsx';
 import {
-  BillingPage, FinalWeighmentPage, GateOutPage, GatePassPage,
+  BillingPage, FinalWeighmentPage, GateOutPage, GatePassPage, InvoiceQuantityAdjustmentPage,
   GrnPage, LoadingPage, AccountsPage, VerificationPage, ArrivalPage, WeighmentPage,
 } from './pages/Stages.jsx';
 import TatSettings from './pages/TatSettings.jsx';
@@ -28,12 +28,12 @@ const INVENTORY_PAGES = MENU_PAGES.filter((m) => ['inventory', 'invRaw', 'invFin
 
 const PAGES = {
   order: OrderPage, orderapproval: OrderApprovalPage, indent: IndentPage, indentapproval: IndentApprovalPage, po: PoPage, inventory: InventoryPage, arrival: ArrivalPage, gatein: VerificationPage, weighin: WeighmentPage, loading: LoadingPage,
-  weighout: FinalWeighmentPage, billing: BillingPage, gatepass: GatePassPage,
+  weighout: FinalWeighmentPage, adjustment: InvoiceQuantityAdjustmentPage, billing: BillingPage, gatepass: GatePassPage,
   grn: GrnPage, accounts: AccountsPage, gateout: GateOutPage,
 };
 
 const ORDER = {
-  sales: ['order', 'orderapproval', 'arrival', 'inventory', 'gatein', 'weighin', 'loading', 'weighout', 'billing', 'gatepass', 'gateout'],
+  sales: ['order', 'orderapproval', 'arrival', 'inventory', 'gatein', 'weighin', 'loading', 'weighout', 'adjustment', 'billing', 'gatepass', 'gateout'],
   purchase: ['order', 'po', 'orderapproval', 'arrival', 'inventory', 'gatein', 'weighin', 'loading', 'weighout', 'grn', 'accounts', 'gateout'],
 };
 // Pages folded under one collapsible heading inside a subsystem (down arrow opens them).

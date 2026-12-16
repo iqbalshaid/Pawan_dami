@@ -612,7 +612,7 @@ function WeightForm({ a, sub, done, mode }) {
       ? { weight: Number(mw), photo: '', remark: remark.trim(), method, time: nowISO(), by: who }
       : { weight: Number(slip.w), photo, remark: '', method, time: nowISO(), by: who };
     if (extra) rec.extra = { kg: extraKg, less, adviceKg, loadingRemark: a.loading?.changeNote || '', remark: extra };
-    updateAdvice(a.id, first ? { stage: 'TARE_DONE', tare: rec } : { stage: 'FINAL_DONE', final: rec });
+    updateAdvice(a.id, first ? { stage: 'TARE_DONE', tare: rec } : { stage: a.type === 'sales' ? 'ADJUSTMENT' : 'FINAL_DONE', final: rec });
     done();
   };
   return (
@@ -981,7 +981,7 @@ export function LoadingPage({ sub }) {
         {
           key: 'history', label: 'History', stages: afterStage('TARE_DONE'),
           title: `${L.act} History`, Form: LoadingHistory, readOnly: true,
-          Edit: LoadForm, editable: (a) => ['LOADED', 'FINAL_DONE'].includes(a.stage),
+          Edit: LoadForm, editable: (a) => ['LOADED', 'ADJUSTMENT', 'FINAL_DONE'].includes(a.stage),
           cols: [{ label: 'Qty', value: (a) => `${plannedTotal(a)} → ${loadedTotal(a)}` }],
           rowActions: (a) => <PhotoButton src={a.loading?.photo} title={`${actOf(a)} photo`} />,
         },
@@ -1055,7 +1055,84 @@ function AdviceVsActual({ a }) {
   );
 }
 
-/* ═══════════ 6. Invoice & Document Verification ═══════════ */
+/* ═══════════ 6. Invoice Quantity Adjustment (sales) ═══════════ */
+
+function InvoiceQuantityAdjustmentForm({ a, sub, done, edit }) {
+  const { updateAdvice } = useStore();
+  const [who, whoField] = useIncharge(sub, 'adjustment');
+  const old = a.invoiceAdjustment || null;
+  const loadedQty = Math.round(loadedTotal(a) * 1000) / 1000;
+  const [adjustment, setAdjustment] = useState(String(old?.adjustment ?? '0'));
+  const [remark, setRemark] = useState(old?.remark || '');
+  const adjustmentQty = Number(adjustment);
+  const finalQty = Math.round((loadedQty + (Number.isFinite(adjustmentQty) ? adjustmentQty : 0)) * 1000) / 1000;
+  const valid = Number.isFinite(adjustmentQty) && finalQty > 0;
+
+  return (
+    <>
+      <div className="alert info">Set the commercial invoice quantity here. The saved final quantity will automatically be used in Invoice & Document Verification.</div>
+      <AdviceVsActual a={a} />
+      {whoField}
+      <div className="form-grid">
+        <Field label="Loaded Quantity (MT)"><input value={loadedQty} readOnly /></Field>
+        <Field label="Adjustment (+/− MT) *" hint="Use a negative value to reduce the loaded quantity">
+          <input type="number" step="0.001" value={adjustment} onChange={(e) => setAdjustment(e.target.value)} />
+        </Field>
+        <Field label="Final Invoice Quantity (MT)"><input value={finalQty} readOnly /></Field>
+        <Field label="Adjustment reason / remark" span={2}><input value={remark} onChange={(e) => setRemark(e.target.value)} placeholder="Optional" /></Field>
+      </div>
+      {Number.isFinite(adjustmentQty) && adjustmentQty !== 0 && (
+        <div className="alert info">Loaded <b>{loadedQty} MT</b> {adjustmentQty > 0 ? '+' : '−'} {Math.abs(adjustmentQty)} MT = final invoice quantity <b>{finalQty} MT</b>.</div>
+      )}
+      {!valid && <div className="alert warn">Final invoice quantity must be greater than zero.</div>}
+      <button className="btn primary" disabled={!valid} onClick={() => {
+        const time = nowISO();
+        updateAdvice(a.id, {
+          ...(edit ? {} : { stage: 'FINAL_DONE' }),
+          invoiceAdjustment: {
+            loadedQty, adjustment: adjustmentQty, qty: finalQty, remark: remark.trim(),
+            time: old?.time || time, by: old?.by || who,
+            ...(old ? { editedAt: time, editedBy: who } : {}),
+          },
+        });
+        done();
+      }}>{edit ? 'Save Adjustment' : 'Save & Continue to Invoice'}</button>
+    </>
+  );
+}
+
+function InvoiceQuantityAdjustmentHistory({ a }) {
+  return (
+    <History
+      rec={a.invoiceAdjustment} notDone="Invoice quantity adjustment is not complete yet." title="Invoice Quantity Adjustment History"
+      rows={(r) => [
+        ['Loaded quantity', `${r.loadedQty} MT`],
+        ['Adjustment', `${Number(r.adjustment) > 0 ? '+' : ''}${r.adjustment} MT`],
+        ['Final invoice quantity', <b>{r.qty} MT</b>],
+        r.remark && ['Reason / remark', r.remark],
+        ['Adjusted', doneBy(r.time, r.by)],
+        r.editedAt && ['Last edited', doneBy(r.editedAt, r.editedBy)],
+      ]}
+    >
+      <AdviceVsActual a={a} />
+    </History>
+  );
+}
+
+export function InvoiceQuantityAdjustmentPage({ sub }) {
+  return (
+    <StagePage
+      sub={sub} module="adjustment" title="Invoice Quantity Adjustment"
+      subtitle="After final weighment, adjust the loaded quantity if needed. This final quantity is used on the tax invoice."
+      tabs={[
+        { key: 'pending', label: 'Adjustment Pending', stages: ['ADJUSTMENT'], title: 'Invoice Quantity Adjustment', Form: InvoiceQuantityAdjustmentForm },
+        { key: 'history', label: 'History', stages: afterStage('ADJUSTMENT'), title: 'Invoice Quantity Adjustment History', Form: InvoiceQuantityAdjustmentHistory, readOnly: true, Edit: InvoiceQuantityAdjustmentForm, editable: (a) => a.stage === 'FINAL_DONE' && !!a.invoiceAdjustment },
+      ]}
+    />
+  );
+}
+
+/* ═══════════ 7. Invoice & Document Verification ═══════════ */
 
 function BillingForm({ a, sub, done, edit }) {
   const { updateAdvice, updateOrder, state } = useStore();
@@ -1070,6 +1147,8 @@ function BillingForm({ a, sub, done, edit }) {
   const net = netOf(a);
   const exWorks = termsOf(a) === 'ex'; // Ex-Works: freight is paid by the party – not added to invoice
   const old = a.billing || null;
+  const adjustmentQty = Number(a.invoiceAdjustment?.qty);
+  const finalAdjustedQty = Number.isFinite(adjustmentQty) && adjustmentQty > 0 ? Math.round(adjustmentQty * 1000) / 1000 : null;
   // HSN code: what is on the invoice already, else the one saved in Master → Products for this material (it can be typed / changed here)
   const masterHsn = ((state.items || []).find((m) => m.hsn && a.items.some((i) => lineIsItem(i, m)))
     || (state.items || []).find((m) => m.hsn && a.items.some((i) => String(i.desc || '').trim().toLowerCase() === String(m.name || '').trim().toLowerCase())))?.hsn || '';
@@ -1084,8 +1163,9 @@ function BillingForm({ a, sub, done, edit }) {
       const ord = orderInfo(state.orders, state.advices, { type: a.type, orderRef: ref });
       return { orderRef: ref, qty: Math.round(mine.reduce((t, i) => t + Number(i.loadQty ?? i.planQty ?? 0), 0) * 1000) / 1000, rate: Number(mine.find((i) => Number(i.rate) > 0)?.rate) || ord?.rate || Number(a.rate) || 0 };
     });
-    // the weighbridge net weight is what really went: the difference to the loaded qty is put on the last order
-    if (net != null && out.length) { const diff = net / 1000 - out.reduce((t, l) => t + l.qty, 0); out[out.length - 1].qty = Math.max(0, Math.round((out[out.length - 1].qty + diff) * 1000) / 1000); }
+    // The saved adjustment is the quantity to invoice. Put any difference on the last order line.
+    const targetQty = finalAdjustedQty ?? (net != null ? net / 1000 : null);
+    if (targetQty != null && out.length) { const diff = targetQty - out.reduce((t, l) => t + l.qty, 0); out[out.length - 1].qty = Math.max(0, Math.round((out[out.length - 1].qty + diff) * 1000) / 1000); }
     return out.map((l) => ({ ...l, qty: String(l.qty), rate: String(l.rate || '') }));
   });
   const setLine = (i, k, v) => setLines((l) => l.map((x, n) => (n === i ? { ...x, [k]: v } : x)));
@@ -1096,8 +1176,7 @@ function BillingForm({ a, sub, done, edit }) {
     freight: exWorks ? '' : String(old.freight || ''), other: String(old.other || ''), gstPct: String(old.gstPct ?? '18'),
     invoiceNo: old.invoiceNo || '', ewayBill: old.ewayBill || '', remark: old.remark || '',
   } : {
-    qty: net != null ? (net / 1000).toFixed(3) : String(loadedTotal(a) || ''),
-    rate: String(a.rate || ''),
+    qty: String(finalAdjustedQty ?? (net != null ? (net / 1000).toFixed(3) : loadedTotal(a) || '')), rate: String(a.rate || ''),
     gauge: '', extra: '', freight: exWorks ? '' : String(a.freight || ''), other: '',
     gstPct: '18', invoiceNo: nextInvoiceNo(), ewayBill: '', remark: '',
   });
@@ -1124,7 +1203,7 @@ function BillingForm({ a, sub, done, edit }) {
 
       <h4>Invoice Value</h4>
       <div className="form-grid">
-        {!multi && <Field label="Final billing quantity *" hint="From the verified final weighment"><input type="number" step="0.001" value={f.qty} onChange={set('qty')} /></Field>}
+        {!multi && <Field label="Final billing quantity (MT) *" hint={finalAdjustedQty != null ? 'Set in Invoice Quantity Adjustment' : undefined}><input type="number" step="0.001" value={f.qty} onChange={set('qty')} readOnly={finalAdjustedQty != null} /></Field>}
         {!multi && <Field label="Applicable order rate (₹/MT) *"><input type="number" value={f.rate} onChange={set('rate')} /></Field>}
         <Field label="Gauge / size difference (₹)"><input type="number" value={f.gauge} onChange={set('gauge')} placeholder="0" /></Field>
         <Field label="Additional charges (₹)"><input type="number" value={f.extra} onChange={set('extra')} placeholder="0" /></Field>
@@ -1136,7 +1215,7 @@ function BillingForm({ a, sub, done, edit }) {
 
       {multi && (
         <>
-          <p className="muted" style={{ margin: '0 0 6px' }}>This truck took material of {lines.length} orders – one invoice line per order, each at the rate of its order. Total qty should match the final weighment{net != null ? ' (' + (net / 1000).toFixed(3) + ')' : ''}.</p>
+          <p className="muted" style={{ margin: '0 0 6px' }}>This truck took material of {lines.length} orders – one invoice line per order, each at the rate of its order. Total qty should match the final invoice quantity{finalAdjustedQty != null ? ` (${finalAdjustedQty})` : net != null ? ' (' + (net / 1000).toFixed(3) + ')' : ''}.</p>
           <table className="tbl mini">
             <thead><tr><th>Order</th><th>Material</th><th>Qty *</th><th>Rate (₹/MT) *</th><th>Amount</th></tr></thead>
             <tbody>
@@ -1156,7 +1235,7 @@ function BillingForm({ a, sub, done, edit }) {
       )}
       <table className="tbl mini amt">
         <tbody>
-          <tr><td>Basic value ({f.qty || 0} × ₹ {Number(f.rate || 0).toLocaleString('en-IN')})</td><td>{inr(basic)}</td></tr>
+          <tr><td>Basic value ({multi ? linesQty : n('qty')} × ₹ {Number(f.rate || 0).toLocaleString('en-IN')})</td><td>{inr(basic)}</td></tr>
           <tr><td>Gauge / size difference</td><td>{inr(n('gauge'))}</td></tr>
           <tr><td>Additional charges</td><td>{inr(n('extra'))}</td></tr>
           <tr><td>Freight {exWorks && <span className="muted">(Ex-Works – not added)</span>}</td><td>{inr(freightAmt)}</td></tr>

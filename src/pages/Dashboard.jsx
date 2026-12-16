@@ -10,12 +10,13 @@ import Select from '../components/Select.jsx';
 const ACTION_TEXT = (a) => ({
   CREATED: 'Record the vehicle arrival', GATED_IN: 'Record 1st weight', TARE_DONE: `Start ${actOf(a)}`,
   LOADED: 'Record final weight',
+  ADJUSTMENT: 'Adjust invoice quantity',
   FINAL_DONE: a.type === 'purchase' ? 'Create material receipt (GRN)' : 'Create invoice & verify documents',
   BILLED: 'Complete invoice & document verification', DOC_OK: 'Gate-Out the vehicle',
   GATEPASS: 'Generate gate pass',
   CLEARED: a.type === 'purchase' ? 'Gate-Out the empty vehicle' : 'Gate-Out the vehicle',
 }[a.stage]);
-const INSIDE = ['GATED_IN', 'TARE_DONE', 'LOADED', 'FINAL_DONE', 'BILLED', 'DOC_OK', 'GATEPASS', 'CLEARED'];
+const INSIDE = ['GATED_IN', 'TARE_DONE', 'LOADED', 'ADJUSTMENT', 'FINAL_DONE', 'BILLED', 'DOC_OK', 'GATEPASS', 'CLEARED'];
 
 const ago = (iso) => {
   const m = Math.max(0, Math.round((Date.now() - new Date(iso)) / 60000));
@@ -311,6 +312,7 @@ export default function Dashboard() {
     add(a.tare?.time, '1st weight recorded', a.tare?.by);
     add(a.loading?.end, `${actOf(a)} complete`, a.loading?.endBy || a.loading?.by);
     add(a.final?.time, 'Final weight recorded', a.final?.by);
+    add(a.invoiceAdjustment?.time, `Invoice quantity adjusted · ${a.invoiceAdjustment?.qty} MT`, a.invoiceAdjustment?.by);
     add(a.docVerify?.time || a.billing?.time, `Invoice & document verification complete · Invoice ${a.billing?.invoiceNo}`, a.docVerify?.by || a.billing?.by);
     add(a.dispatch?.time, `Dispatch OK · ${a.dispatch?.gatePassNo}`, a.dispatch?.by);
     add(a.grn?.time, `GRN · ${a.grn?.grnNo}`, a.grn?.by);

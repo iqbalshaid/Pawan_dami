@@ -8,7 +8,7 @@ export const SUBSYSTEMS = [
 
 // One subsystem per step.
 // Sales (loaded truck goes out):  Advice → Verification → First Weighment → Loading → Final Weighment
-//   → Invoice & Document Verification → Gate Pass → Gate-Out
+//   → Invoice Quantity Adjustment → Invoice & Document Verification → Gate Pass → Gate-Out
 // Purchase (truck unloads, leaves EMPTY – supplier already billed, nothing of ours travels with it):
 //   Advice → Verification → First Weighment → Unloading → Final Weighment → Material Receipt (GRN) → Gate-Out
 // `only` limits a module to one subsystem.
@@ -24,6 +24,7 @@ export const MODULES = [
   { key: 'weighin', label: 'First Weighment', actions: ['view', 'action'] },
   { key: 'loading', label: 'Loading / Unloading', actions: ['view', 'action'] },
   { key: 'weighout', label: 'Final Weighment', actions: ['view', 'action'] },
+  { key: 'adjustment', label: 'Invoice Quantity Adjustment', actions: ['view', 'action'], only: 'sales' },
   { key: 'billing', label: 'Invoice & Document Verification', actions: ['view', 'action'], only: 'sales' },
   { key: 'gatepass', label: 'Gate Pass', actions: ['view', 'action'], only: 'sales' },
   { key: 'grn', label: 'Material Receipt (GRN)', actions: ['view', 'action'], only: 'purchase' },
@@ -118,6 +119,7 @@ export const nameOf = (sub, key) => {
     weighin: 'First Weighment',
     loading: L.act,
     weighout: 'Final Weighment',
+    adjustment: 'Invoice Quantity Adjustment',
     billing: 'Invoice & Document Verification',
     // Legacy labels kept so existing TAT rules can still be identified and removed.
     docverify: 'Document Verification (legacy)',
@@ -134,7 +136,7 @@ export const slugOf = (sub, key) => ({ weighin: 'weighment', billing: 'billing',
 export const moduleOfSlug = (sub, slug) => modulesFor(sub).map((m) => m.key).find((k) => slugOf(sub, k) === slug);
 
 // SOP: Advice → Verification → First Weighment → Loading → Final Weighment
-//      → Invoice & Document Verification → Gate-Out
+//      → Invoice Quantity Adjustment → Invoice & Document Verification → Gate-Out
 // Each stage names the step that is PENDING on that truck right now.
 // Each stage names the chain link that is PENDING on that truck. Tone = responsible department.
 export const STAGES = {
@@ -142,6 +144,7 @@ export const STAGES = {
   GATED_IN: { label: 'First Weighment', tone: 'blue' },
   TARE_DONE: { label: 'Loading / Unloading', tone: 'amber' },
   LOADED: { label: 'Final Weighment', tone: 'blue' },
+  ADJUSTMENT: { label: 'Invoice Quantity Adjustment', tone: 'purple' },
   FINAL_DONE: { label: 'Invoice & Document Verification', tone: 'purple' },
   BILLED: { label: 'Invoice & Document Verification', tone: 'purple' }, // legacy records are normalized to FINAL_DONE
   DOC_OK: { label: 'Gate-Out', tone: 'teal' }, // legacy only
@@ -151,14 +154,14 @@ export const STAGES = {
 };
 
 // The process-control chain per subsystem, shown on the dashboard.
-export const SOP_FLOW = ['Advice', 'Verification', 'First Weighment', 'Loading', 'Final Weighment', 'Invoice & Document Verification', 'Gate Pass', 'Gate-Out'];
+export const SOP_FLOW = ['Advice', 'Verification', 'First Weighment', 'Loading', 'Final Weighment', 'Invoice Quantity Adjustment', 'Invoice & Document Verification', 'Gate Pass', 'Gate-Out'];
 export const PURCHASE_FLOW = ['Advice', 'Verification', 'First Weighment', 'Unloading', 'Final Weighment', 'Material Receipt (GRN)', 'Gate-Out'];
 export const STAGE_ORDER = Object.keys(STAGES);
 
 // Purchase never passes through our billing / dispatch-document / gate-pass stages:
 // after Final Weighment (FINAL_DONE = GRN pending) the GRN moves it straight to CLEARED (Gate-Out pending).
-const PURCHASE_SKIP = ['BILLED', 'DOC_OK', 'GATEPASS'];
-const SALES_STAGES = ['CREATED', 'GATED_IN', 'TARE_DONE', 'LOADED', 'FINAL_DONE', 'GATEPASS', 'CLEARED', 'OUT'];
+const PURCHASE_SKIP = ['ADJUSTMENT', 'BILLED', 'DOC_OK', 'GATEPASS'];
+const SALES_STAGES = ['CREATED', 'GATED_IN', 'TARE_DONE', 'LOADED', 'ADJUSTMENT', 'FINAL_DONE', 'GATEPASS', 'CLEARED', 'OUT'];
 export const stagesFor = (sub) => (sub === 'purchase' ? STAGE_ORDER.filter((s) => !PURCHASE_SKIP.includes(s)) : SALES_STAGES);
 // Gate-Out step label (same for Sales and Purchase).
 export const stageLabel = (stage, sub) =>
@@ -257,7 +260,8 @@ const STEP_TIMES = {
   weighin: { from: (a) => a.gateIn?.time, done: (a) => a.tare?.time },
   loading: { from: (a) => a.tare?.time, done: (a) => a.loading?.end },
   weighout: { from: (a) => a.loading?.end, done: (a) => a.final?.time },
-  billing: { from: (a) => a.final?.time, done: (a) => a.billing?.time },
+  adjustment: { from: (a) => a.final?.time, done: (a) => a.invoiceAdjustment?.time },
+  billing: { from: (a) => a.invoiceAdjustment?.time || a.final?.time, done: (a) => a.billing?.time },
   grn: { from: (a) => a.final?.time, done: (a) => a.grn?.time },
   gatepass: { from: (a) => a.billing?.time, done: (a) => a.dispatch?.time },
   gateout: { from: (a) => (a.type === 'purchase' ? a.grn?.time : a.dispatch?.time || a.billing?.time), done: (a) => a.gateOut?.time },
@@ -367,7 +371,7 @@ export const afterStage = (stage) => STAGE_ORDER.slice(STAGE_ORDER.indexOf(stage
 
 // Which page/module acts on a truck at each stage (purchase: GRN after final weighment).
 export const STAGE_MODULE = {
-  CREATED: 'gatein', GATED_IN: 'weighin', TARE_DONE: 'loading', LOADED: 'weighout', FINAL_DONE: 'billing',
+  CREATED: 'gatein', GATED_IN: 'weighin', TARE_DONE: 'loading', LOADED: 'weighout', ADJUSTMENT: 'adjustment', FINAL_DONE: 'billing',
   BILLED: 'billing', DOC_OK: 'gateout', GATEPASS: 'gatepass', CLEARED: 'gateout',
 };
 export const moduleAt = (stage, sub) => (sub === 'purchase' && stage === 'FINAL_DONE' ? 'grn' : STAGE_MODULE[stage]);

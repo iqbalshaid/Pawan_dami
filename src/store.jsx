@@ -205,7 +205,8 @@ export function StoreProvider({ children }) {
       // Existing users with the former Sales document/security permissions retain
       // access to the corresponding combined step.
       // Gate Pass is a new step: whoever could do Invoice or Gate-Out before keeps access.
-      const keys = sub === 'sales' && module === 'billing' ? ['billing', 'docverify']
+      const keys = sub === 'sales' && module === 'adjustment' ? ['adjustment', 'billing', 'docverify']
+        : sub === 'sales' && module === 'billing' ? ['billing', 'docverify']
         : sub === 'sales' && module === 'gatepass' ? ['gatepass', 'billing', 'docverify']
         : sub === 'sales' && module === 'gateout' ? ['gateout', 'clearance']
         : module === 'arrival' ? ['arrival', 'gatein']

@@ -106,7 +106,11 @@ begin
     if tg_op = 'INSERT' then
       if not public.can_do(t || '.inventory', 'create') then raise exception 'No permission to create a % advice', t; end if;
     elsif (old.data ->> 'stage') is distinct from (new.data ->> 'stage') then
-      if not public.can_do(t || '.' || public.module_at(old.data ->> 'stage', t), 'action') then
+      if public.module_at(old.data ->> 'stage', t) = 'adjustment' then
+        if not (public.can_do('sales.adjustment', 'action') or public.can_do('sales.billing', 'action') or public.can_do('sales.docverify', 'action')) then
+          raise exception 'No permission for the invoice quantity adjustment step';
+        end if;
+      elsif not public.can_do(t || '.' || public.module_at(old.data ->> 'stage', t), 'action') then
         raise exception 'No permission for the % step', public.module_at(old.data ->> 'stage', t);
       end if;
     end if;
@@ -360,7 +364,7 @@ AS $function$
     when p_type = 'purchase' and p_stage = 'FINAL_DONE' then 'grn'
     else case p_stage
       when 'CREATED' then 'gatein' when 'GATED_IN' then 'weighin' when 'TARE_DONE' then 'loading'
-      when 'LOADED' then 'weighout' when 'FINAL_DONE' then 'billing' when 'BILLED' then 'docverify'
+      when 'LOADED' then 'weighout' when 'ADJUSTMENT' then 'adjustment' when 'FINAL_DONE' then 'billing' when 'BILLED' then 'docverify'
       when 'DOC_OK' then 'docverify' when 'GATEPASS' then 'clearance' when 'CLEARED' then 'gateout' end
   end
 $function$;
@@ -452,7 +456,11 @@ begin
 
   else
     -- a Sales / Purchase page
-    if p_sub not in ('sales', 'purchase') or not public.can_do(p_sub || '.' || p_page, 'view') then
+    if p_sub not in ('sales', 'purchase') or (
+      p_page = 'adjustment' and not (public.can_do('sales.adjustment', 'view') or public.can_do('sales.billing', 'view') or public.can_do('sales.docverify', 'view'))
+    ) or (
+      p_page <> 'adjustment' and not public.can_do(p_sub || '.' || p_page, 'view')
+    ) then
       raise exception 'No access to this page';
     end if;
     money := p_page in ('billing', 'docverify', 'bilty', 'inventory', 'order', 'orderapproval', 'indent', 'indentapproval', 'po', 'arrival', 'accounts');

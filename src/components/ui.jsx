@@ -333,6 +333,7 @@ export function Timeline({ a }) {
           { t: 'Gate-Out (empty vehicle)', time: a.gateOut?.time, by: a.gateOut?.by, done: !!a.gateOut },
         ]
       : [
+          { t: `Invoice Quantity Adjustment${a.invoiceAdjustment ? ` · ${a.invoiceAdjustment.qty} MT` : ''}`, time: a.invoiceAdjustment?.time, by: a.invoiceAdjustment?.by, note: a.invoiceAdjustment?.remark, done: !!a.invoiceAdjustment },
           { t: `Invoice & Document Verification${a.billing ? ` · Invoice ${a.billing.invoiceNo} · E-Way ${a.billing.ewayBill}` : ''}`, time: a.docVerify?.time || a.billing?.time, by: a.docVerify?.by || a.billing?.by, note: a.docVerify?.remark || a.billing?.remark, done: !!a.billing && !!a.docVerify },
           { t: `Gate Pass${a.dispatch?.gatePassNo ? ` · ${a.dispatch.gatePassNo}` : ''}`, time: a.dispatch?.time, by: a.dispatch?.by, done: !!a.dispatch?.gatePassNo },
           { t: 'Gate-Out (Vehicle Released)', time: a.gateOut?.time, by: a.gateOut?.by, done: !!a.gateOut },

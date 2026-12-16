@@ -409,7 +409,7 @@ function DeleteModal({ target, onClose }) {
 // What this user has done: their sign-in info plus the truck steps recorded under their name.
 const STEPS = [
   ['gateIn', 'Gate-In verification'], ['tare', 'First weighment'], ['loading', 'Loading / unloading'], ['final', 'Final weighment'],
-  ['billing', 'Invoice & document verification'], ['grn', 'Material receipt (GRN)'], ['accounts', 'Accounts & Finance'], ['dispatch', 'Gate pass'], ['gateOut', 'Gate-Out'],
+  ['invoiceAdjustment', 'Invoice quantity adjustment'], ['billing', 'Invoice & document verification'], ['grn', 'Material receipt (GRN)'], ['accounts', 'Accounts & Finance'], ['dispatch', 'Gate pass'], ['gateOut', 'Gate-Out'],
 ];
 function ActivityModal({ target, onClose }) {
   const { state } = useStore();
