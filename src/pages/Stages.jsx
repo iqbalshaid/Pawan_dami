@@ -3,6 +3,7 @@ import { createWorker } from 'tesseract.js';
 import { aiReadBill, aiReadBilty, aiReadWeight } from '../lib/aiScan.js';
 import { downloadGatePass } from '../lib/gatePassPdf.js';
 import { downloadInvoice } from '../lib/invoicePdf.js';
+import { downloadEstimate } from '../lib/estimatePdf.js';
 import Ico from '../components/Icon.jsx';
 import StagePage from '../components/StagePage.jsx';
 import PartyCard from '../components/PartyCard.jsx';
@@ -1064,20 +1065,37 @@ function InvoiceAdjustedQuantity({ a }) {
   return (
     <>
       <h4>Invoice Quantity Adjustment</h4>
-      <div className="sbs-col">
-        <div className="sbs-head"><b>Advice: {a.no}</b><span className="muted"> · {a.type === 'purchase' ? 'Purchase' : 'Sales'} · Quantity used for invoice{r.by ? ` · ${r.by}` : ''}</span></div>
-        <table className="tbl mini">
-          <thead><tr><th>Item</th><th>Size</th><th>Unit</th><th>Qty</th></tr></thead>
-          <tbody>
-            {lines.map((line, index) => (
-              <tr key={line.index ?? index}>
-                <td>{line.desc}</td><td>{[line.size, line.grade].filter(Boolean).join(' ') || '—'}</td>
-                <td>{unitOf(state.items, line) || 'MT'}</td><td><b>{line.qty}</b></td>
-              </tr>
-            ))}
-            <tr><td colSpan={3}><b>Total invoice quantity</b></td><td><b>{r.qty}</b></td></tr>
-          </tbody>
-        </table>
+      <div className="side-by-side">
+        <div className="sbs-col">
+          <div className="sbs-head"><b>Advice: {a.no}</b><span className="muted"> · {a.type === 'purchase' ? 'Purchase' : 'Sales'} · Planned quantity</span></div>
+          <table className="tbl mini">
+            <thead><tr><th>Item</th><th>Size</th><th>Unit</th><th>Qty</th></tr></thead>
+            <tbody>
+              {a.items.map((item, index) => (
+                <tr key={index}>
+                  <td>{item.desc}</td><td>{[item.size, item.grade].filter(Boolean).join(' ') || '—'}</td>
+                  <td>{unitOf(state.items, item) || 'MT'}</td><td><b>{item.planQty ?? item.qty ?? 0}</b></td>
+                </tr>
+              ))}
+              <tr><td colSpan={3}><b>Total advice quantity</b></td><td><b>{plannedTotal(a)}</b></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div className="sbs-col">
+          <div className="sbs-head">Invoice Quantity Adjustment<span className="muted"> · Quantity used for invoice{r.by ? ` · ${r.by}` : ''}</span></div>
+          <table className="tbl mini">
+            <thead><tr><th>Item</th><th>Size</th><th>Unit</th><th>Qty</th></tr></thead>
+            <tbody>
+              {lines.map((line, index) => (
+                <tr key={line.index ?? index}>
+                  <td>{line.desc}</td><td>{[line.size, line.grade].filter(Boolean).join(' ') || '—'}</td>
+                  <td>{unitOf(state.items, line) || 'MT'}</td><td><b>{line.qty}</b></td>
+                </tr>
+              ))}
+              <tr><td colSpan={3}><b>Total invoice quantity</b></td><td><b>{r.qty}</b></td></tr>
+            </tbody>
+          </table>
+        </div>
       </div>
     </>
   );
@@ -1411,6 +1429,7 @@ function BillingHistory({ a }) {
         b.editedAt && ['Last edited', doneBy(b.editedAt, b.editedBy)],
       ]}
     >
+      <EstimateDownload a={a} />
       <InvoiceDownload a={a} />
       {a.billing && <PaymentsTable list={paymentsOf(a.salesPay)} billAmount={Number(a.billing.total) || 0} title="Payments received" />}
       <InvoiceAdjustedQuantity a={a} />
@@ -1500,9 +1519,9 @@ export function BillingPage({ sub }) {
       sub={sub} module="billing" title="Invoice & Document Verification" subtitle="Prepare the tax invoice and verify the documents after final weighment. Record customer payments (full or in parts) against the invoice."
       tabs={[
         { key: 'b', label: 'Invoice & Verification Pending', stages: ['FINAL_DONE'], title: 'Invoice & Document Verification', Form: BillingForm },
-        { key: 'due', label: 'Unpaid / Part Paid', stages: invoiced, filter: (a) => has(a) && salesPayStatus(a) !== 'Paid', title: 'Payment Received', Form: SalesPaymentForm, cols: payCol, rowActions: (a) => <InvoiceDownload a={a} /> },
-        { key: 'paid', label: 'Paid', stages: invoiced, filter: (a) => has(a) && salesPayStatus(a) === 'Paid', title: 'Payments', Form: SalesPaymentHistory, readOnly: true, rowActions: (a) => <InvoiceDownload a={a} /> },
-        { key: 'history', label: 'History', stages: invoiced, title: 'Invoice & Document Verification History', Form: BillingHistory, readOnly: true, Edit: BillingForm, editable: (a) => a.stage === 'GATEPASS', rowActions: (a) => <InvoiceDownload a={a} /> },
+        { key: 'due', label: 'Unpaid / Part Paid', stages: invoiced, filter: (a) => has(a) && salesPayStatus(a) !== 'Paid', title: 'Payment Received', Form: SalesPaymentForm, cols: payCol, rowActions: (a) => <><EstimateDownload a={a} /><InvoiceDownload a={a} /></> },
+        { key: 'paid', label: 'Paid', stages: invoiced, filter: (a) => has(a) && salesPayStatus(a) === 'Paid', title: 'Payments', Form: SalesPaymentHistory, readOnly: true, rowActions: (a) => <><EstimateDownload a={a} /><InvoiceDownload a={a} /></> },
+        { key: 'history', label: 'History', stages: invoiced, title: 'Invoice & Document Verification History', Form: BillingHistory, readOnly: true, Edit: BillingForm, editable: (a) => a.stage === 'GATEPASS', rowActions: (a) => <><EstimateDownload a={a} /><InvoiceDownload a={a} /></> },
       ]}
     />
   );
@@ -1895,6 +1914,14 @@ function InvoiceDownload({ a }) {
   if (!a.billing) return null;
   const go = async () => { try { await downloadInvoice(a, state); } catch (e) { window.alert(`Could not print the invoice: ${e?.message || e}`); } };
   return <button type="button" className="btn sm" onClick={go}><Ico name="print" />Print Invoice</button>;
+}
+
+/** Print the commercial estimate, which is separate from the statutory tax invoice. */
+function EstimateDownload({ a }) {
+  const { state } = useStore();
+  if (!a.billing) return null;
+  const go = async () => { try { await downloadEstimate(a, state); } catch (e) { window.alert(`Could not print the estimate: ${e?.message || e}`); } };
+  return <button type="button" className="btn sm" onClick={go}><Ico name="print" />Print Estimate</button>;
 }
 
 function GatePassForm({ a, sub, done }) {

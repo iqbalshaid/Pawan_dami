@@ -1,0 +1,99 @@
+// Commercial estimate printed from Invoice & Document Verification.
+// It is intentionally separate from the statutory Tax Invoice.
+import { companyOf, inWords } from './poPdf.js';
+import { printPdf } from './printPdf.js';
+
+const clean = (v) => String(v ?? '').replace(/₹/g, 'Rs. ').replace(/[–—]/g, '-').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[^\x00-\xFF]/g, '');
+const money = (v) => (Number(v) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const qty = (v) => (Number(v) || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 3 });
+const dmy = (value) => {
+  const date = new Date(value || Date.now());
+  return Number.isNaN(date.getTime()) ? '' : `${String(date.getDate()).padStart(2, '0')}-${String(date.getMonth() + 1).padStart(2, '0')}-${date.getFullYear()}`;
+};
+
+/** Print the commercial estimate with the same item-wise calculation used in Billing. */
+export async function downloadEstimate(a, state) {
+  const b = a.billing;
+  if (!b) throw new Error('Save the billing first, then print the estimate.');
+  const [{ jsPDF }, { autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
+  const co = companyOf(state.settings);
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const margin = 28;
+  const grid = { theme: 'grid', styles: { fontSize: 8, cellPadding: 4, lineColor: [70, 70, 70], lineWidth: 0.45, textColor: 20, valign: 'middle' }, margin: { left: margin, right: margin } };
+  const savedLines = Array.isArray(b.lines) && b.lines.length ? b.lines : a.items.map((item, index) => ({
+    index, desc: item.desc, size: item.size, grade: item.grade, qty: index ? 0 : b.qty, rate: b.rate, finalRate: b.rate, basic: index ? 0 : b.basic,
+  }));
+  const detailed = savedLines.some((line) => line.finalRate != null);
+  const totalQty = Number(b.qty) || savedLines.reduce((sum, line) => sum + (Number(line.qty) || 0), 0);
+  const materialValue = Number(b.basic) || 0;
+  const finalRate = totalQty ? materialValue / totalQty : Number(b.rate) || 0;
+
+  doc.setFont(undefined, 'bold'); doc.setFontSize(15);
+  doc.text(clean(co.name), margin, 30);
+  doc.setFontSize(14); doc.text('ESTIMATE', pageWidth - margin, 30, { align: 'right' });
+  doc.setFont(undefined, 'normal'); doc.setFontSize(8);
+  doc.text(clean(co.address), margin, 43);
+  if (co.gstin) doc.text(`GSTIN: ${clean(co.gstin)}`, margin, 55);
+  doc.setLineWidth(0.8); doc.line(margin, 64, pageWidth - margin, 64);
+
+  autoTable(doc, {
+    ...grid, startY: 72,
+    body: [[
+      { content: `Customer\n${clean(a.billingInfo?.party || a.party || '-')}`, styles: { fontStyle: 'bold', cellWidth: 270 } },
+      { content: `Advice No.\n${clean(a.no || '-')}`, styles: { cellWidth: 140 } },
+      { content: `Vehicle No.\n${clean(a.transport?.vehicle || '-')}`, styles: { cellWidth: 140 } },
+      { content: `Date\n${dmy(b.time)}`, styles: { cellWidth: 120 } },
+      { content: `Estimate Ref.\nEST/${clean(a.no || '-')}`, styles: { cellWidth: 150 } },
+    ]],
+  });
+
+  const rows = savedLines.map((line, index) => {
+    const basicRate = Number(line.rate) || 0;
+    const difference = Number(line.diff) || 0;
+    const loading = Number(line.loading) || 0;
+    const rowFinalRate = detailed ? Number(line.finalRate) || (basicRate + difference + loading) : basicRate;
+    const amount = Number(line.basic) || (Number(line.qty) || 0) * rowFinalRate;
+    return [
+      String(index + 1), clean(line.desc || 'Goods'), clean([line.size, line.grade].filter(Boolean).join(' ') || '-'),
+      line.pcs ? String(line.pcs) : '-', qty(line.qty), money(basicRate), money(difference), money(loading), money(rowFinalRate), money(amount),
+    ];
+  });
+  rows.push([
+    { content: 'Total', colSpan: 4, styles: { fontStyle: 'bold', halign: 'right' } },
+    { content: `${qty(totalQty)} MT`, styles: { fontStyle: 'bold', halign: 'right' } }, '',
+    { content: money(b.gauge), styles: { fontStyle: 'bold', halign: 'right' } },
+    { content: money(b.extra), styles: { fontStyle: 'bold', halign: 'right' } },
+    { content: money(finalRate), styles: { fontStyle: 'bold', halign: 'right' } },
+    { content: money(materialValue), styles: { fontStyle: 'bold', halign: 'right' } },
+  ]);
+  autoTable(doc, {
+    ...grid, startY: doc.lastAutoTable.finalY,
+    head: [['S. No.', 'Item', 'Size Description', 'Pcs', 'Qty. (MT)', 'Basic Rate', 'Diff.', 'Loading', 'Final Rate', 'Amount']],
+    headStyles: { fillColor: [255, 255, 255], textColor: 20, fontStyle: 'bold', halign: 'center' },
+    body: rows,
+    columnStyles: { 0: { cellWidth: 34, halign: 'center' }, 1: { cellWidth: 105 }, 2: { cellWidth: 120 }, 3: { cellWidth: 40, halign: 'right' }, 4: { cellWidth: 66, halign: 'right' }, 5: { cellWidth: 70, halign: 'right' }, 6: { cellWidth: 58, halign: 'right' }, 7: { cellWidth: 58, halign: 'right' }, 8: { cellWidth: 72, halign: 'right' }, 9: { cellWidth: 86, halign: 'right' } },
+  });
+
+  const summary = [
+    ['Material Value', money(materialValue)],
+    ['Freight / Transport Charges', money(b.freight)],
+    ['Other Adjustments', money(b.other)],
+    ['Taxable Value', money(b.taxable)],
+    [`GST @ ${Number(b.gstPct) || 0}%`, money(b.gstAmt)],
+    ['Grand Total', money(b.total)],
+  ];
+  const summaryRows = summary.map(([label, value], index) => index === 0
+    ? [{ content: `Amount in words\n${clean(inWords(b.total))}`, rowSpan: summary.length, styles: { fontStyle: 'bold', valign: 'top' } }, label, value]
+    : ['', label, value]);
+  autoTable(doc, {
+    ...grid, startY: doc.lastAutoTable.finalY,
+    body: summaryRows,
+    columnStyles: { 0: { cellWidth: 470 }, 1: { cellWidth: 135, halign: 'right' }, 2: { cellWidth: 135, halign: 'right', fontStyle: 'bold' } },
+  });
+  doc.setFontSize(8); doc.setFont(undefined, 'normal');
+  doc.text('This is a commercial estimate and not a tax invoice.', margin, doc.lastAutoTable.finalY + 18);
+  doc.setFont(undefined, 'bold'); doc.text(`For ${clean(co.name)}`, pageWidth - margin, doc.lastAutoTable.finalY + 18, { align: 'right' });
+  doc.setFont(undefined, 'normal');
+  printPdf(doc);
+}
