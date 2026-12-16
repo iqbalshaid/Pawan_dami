@@ -121,7 +121,7 @@ export async function downloadInvoice(a, state) {
     { content: String(i + 1), styles: { halign: 'center' } },
     {
       content: t(l.desc ? `${l.desc} ${l.size || ''}`.trim() : linesFor(a, l.orderRef).map((x) => `${x.desc} ${x.size || ''}`.trim()).join('\n') || 'Goods')
-        + (itemWiseRate ? `${l.pcs ? `\nPcs ${l.pcs}` : ''}${l.diffType ? ` · ${t(l.diffType)}` : ''}\nBasic ${money(l.rate)} + Diff ${money(l.diff)} + Loading ${money(l.loading)}` : ''),
+        + (itemWiseRate ? `${l.pcs ? `\nPcs ${l.pcs}` : ''}\nBasic ${money(l.rate)} + Diff ${money(l.diff)} + Loading ${money(l.loading)}` : ''),
       styles: { fontStyle: 'bold' },
     },
     hsn, { content: `${Number(l.qty).toFixed(3)} ${unit}`, styles: { halign: 'right', fontStyle: 'bold' } },
