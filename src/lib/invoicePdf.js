@@ -116,11 +116,16 @@ export async function downloadInvoice(a, state) {
   // ── goods: item, charges, GST ──
   const qty = Number(b.qty) || 0;
   const desc = a.items.map((i) => t(`${i.desc} ${i.size || ''}`.trim())).filter(Boolean);
+  const itemWiseRate = (b.lines || []).some((line) => line.finalRate != null);
   const lineRows = (b.lines || []).map((l, i) => [
     { content: String(i + 1), styles: { halign: 'center' } },
-    { content: t(linesFor(a, l.orderRef).map((x) => `${x.desc} ${x.size || ''}`.trim()).join('\n') || 'Goods'), styles: { fontStyle: 'bold' } },
+    {
+      content: t(l.desc ? `${l.desc} ${l.size || ''}`.trim() : linesFor(a, l.orderRef).map((x) => `${x.desc} ${x.size || ''}`.trim()).join('\n') || 'Goods')
+        + (itemWiseRate ? `${l.pcs ? `\nPcs ${l.pcs}` : ''}${l.diffType ? ` · ${t(l.diffType)}` : ''}\nBasic ${money(l.rate)} + Diff ${money(l.diff)} + Loading ${money(l.loading)}` : ''),
+      styles: { fontStyle: 'bold' },
+    },
     hsn, { content: `${Number(l.qty).toFixed(3)} ${unit}`, styles: { halign: 'right', fontStyle: 'bold' } },
-    { content: money(l.rate), styles: { halign: 'right' } }, unit, { content: money(l.basic), styles: { halign: 'right' } },
+    { content: money(itemWiseRate ? l.finalRate : l.rate), styles: { halign: 'right' } }, unit, { content: money(l.basic), styles: { halign: 'right' } },
   ]);
   const rows = lineRows.length ? lineRows : [[
     { content: '1', styles: { halign: 'center' } },
@@ -129,8 +134,11 @@ export async function downloadInvoice(a, state) {
     { content: money(b.rate), styles: { halign: 'right' } }, unit, { content: money(b.basic), styles: { halign: 'right' } },
   ]];
   const charge = (label, amt, pct) => Number(amt) && rows.push(['', { content: label, styles: { fontStyle: 'bolditalic', halign: 'right' } }, '', '', pct ? { content: `${pct}`, styles: { halign: 'right' } } : '', pct ? '%' : '', { content: money(amt), styles: { halign: 'right' } }]);
-  charge('Gauge / Size Difference', b.gauge);
-  charge('Additional Charges', b.extra);
+  // For item-wise invoices, Difference and Loading are already part of each final rate.
+  if (!itemWiseRate) {
+    charge('Gauge / Size Difference', b.gauge);
+    charge('Additional Charges', b.extra);
+  }
   charge('Freight / Transport Charges', b.freight);
   charge('Other Adjustments', b.other);
   const gst = Number(b.gstPct) || 0;
@@ -141,7 +149,7 @@ export async function downloadInvoice(a, state) {
   rows.push(['', { content: 'Total', styles: { halign: 'right', fontStyle: 'bold' } }, '', { content: `${qty.toFixed(3)} ${unit}`, styles: { halign: 'right', fontStyle: 'bold' } }, '', '', { content: `Rs. ${money(b.total)}`, styles: { halign: 'right', fontStyle: 'bold' } }]);
   autoTable(doc, {
     ...grid, startY: doc.lastAutoTable.finalY,
-    head: [['Sl\nNo.', 'Description of Goods', 'HSN/SAC', 'Quantity', 'Rate', 'per', 'Amount']],
+    head: [['Sl\nNo.', 'Description of Goods', 'HSN/SAC', 'Quantity', itemWiseRate ? 'Final Rate' : 'Rate', 'per', 'Amount']],
     headStyles: { fillColor: [255, 255, 255], textColor: 20, fontStyle: 'normal', halign: 'center' },
     body: rows,
     columnStyles: { 0: { cellWidth: 28 }, 2: { cellWidth: 56 }, 3: { cellWidth: 82 }, 4: { cellWidth: 56 }, 5: { cellWidth: 32, halign: 'center' }, 6: { cellWidth: 78 } },

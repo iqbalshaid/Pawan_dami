@@ -9,7 +9,7 @@
 -- Run once: Supabase → SQL Editor → New query → paste this whole file → Run. Safe to run again.
 -- The app works before and after it is run (it falls back to the old page names until this is done).
 
--- Invoice Quantity Adjustment is a separate Sales step between Final Weighment and Invoice.
+-- Invoice Quantity Adjustment is a separate Sales / Purchase step between Final Weighment and Invoice / GRN.
 CREATE OR REPLACE FUNCTION public.module_at(p_stage text, p_type text)
  RETURNS text
  LANGUAGE sql
@@ -86,7 +86,11 @@ begin
     -- Advice screen (permission key 'inventory' – the page name 'inventory' is the Stock page above).
     k := case p_page when 'advice' then 'inventory' else p_page end;
     if p_sub not in ('sales', 'purchase') or (
-      p_page = 'adjustment' and not (public.can_do('sales.adjustment', 'view') or public.can_do('sales.billing', 'view') or public.can_do('sales.docverify', 'view'))
+      p_page = 'adjustment' and not (
+        public.can_do(p_sub || '.adjustment', 'view')
+        or (p_sub = 'sales' and (public.can_do('sales.billing', 'view') or public.can_do('sales.docverify', 'view')))
+        or (p_sub = 'purchase' and public.can_do('purchase.grn', 'view'))
+      )
     ) or (
       p_page <> 'adjustment' and not public.can_do(p_sub || '.' || k, 'view')
     ) then
@@ -163,7 +167,11 @@ begin
       end if;
     elsif (old.data ->> 'stage') is distinct from (new.data ->> 'stage') then
       if public.module_at(old.data ->> 'stage', t) = 'adjustment' then
-        if not (public.can_do('sales.adjustment', 'action') or public.can_do('sales.billing', 'action') or public.can_do('sales.docverify', 'action')) then
+        if not (
+          public.can_do(t || '.adjustment', 'action')
+          or (t = 'sales' and (public.can_do('sales.billing', 'action') or public.can_do('sales.docverify', 'action')))
+          or (t = 'purchase' and public.can_do('purchase.grn', 'action'))
+        ) then
           raise exception 'No permission for the invoice quantity adjustment step';
         end if;
       elsif not public.can_do(t || '.' || public.module_at(old.data ->> 'stage', t), 'action') then

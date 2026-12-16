@@ -10,7 +10,7 @@ export const SUBSYSTEMS = [
 // Sales (loaded truck goes out):  Advice → Verification → First Weighment → Loading → Final Weighment
 //   → Invoice Quantity Adjustment → Invoice & Document Verification → Gate Pass → Gate-Out
 // Purchase (truck unloads, leaves EMPTY – supplier already billed, nothing of ours travels with it):
-//   Advice → Verification → First Weighment → Unloading → Final Weighment → Material Receipt (GRN) → Gate-Out
+//   Advice → Verification → First Weighment → Unloading → Final Weighment → Invoice Quantity Adjustment → Material Receipt (GRN) → Gate-Out
 // `only` limits a module to one subsystem.
 export const MODULES = [
   // Paperwork that comes BEFORE a truck: Sales Order (customer) / Purchase Order (vendor → Create PO → verification).
@@ -24,7 +24,7 @@ export const MODULES = [
   { key: 'weighin', label: 'First Weighment', actions: ['view', 'action'] },
   { key: 'loading', label: 'Loading / Unloading', actions: ['view', 'action'] },
   { key: 'weighout', label: 'Final Weighment', actions: ['view', 'action'] },
-  { key: 'adjustment', label: 'Invoice Quantity Adjustment', actions: ['view', 'action'], only: 'sales' },
+  { key: 'adjustment', label: 'Invoice Quantity Adjustment', actions: ['view', 'action'] },
   { key: 'billing', label: 'Invoice & Document Verification', actions: ['view', 'action'], only: 'sales' },
   { key: 'gatepass', label: 'Gate Pass', actions: ['view', 'action'], only: 'sales' },
   { key: 'grn', label: 'Material Receipt (GRN)', actions: ['view', 'action'], only: 'purchase' },
@@ -155,12 +155,12 @@ export const STAGES = {
 
 // The process-control chain per subsystem, shown on the dashboard.
 export const SOP_FLOW = ['Advice', 'Verification', 'First Weighment', 'Loading', 'Final Weighment', 'Invoice Quantity Adjustment', 'Invoice & Document Verification', 'Gate Pass', 'Gate-Out'];
-export const PURCHASE_FLOW = ['Advice', 'Verification', 'First Weighment', 'Unloading', 'Final Weighment', 'Material Receipt (GRN)', 'Gate-Out'];
+export const PURCHASE_FLOW = ['Advice', 'Verification', 'First Weighment', 'Unloading', 'Final Weighment', 'Invoice Quantity Adjustment', 'Material Receipt (GRN)', 'Gate-Out'];
 export const STAGE_ORDER = Object.keys(STAGES);
 
 // Purchase never passes through our billing / dispatch-document / gate-pass stages:
 // after Final Weighment (FINAL_DONE = GRN pending) the GRN moves it straight to CLEARED (Gate-Out pending).
-const PURCHASE_SKIP = ['ADJUSTMENT', 'BILLED', 'DOC_OK', 'GATEPASS'];
+const PURCHASE_SKIP = ['BILLED', 'DOC_OK', 'GATEPASS'];
 const SALES_STAGES = ['CREATED', 'GATED_IN', 'TARE_DONE', 'LOADED', 'ADJUSTMENT', 'FINAL_DONE', 'GATEPASS', 'CLEARED', 'OUT'];
 export const stagesFor = (sub) => (sub === 'purchase' ? STAGE_ORDER.filter((s) => !PURCHASE_SKIP.includes(s)) : SALES_STAGES);
 // Gate-Out step label (same for Sales and Purchase).
@@ -208,7 +208,7 @@ export function normalizeAdvice(a) {
     const time = billing?.time || a.final?.time;
     grn = {
       grnNo: `GRN-${new Date(time || Date.now()).getFullYear()}-${String(a.no).slice(-4)}`,
-      netQty: net, invoiceQty: billing?.qty ?? net, quality: 'Accepted', remark: '', time, by: '',
+      netQty: net, invoiceQty: a.invoiceAdjustment?.qty ?? billing?.qty ?? net, quality: 'Accepted', remark: '', time, by: '',
     };
   }
   return { ...rest, stage, ...(grn ? { grn } : {}) };
@@ -262,7 +262,7 @@ const STEP_TIMES = {
   weighout: { from: (a) => a.loading?.end, done: (a) => a.final?.time },
   adjustment: { from: (a) => a.final?.time, done: (a) => a.invoiceAdjustment?.time },
   billing: { from: (a) => a.invoiceAdjustment?.time || a.final?.time, done: (a) => a.billing?.time },
-  grn: { from: (a) => a.final?.time, done: (a) => a.grn?.time },
+  grn: { from: (a) => a.invoiceAdjustment?.time || a.final?.time, done: (a) => a.grn?.time },
   gatepass: { from: (a) => a.billing?.time, done: (a) => a.dispatch?.time },
   gateout: { from: (a) => (a.type === 'purchase' ? a.grn?.time : a.dispatch?.time || a.billing?.time), done: (a) => a.gateOut?.time },
 };

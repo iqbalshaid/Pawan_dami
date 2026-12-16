@@ -218,6 +218,12 @@ input[type=checkbox] { width: auto; }
 .amt tr.sum td { border-top: 1px solid var(--line); font-weight: 600; }
 .amt tr.grand td { border-top: 2px solid var(--ink); font-weight: 700; font-size: 15px; }
 .amt .pct { width: 64px; display: inline-block; padding: 3px 6px; } .stat.teal { border-color: var(--teal); } .stat.green { border-color: var(--green); }
+.invoice-price { min-width: 1120px; }
+.invoice-price td { white-space: nowrap; }
+.invoice-price td:nth-child(2), .invoice-price td:nth-child(3) { white-space: normal; min-width: 130px; }
+.invoice-price input { min-width: 76px; }
+.invoice-price td:nth-child(4) input { min-width: 56px; }
+.invoice-price td:nth-child(5) input { min-width: 82px; }
 .flow-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
 .flow-row .step { background: #eff6ff; border: 1px solid #bfdbfe; padding: 6px 12px; border-radius: 99px; font-weight: 600; }
 .flow-row i { color: var(--muted); font-style: normal; font-size: 18px; }

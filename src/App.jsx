@@ -34,7 +34,7 @@ const PAGES = {
 
 const ORDER = {
   sales: ['order', 'orderapproval', 'arrival', 'inventory', 'gatein', 'weighin', 'loading', 'weighout', 'adjustment', 'billing', 'gatepass', 'gateout'],
-  purchase: ['order', 'po', 'orderapproval', 'arrival', 'inventory', 'gatein', 'weighin', 'loading', 'weighout', 'grn', 'accounts', 'gateout'],
+  purchase: ['order', 'po', 'orderapproval', 'arrival', 'inventory', 'gatein', 'weighin', 'loading', 'weighout', 'adjustment', 'grn', 'accounts', 'gateout'],
 };
 // Pages folded under one collapsible heading inside a subsystem (down arrow opens them).
 const SUB_GROUPS = {

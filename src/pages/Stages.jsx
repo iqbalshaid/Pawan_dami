@@ -612,7 +612,7 @@ function WeightForm({ a, sub, done, mode }) {
       ? { weight: Number(mw), photo: '', remark: remark.trim(), method, time: nowISO(), by: who }
       : { weight: Number(slip.w), photo, remark: '', method, time: nowISO(), by: who };
     if (extra) rec.extra = { kg: extraKg, less, adviceKg, loadingRemark: a.loading?.changeNote || '', remark: extra };
-    updateAdvice(a.id, first ? { stage: 'TARE_DONE', tare: rec } : { stage: a.type === 'sales' ? 'ADJUSTMENT' : 'FINAL_DONE', final: rec });
+    updateAdvice(a.id, first ? { stage: 'TARE_DONE', tare: rec } : { stage: 'ADJUSTMENT', final: rec });
     done();
   };
   return (
@@ -1055,7 +1055,35 @@ function AdviceVsActual({ a }) {
   );
 }
 
-/* ═══════════ 6. Invoice Quantity Adjustment (sales) ═══════════ */
+/** The commercial quantity chosen in Invoice Quantity Adjustment, not the physical loaded/unloaded quantity. */
+function InvoiceAdjustedQuantity({ a }) {
+  const { state } = useStore();
+  const r = a.invoiceAdjustment;
+  if (!r) return <AdviceVsActual a={a} />; // older records made before this step
+  const lines = r.lines?.length ? r.lines : a.items.map((i, index) => ({ ...i, index, qty: i.loadQty ?? i.planQty ?? 0 }));
+  return (
+    <>
+      <h4>Invoice Quantity Adjustment</h4>
+      <div className="sbs-col">
+        <div className="sbs-head">Quantity used for invoice{r.by ? <span className="muted"> · {r.by}</span> : null}</div>
+        <table className="tbl mini">
+          <thead><tr><th>Item</th><th>Size</th><th>Unit</th><th>Qty</th></tr></thead>
+          <tbody>
+            {lines.map((line, index) => (
+              <tr key={line.index ?? index}>
+                <td>{line.desc}</td><td>{[line.size, line.grade].filter(Boolean).join(' ') || '—'}</td>
+                <td>{unitOf(state.items, line) || 'MT'}</td><td><b>{line.qty}</b></td>
+              </tr>
+            ))}
+            <tr><td colSpan={3}><b>Total invoice quantity</b></td><td><b>{r.qty}</b></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+/* ═══════════ 6. Invoice Quantity Adjustment ═══════════ */
 
 function InvoiceQuantityAdjustmentForm({ a, sub, done, edit }) {
   const { updateAdvice, state } = useStore();
@@ -1081,14 +1109,15 @@ function InvoiceQuantityAdjustmentForm({ a, sub, done, edit }) {
   const finalQty = Math.round(lines.reduce((sum, line) => sum + (Number(line.qty) || 0), 0) * 1000) / 1000;
   const adjustmentQty = Math.round((finalQty - loadingQty) * 1000) / 1000;
   const valid = lines.length > 0 && lines.every((line) => line.qty !== '' && Number.isFinite(Number(line.qty)) && Number(line.qty) >= 0) && finalQty > 0;
+  const purchase = a.type === 'purchase';
 
   return (
     <>
-      <div className="alert info">Set the commercial invoice quantity here. The saved final quantity will automatically be used in Invoice & Document Verification.</div>
+      <div className="alert info">Set the commercial invoice quantity here. The saved final quantity will automatically be used in {purchase ? 'Material Receipt (GRN) and Accounts' : 'Invoice & Document Verification'}.</div>
       <AdviceVsActual a={a} />
       {whoField}
-      <h4>Loaded Quantity for Invoice</h4>
-      <p className="muted">Edit the Qty of each material exactly like Loading / Unloading. This changes only the invoice quantity, not the saved physical loading record.</p>
+      <h4>{purchase ? 'Supplier Invoice Quantity' : 'Loaded Quantity for Invoice'}</h4>
+      <p className="muted">Edit the Qty of each material exactly like Loading / Unloading. This changes only the invoice quantity, not the saved physical {purchase ? 'unloading' : 'loading'} record.</p>
       <table className="tbl mini">
         <thead><tr><th>Item</th><th>Size</th><th>Loaded Qty *</th><th>Unit</th></tr></thead>
         <tbody>
@@ -1116,7 +1145,7 @@ function InvoiceQuantityAdjustmentForm({ a, sub, done, edit }) {
           },
         });
         done();
-      }}>{edit ? 'Save Adjustment' : 'Save & Continue to Invoice'}</button>
+      }}>{edit ? 'Save Adjustment' : purchase ? 'Save & Continue to GRN' : 'Save & Continue to Invoice'}</button>
     </>
   );
 }
@@ -1142,13 +1171,15 @@ function InvoiceQuantityAdjustmentHistory({ a }) {
 }
 
 export function InvoiceQuantityAdjustmentPage({ sub }) {
+  const purchase = sub === 'purchase';
+  const title = purchase ? 'Supplier Invoice Quantity Adjustment' : 'Invoice Quantity Adjustment';
   return (
     <StagePage
-      sub={sub} module="adjustment" title="Invoice Quantity Adjustment"
-      subtitle="After final weighment, adjust the loaded quantity if needed. This final quantity is used on the tax invoice."
+      sub={sub} module="adjustment" title={title}
+      subtitle={`After final weighment, adjust the ${purchase ? 'supplier invoice' : 'loaded'} quantity if needed. This final quantity is used on the ${purchase ? 'GRN and Accounts' : 'tax invoice'}.`}
       tabs={[
-        { key: 'pending', label: 'Adjustment Pending', stages: ['ADJUSTMENT'], title: 'Invoice Quantity Adjustment', Form: InvoiceQuantityAdjustmentForm },
-        { key: 'history', label: 'History', stages: afterStage('ADJUSTMENT'), title: 'Invoice Quantity Adjustment History', Form: InvoiceQuantityAdjustmentHistory, readOnly: true, Edit: InvoiceQuantityAdjustmentForm, editable: (a) => a.stage === 'FINAL_DONE' && !!a.invoiceAdjustment },
+        { key: 'pending', label: 'Adjustment Pending', stages: ['ADJUSTMENT'], title, Form: InvoiceQuantityAdjustmentForm },
+        { key: 'history', label: 'History', stages: afterStage('ADJUSTMENT'), title: `${title} History`, Form: InvoiceQuantityAdjustmentHistory, readOnly: true, Edit: InvoiceQuantityAdjustmentForm, editable: (a) => a.stage === 'FINAL_DONE' && !!a.invoiceAdjustment },
       ]}
     />
   );
@@ -1175,45 +1206,64 @@ function BillingForm({ a, sub, done, edit }) {
   const masterHsn = ((state.items || []).find((m) => m.hsn && a.items.some((i) => lineIsItem(i, m)))
     || (state.items || []).find((m) => m.hsn && a.items.some((i) => String(i.desc || '').trim().toLowerCase() === String(m.name || '').trim().toLowerCase())))?.hsn || '';
   const [hsn, setHsn] = useState(old?.hsn || masterHsn);
-  // a truck that took material of several orders of the party: one invoice line per order, each with the qty and the rate of that order
-  const multi = isMulti(a);
-  const [lines, setLines] = useState(() => {
-    if (!multi) return [];
-    if (old?.lines?.length) return old.lines.map((l) => ({ orderRef: l.orderRef, qty: String(l.qty), rate: String(l.rate) }));
-    const invoiceLines = Array.isArray(a.invoiceAdjustment?.lines) ? a.invoiceAdjustment.lines : [];
-    const out = refsOf(a).map((ref) => {
-      const mine = linesFor(a, ref);
-      const ord = orderInfo(state.orders, state.advices, { type: a.type, orderRef: ref });
-      const adjusted = invoiceLines.filter((i) => String(i.orderRef || a.orderRef || '') === String(ref));
-      const qty = adjusted.length
-        ? adjusted.reduce((t, i) => t + (Number(i.qty) || 0), 0)
-        : mine.reduce((t, i) => t + Number(i.loadQty ?? i.planQty ?? 0), 0);
-      return { orderRef: ref, qty: Math.round(qty * 1000) / 1000, rate: Number(mine.find((i) => Number(i.rate) > 0)?.rate) || ord?.rate || Number(a.rate) || 0 };
+  // The invoice follows the paper bill: every material has its own basic rate, difference,
+  // loading and final rate. Quantity comes from Invoice Quantity Adjustment when available.
+  const [priceLines, setPriceLines] = useState(() => {
+    const adjusted = Array.isArray(a.invoiceAdjustment?.lines) && a.invoiceAdjustment.lines.length
+      ? a.invoiceAdjustment.lines
+      : a.items.map((item, index) => ({ ...item, index, qty: item.loadQty ?? item.planQty ?? 0 }));
+    const savedLines = old?.lines || [];
+    const initial = adjusted.map((line, position) => {
+      const index = Number.isFinite(Number(line.index)) ? Number(line.index) : position;
+      const item = a.items[index] || a.items[position] || {};
+      const saved = savedLines.find((x) => Number(x.index) === index)
+        || savedLines.find((x) => String(x.orderRef || '') === String(line.orderRef || item.orderRef || a.orderRef || '') && String(x.desc || '') === String(line.desc || item.desc || ''))
+        || (savedLines.length === 1 && adjusted.length === 1 ? savedLines[0] : null);
+      const qty = saved?.qty ?? line.qty ?? item.loadQty ?? item.planQty ?? 0;
+      const totalQty = adjusted.reduce((sum, x) => sum + (Number(x.qty ?? x.loadQty ?? x.planQty) || 0), 0) || 1;
+      return {
+        index, orderRef: line.orderRef || item.orderRef || a.orderRef || '', desc: line.desc || item.desc || '', size: line.size || item.size || '', grade: line.grade || item.grade || '',
+        pcs: String(saved?.pcs ?? line.pcs ?? item.pcs ?? ''), diffType: saved?.diffType ?? line.diffType ?? item.diffType ?? '',
+        qty: String(qty), rate: String(saved?.rate ?? item.rate ?? a.rate ?? ''),
+        diff: String((saved?.diff ?? (Number(old?.gauge || 0) / totalQty)) || ''),
+        loading: String((saved?.loading ?? (Number(old?.extra || 0) / totalQty)) || ''),
+      };
     });
-    // The saved adjustment is the quantity to invoice. Put any difference on the last order line.
-    const targetQty = finalAdjustedQty ?? (net != null ? net / 1000 : null);
-    if (targetQty != null && out.length) { const diff = targetQty - out.reduce((t, l) => t + l.qty, 0); out[out.length - 1].qty = Math.max(0, Math.round((out[out.length - 1].qty + diff) * 1000) / 1000); }
-    return out.map((l) => ({ ...l, qty: String(l.qty), rate: String(l.rate || '') }));
+    // Older invoices had only one final quantity. Keep that quantity intact when opening them for editing.
+    if (!a.invoiceAdjustment?.lines?.length && Number(old?.qty) > 0 && initial.length) {
+      const difference = Number(old.qty) - initial.reduce((sum, line) => sum + (Number(line.qty) || 0), 0);
+      initial[initial.length - 1].qty = String(Math.max(0, Math.round(((Number(initial[initial.length - 1].qty) || 0) + difference) * 1000) / 1000));
+    }
+    return initial;
   });
-  const setLine = (i, k, v) => setLines((l) => l.map((x, n) => (n === i ? { ...x, [k]: v } : x)));
+  const setPriceLine = (index, key, value) => setPriceLines((all) => all.map((line, i) => (i === index ? { ...line, [key]: value } : line)));
   const [verified, setVerified] = useState(a.docVerify ? a.docVerify.verified || 'Yes' : ''); // '' | 'Yes' | 'No'
   const [verificationRemark, setVerificationRemark] = useState(a.docVerify?.remark || '');
   const [f, setF] = useState(old ? {
-    qty: String(old.qty ?? ''), rate: String(old.rate ?? ''), gauge: String(old.gauge || ''), extra: String(old.extra || ''),
     freight: exWorks ? '' : String(old.freight || ''), other: String(old.other || ''), gstPct: String(old.gstPct ?? '18'),
     invoiceNo: old.invoiceNo || '', ewayBill: old.ewayBill || '', remark: old.remark || '',
   } : {
-    qty: String(finalAdjustedQty ?? (net != null ? (net / 1000).toFixed(3) : loadedTotal(a) || '')), rate: String(a.rate || ''),
-    gauge: '', extra: '', freight: exWorks ? '' : String(a.freight || ''), other: '',
+    freight: exWorks ? '' : String(a.freight || ''), other: '',
     gstPct: '18', invoiceNo: nextInvoiceNo(), ewayBill: '', remark: '',
   });
   const n = (k) => Number(f[k]) || 0;
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
-  const linesQty = lines.reduce((t, l) => t + (Number(l.qty) || 0), 0);
-  const basic = multi ? lines.reduce((t, l) => t + (Number(l.qty) || 0) * (Number(l.rate) || 0), 0) : n('qty') * n('rate');
-  const qtyRateOk = multi ? lines.length > 0 && lines.every((l) => Number(l.qty) > 0 && Number(l.rate) > 0) : n('qty') > 0 && n('rate') > 0;
+  const calculatedLines = priceLines.map((line) => {
+    const qty = Number(line.qty) || 0;
+    const rate = Number(line.rate) || 0;
+    const diff = Number(line.diff) || 0;
+    const loading = Number(line.loading) || 0;
+    const finalRate = rate + diff + loading;
+    return { ...line, qty, rate, diff, loading, finalRate, amount: qty * finalRate };
+  });
+  const linesQty = calculatedLines.reduce((sum, line) => sum + line.qty, 0);
+  const basic = calculatedLines.reduce((sum, line) => sum + line.amount, 0);
+  const gauge = calculatedLines.reduce((sum, line) => sum + line.qty * line.diff, 0);
+  const extra = calculatedLines.reduce((sum, line) => sum + line.qty * line.loading, 0);
+  const averageRate = linesQty ? basic / linesQty : 0;
+  const qtyRateOk = calculatedLines.length > 0 && calculatedLines.every((line) => line.qty > 0 && line.rate > 0);
   const freightAmt = exWorks ? 0 : n('freight');
-  const taxable = basic + n('gauge') + n('extra') + freightAmt + n('other');
+  const taxable = basic + freightAmt + n('other');
   const gstAmt = (taxable * n('gstPct')) / 100;
   const total = taxable + gstAmt;
   const ok = f.invoiceNo.trim() && hsn.trim() && f.ewayBill.trim() && qtyRateOk && verified && (verified === 'Yes' || verificationRemark.trim());
@@ -1225,46 +1275,47 @@ function BillingForm({ a, sub, done, edit }) {
       </div>
       <div className="alert info">Freight terms: <b>{termsText(a.type, termsOf(a))}</b></div>
       {a.final?.method === 'photo' && typeof a.final?.weight !== 'number' && <div className="alert warn">Final weight is in the slip photo – enter the quantity from the slip.</div>}
-      <AdviceVsActual a={a} />
+      <InvoiceAdjustedQuantity a={a} />
       {whoField}
 
-      <h4>Invoice Value</h4>
+      <h4>Item-wise Invoice Calculation</h4>
+      <p className="muted" style={{ margin: '0 0 6px' }}>Final rate = Basic Rate + Difference + Loading. Item quantity is taken from Invoice Quantity Adjustment.</p>
+      <div className="tbl-scroll">
+      <table className="tbl mini invoice-price">
+        <thead><tr><th>S. No.</th><th>Item</th><th>Size Description</th><th>Pcs</th><th>Diff Type</th><th>Qty (MT) *</th><th>Basic Rate (₹/MT) *</th><th>Difference (₹/MT)</th><th>Loading (₹/MT)</th><th>Final Rate (₹/MT)</th><th>Amount (₹)</th></tr></thead>
+        <tbody>
+          {priceLines.map((line, index) => {
+            const calc = calculatedLines[index];
+            return <tr key={line.index ?? index}>
+              <td>{index + 1}</td>
+              <td>{line.desc || '—'}</td>
+              <td>{[line.size, line.grade].filter(Boolean).join(' ') || '—'}</td>
+              <td><input type="number" min="0" step="1" value={line.pcs} onChange={(e) => setPriceLine(index, 'pcs', e.target.value)} placeholder="—" /></td>
+              <td><input value={line.diffType} onChange={(e) => setPriceLine(index, 'diffType', e.target.value)} placeholder="e.g. New" /></td>
+              <td><input type="number" min="0" step="0.001" value={line.qty} onChange={(e) => setPriceLine(index, 'qty', e.target.value)} readOnly={finalAdjustedQty != null} /></td>
+              <td><input type="number" min="0" step="0.01" value={line.rate} onChange={(e) => setPriceLine(index, 'rate', e.target.value)} /></td>
+              <td><input type="number" step="0.01" value={line.diff} onChange={(e) => setPriceLine(index, 'diff', e.target.value)} placeholder="0" /></td>
+              <td><input type="number" step="0.01" value={line.loading} onChange={(e) => setPriceLine(index, 'loading', e.target.value)} placeholder="0" /></td>
+              <td><b>{inr(calc.finalRate)}</b></td>
+              <td><b>{inr(calc.amount)}</b></td>
+            </tr>;
+          })}
+          <tr className="sum"><td colSpan={5}><b>Total</b></td><td><b>{Math.round(linesQty * 1000) / 1000}</b></td><td /><td><b>{inr(gauge)}</b></td><td><b>{inr(extra)}</b></td><td><b>{inr(averageRate)}</b></td><td><b>{inr(basic)}</b></td></tr>
+        </tbody>
+      </table>
+      </div>
+
       <div className="form-grid">
-        {!multi && <Field label="Final billing quantity (MT) *" hint={finalAdjustedQty != null ? 'Set in Invoice Quantity Adjustment' : undefined}><input type="number" step="0.001" value={f.qty} onChange={set('qty')} readOnly={finalAdjustedQty != null} /></Field>}
-        {!multi && <Field label="Applicable order rate (₹/MT) *"><input type="number" value={f.rate} onChange={set('rate')} /></Field>}
-        <Field label="Gauge / size difference (₹)"><input type="number" value={f.gauge} onChange={set('gauge')} placeholder="0" /></Field>
-        <Field label="Additional charges (₹)"><input type="number" value={f.extra} onChange={set('extra')} placeholder="0" /></Field>
         <Field label="Freight / transport charges (₹)" hint={exWorks ? 'Ex-Works – freight is paid by the party, not added to invoice' : 'FOR – freight is added to invoice'}>
           <input type="number" value={exWorks ? '' : f.freight} onChange={set('freight')} placeholder="0" disabled={exWorks} />
         </Field>
         <Field label="Other approved adjustments (₹)"><input type="number" value={f.other} onChange={set('other')} placeholder="0" /></Field>
       </div>
-
-      {multi && (
-        <>
-          <p className="muted" style={{ margin: '0 0 6px' }}>This truck took material of {lines.length} orders – one invoice line per order, each at the rate of its order. Total qty should match the final invoice quantity{finalAdjustedQty != null ? ` (${finalAdjustedQty})` : net != null ? ' (' + (net / 1000).toFixed(3) + ')' : ''}.</p>
-          <table className="tbl mini">
-            <thead><tr><th>Order</th><th>Material</th><th>Qty *</th><th>Rate (₹/MT) *</th><th>Amount</th></tr></thead>
-            <tbody>
-              {lines.map((l, i) => (
-                <tr key={l.orderRef}>
-                  <td><b>{l.orderRef}</b></td>
-                  <td>{linesFor(a, l.orderRef).map((x) => [x.desc, x.size, x.grade].filter(Boolean).join(' ')).join(', ')}</td>
-                  <td><input type="number" step="0.001" value={l.qty} onChange={(e) => setLine(i, 'qty', e.target.value)} style={{ width: 100 }} /></td>
-                  <td><input type="number" value={l.rate} onChange={(e) => setLine(i, 'rate', e.target.value)} style={{ width: 100 }} /></td>
-                  <td>{inr((Number(l.qty) || 0) * (Number(l.rate) || 0))}</td>
-                </tr>
-              ))}
-              <tr><td colSpan={2}><b>Total</b></td><td><b>{Math.round(linesQty * 1000) / 1000}</b></td><td /><td><b>{inr(basic)}</b></td></tr>
-            </tbody>
-          </table>
-        </>
-      )}
       <table className="tbl mini amt">
         <tbody>
-          <tr><td>Basic value ({multi ? linesQty : n('qty')} × ₹ {Number(f.rate || 0).toLocaleString('en-IN')})</td><td>{inr(basic)}</td></tr>
-          <tr><td>Gauge / size difference</td><td>{inr(n('gauge'))}</td></tr>
-          <tr><td>Additional charges</td><td>{inr(n('extra'))}</td></tr>
+          <tr><td>Material value (item-wise final rates)</td><td>{inr(basic)}</td></tr>
+          <tr><td>Difference included in final rates</td><td>{inr(gauge)}</td></tr>
+          <tr><td>Loading included in final rates</td><td>{inr(extra)}</td></tr>
           <tr><td>Freight {exWorks && <span className="muted">(Ex-Works – not added)</span>}</td><td>{inr(freightAmt)}</td></tr>
           <tr><td>Other adjustments</td><td>{inr(n('other'))}</td></tr>
           <tr className="sum"><td>Taxable value</td><td>{inr(taxable)}</td></tr>
@@ -1297,9 +1348,13 @@ function BillingForm({ a, sub, done, edit }) {
 
       <button className="btn primary" disabled={!ok} onClick={() => {
         const time = nowISO();
+        const savedLines = calculatedLines.map((line) => ({
+          index: line.index, orderRef: line.orderRef, desc: line.desc, size: line.size, grade: line.grade, pcs: Number(line.pcs) || 0, diffType: line.diffType || '',
+          qty: line.qty, rate: line.rate, diff: line.diff, loading: line.loading, finalRate: line.finalRate, basic: line.amount,
+        }));
         const billing = {
-          qty: multi ? Math.round(linesQty * 1000) / 1000 : n('qty'), rate: multi ? (linesQty ? Math.round((basic / linesQty) * 100) / 100 : 0) : n('rate'), basic, gauge: n('gauge'),
-          ...(multi ? { lines: lines.map((l) => ({ orderRef: l.orderRef, qty: Number(l.qty) || 0, rate: Number(l.rate) || 0, basic: (Number(l.qty) || 0) * (Number(l.rate) || 0) })) } : {}), extra: n('extra'), freight: freightAmt, terms: termsOf(a), other: n('other'),
+          qty: Math.round(linesQty * 1000) / 1000, rate: Math.round(averageRate * 100) / 100, basic, gauge, lines: savedLines,
+          extra, freight: freightAmt, terms: termsOf(a), other: n('other'),
           taxable, gstPct: n('gstPct'), gstAmt, total,
           invoiceNo: f.invoiceNo.trim(), hsn: hsn.trim(), ewayBill: f.ewayBill.trim(), remark: f.remark.trim(),
           time: old?.time || time, by: old?.by || who, ...(old ? { editedBy: who, editedAt: time } : {}),
@@ -1308,17 +1363,16 @@ function BillingForm({ a, sub, done, edit }) {
           verified, remark: verified === 'No' ? verificationRemark.trim() : '', time: a.docVerify?.time || time, by: a.docVerify?.by || who,
           ...(a.docVerify ? { editedBy: who, editedAt: time } : {}),
         };
-        // the rate typed here is the rate of this truck's advice and of its (single-product) order – every page then shows the same rate
-        const newRate = multi ? Number(lines[0]?.rate) || 0 : n('rate');
-        const rateOfRef = (ref) => Number(lines.find((l) => l.orderRef === ref)?.rate) || newRate;
+        const newRate = Number(savedLines[0]?.rate) || Number(a.rate) || 0;
+        const rateOfRef = (ref) => Number(savedLines.find((line) => line.orderRef === ref)?.rate) || newRate;
         updateAdvice(a.id, {
           ...(edit ? {} : { stage: 'GATEPASS' }), billing, docVerify, rate: newRate,
-          ...(multi ? { items: a.items.map((i) => ({ ...i, rate: rateOfRef(i.orderRef || a.orderRef) })) } : {}),
+          items: a.items.map((item, index) => ({ ...item, rate: Number(savedLines.find((line) => Number(line.index) === index)?.rate) || rateOfRef(item.orderRef || a.orderRef) })),
         });
-        // the rate typed here is also the rate of each (single-product) order of this truck
-        (multi ? refsOf(a) : [a.orderRef]).forEach((ref) => {
+        // Apply the basic rate back to each single-product order for consistent pricing across screens.
+        [...new Set(savedLines.map((line) => line.orderRef).filter(Boolean))].forEach((ref) => {
           const ord = orderInfo(state.orders, state.advices, { type: a.type, orderRef: ref })?.o;
-          const rt = multi ? rateOfRef(ref) : newRate;
+          const rt = rateOfRef(ref);
           if (ord && ord.items.length === 1 && Number(ord.items[0].rate) !== rt) updateOrder(ord.id, { items: [{ ...ord.items[0], rate: rt }] });
         });
         done();
@@ -1335,8 +1389,15 @@ function BillingHistory({ a }) {
     <History
       rec={a.billing} notDone="Invoice and document verification are not complete yet." title="Invoice & Document Verification History"
       rows={(b) => [
-        ...(b.lines?.length ? b.lines.map((l) => [`${l.orderRef} – Qty × Rate`, `${l.qty} × ${inr(l.rate)} = ${inr(l.basic)}`]) : [['Qty × Rate', `${b.qty} × ${inr(b.rate)}`]]),
-        ['Basic Value', inr(b.basic)],
+        ...(b.lines?.length ? b.lines.map((l, index) => [
+          `${l.desc || l.orderRef || `Item ${index + 1}`} ${l.size || ''}`.trim(),
+          l.finalRate != null
+            ? `${l.pcs ? `${l.pcs} Pcs · ` : ''}${l.diffType ? `${l.diffType} · ` : ''}${l.qty} MT × (${inr(l.rate)} + ${inr(l.diff)} + ${inr(l.loading)}) = ${inr(l.finalRate)} / MT · ${inr(l.basic)}`
+            : `${l.qty} × ${inr(l.rate)} = ${inr(l.basic)}`,
+        ]) : [['Qty × Rate', `${b.qty} × ${inr(b.rate)}`]]),
+        ['Material Value', inr(b.basic)],
+        Number(b.gauge) !== 0 && ['Difference included in final rates', inr(b.gauge)],
+        Number(b.extra) !== 0 && ['Loading included in final rates', inr(b.extra)],
         ['Taxable Value', inr(b.taxable)],
         [`GST (${b.gstPct}%)`, inr(b.gstAmt)],
         ['Invoice Total', <b>{inr(b.total)}</b>],
@@ -1353,7 +1414,7 @@ function BillingHistory({ a }) {
     >
       <InvoiceDownload a={a} />
       {a.billing && <PaymentsTable list={paymentsOf(a.salesPay)} billAmount={Number(a.billing.total) || 0} title="Payments received" />}
-      <AdviceVsActual a={a} />
+      <InvoiceAdjustedQuantity a={a} />
     </History>
   );
 }
@@ -1455,7 +1516,9 @@ function GrnForm({ a, sub, done, edit }) {
   const net = netOf(a);
   const netMT = net != null ? net / 1000 : null;
   const old = edit ? a.grn || {} : null;
-  const [invoiceQty, setInvoiceQty] = useState(String(old ? old.invoiceQty ?? '' : loadedTotal(a) || ''));
+  const adjustedInvoiceQty = Number(a.invoiceAdjustment?.qty);
+  const hasAdjustedInvoiceQty = Number.isFinite(adjustedInvoiceQty) && adjustedInvoiceQty > 0;
+  const [invoiceQty, setInvoiceQty] = useState(String(old ? old.invoiceQty ?? '' : hasAdjustedInvoiceQty ? adjustedInvoiceQty : loadedTotal(a) || ''));
   const [quality, setQuality] = useState(old?.quality || 'Accepted');
   const [remark, setRemark] = useState(old?.remark || '');
   const seq = String(state.advices.filter((x) => x.grn).length + 1).padStart(4, '0');
@@ -1481,10 +1544,10 @@ function GrnForm({ a, sub, done, edit }) {
           Received vs ordered: <b>{sgn(orderedDiff)}</b> {off(orderedDiff, ordered) ? (orderedDiff < 0 ? '(received less – enter remark)' : '(received more – enter remark)') : '(full quantity received)'}
         </div>
       )}
-      <AdviceVsActual a={a} />
+      <InvoiceAdjustedQuantity a={a} />
       {whoField}
       <div className="form-grid">
-        <Field label="Supplier invoice quantity *"><input type="number" step="0.001" value={invoiceQty} onChange={(e) => setInvoiceQty(e.target.value)} /></Field>
+        <Field label="Supplier invoice quantity *" hint={hasAdjustedInvoiceQty ? 'Set in Invoice Quantity Adjustment' : undefined}><input type="number" step="0.001" value={invoiceQty} onChange={(e) => setInvoiceQty(e.target.value)} readOnly={hasAdjustedInvoiceQty} /></Field>
         <Field label="Quality *">
           <Select value={quality} onChange={(e) => setQuality(e.target.value)}>
             <option>Accepted</option>
@@ -1528,7 +1591,7 @@ function GrnHistory({ a }) {
         g.editedAt && ['Last edited', doneBy(g.editedAt, g.editedBy)],
       ]}
     >
-      <AdviceVsActual a={a} />
+      <InvoiceAdjustedQuantity a={a} />
     </History>
   );
 }
@@ -1579,15 +1642,21 @@ function AccountsForm({ a, sub, done, edit }) {
   const amount = Number(f.amount) || 0;
   const hasPay = f.status === 'Paid';
   const paid = hasPay ? amount : 0;
+  const adjustedLines = Array.isArray(a.invoiceAdjustment?.lines) ? a.invoiceAdjustment.lines : [];
+  const adjustedQtyOf = (item, index) => {
+    const line = adjustedLines.find((x) => Number(x.index) === index);
+    return line ? Number(line.qty) || 0 : Number(item.loadQty ?? item.planQty ?? 0);
+  };
   // PO value of what was received: rate × quantity (per item when rates are on the advice, else the PO rate × net received)
   const poAmount = Math.round((a.items.some((i) => Number(i.rate) > 0)
-    ? a.items.reduce((t, i) => t + Number(i.rate || 0) * Number(i.loadQty ?? i.planQty ?? 0), 0)
-    : Number(a.rate || 0) * Number(a.grn?.netQty ?? a.grn?.invoiceQty ?? 0)) * 100) / 100;
+    ? a.items.reduce((t, i, index) => t + Number(i.rate || 0) * adjustedQtyOf(i, index), 0)
+    : Number(a.rate || 0) * Number(a.invoiceAdjustment?.qty ?? a.grn?.invoiceQty ?? a.grn?.netQty ?? 0)) * 100) / 100;
   const amtOff = poAmount > 0 && amount > 0 && Math.abs(amount - poAmount) > poAmount * 0.005;
   const ok = f.billNo.trim() && f.billDate && amount > 0 && (!hasPay || f.payDate);
   return (
     <>
-      <div className="alert info">GRN <b>{a.grn?.grnNo}</b> · Received {a.grn?.netQty != null ? `${Number(a.grn.netQty).toFixed(3)}` : 'see slip photo'} · Quality {a.grn?.quality}</div>
+      <div className="alert info">GRN <b>{a.grn?.grnNo}</b> · Invoice quantity <b>{a.invoiceAdjustment?.qty ?? a.grn?.invoiceQty ?? '—'}</b> · Received {a.grn?.netQty != null ? `${Number(a.grn.netQty).toFixed(3)}` : 'see slip photo'} · Quality {a.grn?.quality}</div>
+      <InvoiceAdjustedQuantity a={a} />
       {whoField}
       <h4>Supplier Bill</h4>
       <div className="form-grid">
@@ -1636,6 +1705,7 @@ function AccountsHistory({ a }) {
       rec={a.accounts} notDone="Supplier bill is not entered yet." title="Accounts & Finance History"
       rows={(c) => [
         ['Supplier bill', <b>{c.billNo}</b>], ['Bill date', c.billDate], ['Bill amount', inr(c.amount)], c.poAmount > 0 && ['Amount as per PO', inr(c.poAmount)],
+        a.invoiceAdjustment && ['Adjusted invoice quantity', `${a.invoiceAdjustment.qty} MT`],
         c.billPhoto && ['Bill image', <a href={c.billPhoto} target="_blank" rel="noreferrer">View</a>],
         ['Payment', c.status], ['Paid', inr(c.paid)], ['Balance', inr(c.balance)],
         c.payDate && ['Payment date', fmtDate(c.payDate)], c.mode && ['Mode', c.mode], c.ref && ['Reference', c.ref],
@@ -1643,7 +1713,7 @@ function AccountsHistory({ a }) {
         ['Entered', doneBy(c.time, c.by)],
         c.editedAt && ['Last edited', doneBy(c.editedAt, c.editedBy)],
       ]}
-    />
+    ><InvoiceAdjustedQuantity a={a} /></History>
   );
 }
 

@@ -107,7 +107,11 @@ begin
       if not public.can_do(t || '.inventory', 'create') then raise exception 'No permission to create a % advice', t; end if;
     elsif (old.data ->> 'stage') is distinct from (new.data ->> 'stage') then
       if public.module_at(old.data ->> 'stage', t) = 'adjustment' then
-        if not (public.can_do('sales.adjustment', 'action') or public.can_do('sales.billing', 'action') or public.can_do('sales.docverify', 'action')) then
+        if not (
+          public.can_do(t || '.adjustment', 'action')
+          or (t = 'sales' and (public.can_do('sales.billing', 'action') or public.can_do('sales.docverify', 'action')))
+          or (t = 'purchase' and public.can_do('purchase.grn', 'action'))
+        ) then
           raise exception 'No permission for the invoice quantity adjustment step';
         end if;
       elsif not public.can_do(t || '.' || public.module_at(old.data ->> 'stage', t), 'action') then
@@ -457,7 +461,11 @@ begin
   else
     -- a Sales / Purchase page
     if p_sub not in ('sales', 'purchase') or (
-      p_page = 'adjustment' and not (public.can_do('sales.adjustment', 'view') or public.can_do('sales.billing', 'view') or public.can_do('sales.docverify', 'view'))
+      p_page = 'adjustment' and not (
+        public.can_do(p_sub || '.adjustment', 'view')
+        or (p_sub = 'sales' and (public.can_do('sales.billing', 'view') or public.can_do('sales.docverify', 'view')))
+        or (p_sub = 'purchase' and public.can_do('purchase.grn', 'view'))
+      )
     ) or (
       p_page <> 'adjustment' and not public.can_do(p_sub || '.' || p_page, 'view')
     ) then

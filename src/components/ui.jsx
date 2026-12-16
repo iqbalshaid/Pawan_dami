@@ -329,6 +329,7 @@ export function Timeline({ a }) {
     { t: `Final Weighment (${a.type === 'purchase' ? 'empty vehicle' : 'loaded vehicle'}) – ${wtText(a.final)}${net != null ? ` · Net ${kg(net)}` : ''}`, time: a.final?.time, by: a.final?.by, note: a.final?.remark, img: a.final?.photo, done: !!a.final },
     ...(a.type === 'purchase'
       ? [
+          { t: `Invoice Quantity Adjustment${a.invoiceAdjustment ? ` · ${a.invoiceAdjustment.qty} MT` : ''}`, time: a.invoiceAdjustment?.time, by: a.invoiceAdjustment?.by, note: a.invoiceAdjustment?.remark, done: !!a.invoiceAdjustment },
           { t: `Material Receipt (GRN)${a.grn ? ` ${a.grn.grnNo} · ${a.grn.quality}` : ''}`, time: a.grn?.time, by: a.grn?.by, note: a.grn?.remark, done: !!a.grn },
           { t: 'Gate-Out (empty vehicle)', time: a.gateOut?.time, by: a.gateOut?.by, done: !!a.gateOut },
         ]
