@@ -69,6 +69,13 @@ input[type=checkbox] { width: auto; }
 .acts { white-space: nowrap; }
 .acts .btn + .btn { margin-left: 6px; }
 .clip { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.clip.reveal-cell { overflow: visible; text-overflow: clip; white-space: normal; }
+.see-more-cell { display: inline-flex; align-items: baseline; gap: 5px; max-width: 100%; min-width: 0; }
+.see-more-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.see-more-cell.open { display: block; }
+.see-more-cell.open .see-more-text { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+.see-more-btn { flex: 0 0 auto; border: 0; padding: 0; background: transparent; color: var(--brand); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.see-more-cell.open .see-more-btn { margin-left: 5px; }
 .stage-tbl { table-layout: fixed; min-width: 940px; }
 .stage-tbl .stage-col-action { width: 210px; }
 .stage-tbl .stage-col-action.wide { width: 350px; } /* rows with an extra button (Print Invoice / Photo / Edit) */
@@ -78,6 +85,7 @@ input[type=checkbox] { width: auto; }
 .stage-tbl .stage-col-status { width: 190px; }
 .stage-tbl .stage-col-extra { width: 130px; }
 .stage-tbl td:not(.acts) { overflow: hidden; text-overflow: ellipsis; }
+.stage-tbl td.clip.reveal-cell { overflow: visible; text-overflow: clip; white-space: normal; }
 .stage-tbl .clip { max-width: none; }
 .empty { text-align: center; padding: 36px; color: var(--muted); }
 

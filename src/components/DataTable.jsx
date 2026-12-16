@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import Ico from './Icon.jsx';
 import { Empty } from './ui.jsx';
 import { usePaged } from './Pager.jsx';
@@ -12,6 +12,20 @@ import { usePaged } from './Pager.jsx';
  *
  *   <DataTable rows={list} empty="No units." columns={[['Name', (u) => u.name], actionsColumn(edit, remove)]} />
  */
+/** A compact table value that can be expanded in place without opening another screen. */
+export function SeeMoreCell({ value, limit = 38 }) {
+  const [open, setOpen] = useState(false);
+  if (typeof value !== 'string' && typeof value !== 'number') return value;
+  const text = String(value);
+  if (text.length <= limit) return text;
+  return (
+    <span className={`see-more-cell${open ? ' open' : ''}`}>
+      <span className="see-more-text">{open ? text : `${text.slice(0, limit).trimEnd()}…`}</span>
+      <button type="button" className="see-more-btn" onClick={() => setOpen((v) => !v)}>{open ? 'See less' : 'See more'}</button>
+    </span>
+  );
+}
+
 export default function DataTable({ rows, columns, empty, rowStyle, mini }) {
   // the Edit / Delete (blank-header) column is always the first column, headed "Action"
   const all = columns.filter(Boolean);
@@ -28,7 +42,11 @@ export default function DataTable({ rows, columns, empty, rowStyle, mini }) {
       <tbody>
         {shown.map((r, n) => (
           <tr key={r.id ?? n} style={rowStyle?.(r)}>
-            {cols.map(([, cell, cls], i) => <td key={i} className={cls}>{cell(r)}</td>)}
+            {cols.map(([, cell, cls], i) => {
+              const value = cell(r);
+              const canExpand = (typeof value === 'string' || typeof value === 'number') && String(value).length > 38;
+              return <td key={i} className={`${cls || ''}${canExpand ? ' reveal-cell' : ''}`}>{canExpand ? <SeeMoreCell value={value} /> : value}</td>;
+            })}
           </tr>
         ))}
       </tbody>

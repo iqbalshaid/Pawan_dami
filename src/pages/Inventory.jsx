@@ -13,6 +13,7 @@ import { usePaged } from '../components/Pager.jsx';
 import { useListFilter } from '../components/ListFilter.jsx';
 import { fmtDate, fmtWeekDT } from '../components/format.js';
 import Select from '../components/Select.jsx';
+import { SeeMoreCell } from '../components/DataTable.jsx';
 
 const emptyItem = { desc: '', size: '', grade: '', reqQty: '', planQty: '' };
 // Purpose is fixed by the subsystem: a Sales truck only comes for Loading, a Purchase truck only for Unloading.
@@ -90,7 +91,7 @@ export function InventoryPage({ sub }) {
                   <td>{a.party || '—'}<SpecialTag on={a.special} remark={a.specialRemark} /><AdvanceTag on={/advance/i.test(a.payTerms || '')} /></td><td>{a.transport.name}</td>
                   <td>{orderRefText(a) || '—'}</td>
                   {sub === 'purchase' && <td>{a.arrival.biltyNo || '—'}</td>}
-                  {sub === 'purchase' && <td className="clip">{materialNames(a) || '—'}</td>}
+                  {sub === 'purchase' && <td className="clip reveal-cell"><SeeMoreCell value={materialNames(a) || '—'} /></td>}
                   <td>{rateText(rateOfAdvice(a, state))}</td>
                   {hasTat && <td>{tatOf(a)?.late ? <span className="badge red">{tatStatusText(tatOf(a), fmtWeekDT)}</span> : tatStatusText(tatOf(a), fmtWeekDT)}</td>}
                 </tr>
@@ -109,7 +110,7 @@ export function InventoryPage({ sub }) {
                   </td>
                   <td><b>{a.no}</b><div className="muted">{fmtDT(a.date)}</div></td>
                   <td>{a.party}<SpecialTag on={a.special} remark={a.specialRemark} /><AdvanceTag on={/advance/i.test(a.payTerms || '')} /></td>
-                  <td className="clip">{materialNames(a)}</td><td className="clip">{materialSizes(a)}</td>
+                  <td className="clip reveal-cell"><SeeMoreCell value={materialNames(a)} /></td><td className="clip reveal-cell"><SeeMoreCell value={materialSizes(a)} /></td>
                   <td>{rateText(rateOfAdvice(a, state))}</td>
                   <td>{plannedTotal(a)}</td>
                   <td><span className="truck sm">{a.transport.vehicle}</span></td>

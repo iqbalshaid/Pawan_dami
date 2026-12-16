@@ -62,7 +62,7 @@ const names = (state, type) => (state.vendors || []).filter((v) => v.type === ty
  * `use` ('sales' | 'purchase') = which Master → Products (Sales / Purchase tab) are offered in the "Product" picker; picking one fills
  * name / size / grade exactly (and the price when the row has a rate), so Inventory can count the line.
  */
-function ItemTable({ items, cols, onChange, use, hideAdd, nameOnly, onlyProduct, typeCol }) {
+function ItemTable({ items, cols, onChange, use, hideAdd, nameOnly, onlyProduct, typeCol, materialOnly = false }) {
   const { state } = useStore();
   const setItem = (i, k, v) => onChange(items.map((it, x) => (x === i ? { ...it, [k]: v } : it)));
   // onlyProduct = offer just that one product name (Sales Order: MS PIPE)
@@ -72,9 +72,14 @@ function ItemTable({ items, cols, onChange, use, hideAdd, nameOnly, onlyProduct,
     const m = products.find((x) => x.id === id);
     if (m) onChange(items.map((it, x) => (x === i ? { ...it, desc: m.name, size: m.size, grade: m.grade, uom: m.uom, ...(hasRate && !it.rate && m.rate ? { rate: m.rate } : {}) } : it)));
   };
+  // A direct Purchase Order only chooses the material. Width / thickness are selected
+  // later on its Unloading Advice, so strip a trailing range from its picker label.
+  const materialName = (name) => String(name || '').trim()
+    .replace(/\s+\d+\s*-\s*\d+(?:\s*[x*]\s*\d+(?:\.\d+)?)?$/i, '');
+  const displayName = (m) => (materialOnly ? materialName(m.name) : m.name);
   // The product list shows each name once; the Size list then offers only the sizes of the chosen product.
-  const productNames = [...new Set(products.map((m) => m.name))];
-  const variantsOf = (name) => products.filter((m) => m.name === name);
+  const productNames = [...new Set(products.map(displayName))];
+  const variantsOf = (name) => products.filter((m) => displayName(m) === name);
   const pickName = (i, name) => {
     const v = variantsOf(name);
     if (v.length === 1 && !nameOnly) return pick(i, v[0].id);
@@ -89,7 +94,10 @@ function ItemTable({ items, cols, onChange, use, hideAdd, nameOnly, onlyProduct,
           {items.map((it, i) => (
             <tr key={i}>
               <td>
-                <Select value={productNames.includes(it.desc) ? it.desc : ''} onChange={(e) => pickName(i, e.target.value)}>
+                <Select
+                  value={productNames.includes(it.desc) ? it.desc : ''}
+                  onChange={(e) => pickName(i, e.target.value)}
+                >
                   <option value="">{products.length ? '— Pick product —' : '— No products —'}</option>
                   {productNames.map((n) => <option key={n} value={n}>{n}</option>)}
                 </Select>
@@ -813,10 +821,10 @@ function PoDetail({ o, verify, onClose, title }) {
       </div>
       <h4>Items</h4>
       <table className="tbl mini">
-        <thead><tr><th>Item</th><th>Size</th><th>Unit</th><th>Qty</th><th>Rate (₹/MT)</th></tr></thead>
+        <thead><tr><th>Item</th><th>Unit</th><th>Qty</th><th>Rate (₹/MT)</th></tr></thead>
         <tbody>
-          {o.items.map((i, x) => <tr key={x}><td>{i.desc}</td><td>{i.size}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{i.qty}</td><td>{Number(i.rate) > 0 ? Number(i.rate).toLocaleString('en-IN') : '—'}</td></tr>)}
-          <tr><td colSpan={3}><b>Total</b></td><td><b>{qtyOf(o)}</b></td><td /></tr>
+          {o.items.map((i, x) => <tr key={x}><td>{i.desc}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{i.qty}</td><td>{Number(i.rate) > 0 ? Number(i.rate).toLocaleString('en-IN') : '—'}</td></tr>)}
+          <tr><td colSpan={2}><b>Total</b></td><td><b>{qtyOf(o)}</b></td><td /></tr>
         </tbody>
       </table>
       <h4>Where this order is now</h4>
@@ -843,12 +851,12 @@ function PoDetail({ o, verify, onClose, title }) {
 
 function PurchaseOrderForm({ onClose }) {
   const { state, createOrder, user } = useStore();
-  const [f, setF] = useState({ vendor: '', freightTerms: 'for', advance: false, advanceAmt: '', items: [{ ...emptyLine }] });
-  const valid = f.vendor.trim() && f.items.every((i) => i.desc && Number(i.qty) > 0 && Number(i.rate) > 0) && (!f.advance || Number(f.advanceAmt) > 0);
+  const [f, setF] = useState({ date: today(), vendor: '', freightTerms: 'for', advance: false, advanceAmt: '', items: [{ ...emptyLine }] });
+  const valid = f.date && f.vendor.trim() && f.items.every((i) => i.desc && Number(i.qty) > 0 && Number(i.rate) > 0) && (!f.advance || Number(f.advanceAmt) > 0);
   const save = () => {
     const items = f.items.map((i) => ({ ...i, qty: Number(i.qty) || 0, rate: Number(i.rate) || 0 }));
     createOrder('purchase', {
-      date: today(), dept: 'Purchase', requiredBy: '', priority: 'Normal', purpose: '', by: user.name, items, status: 'approved', verified: null,
+      date: f.date, dept: 'Purchase', requiredBy: '', priority: 'Normal', purpose: '', by: user.name, items, status: 'approved', verified: null,
       vendor: f.vendor.trim(), freightTerms: f.freightTerms,
       payTerms: f.advance ? 'advance' : '', advanceAmt: f.advance ? Number(f.advanceAmt) || 0 : '', paymentTerms: f.advance ? payTermsText({ payTerms: 'advance', advanceAmt: f.advanceAmt }) : '',
     });
@@ -859,6 +867,7 @@ function PurchaseOrderForm({ onClose }) {
       <p className="muted">After saving, make the PO in <b>Create PO</b>.</p>
       <div className="form-grid">
         <Field label="Vendor *" hint="Pick from Master → Vendors (Purchase)"><Combo options={names(state, 'Purchase')} value={f.vendor} onChange={(v) => setF({ ...f, vendor: v })} placeholder="Select vendor" /></Field>
+        <Field label="Purchase Order Date *"><input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></Field>
         <Field label="Freight Terms (EX / FOR)">
           <Select value={f.freightTerms} onChange={(e) => setF({ ...f, freightTerms: e.target.value })}>
             <option value="ex">{termsText('purchase', 'ex')}</option>
@@ -875,7 +884,7 @@ function PurchaseOrderForm({ onClose }) {
         <PartyCard name={f.vendor} type="Purchase" />
       </div>
       <h4>Material</h4>
-      <ItemTable use="purchase" items={f.items} onChange={(v) => setF({ ...f, items: v })} cols={[['size', 'Size'], ['qty', 'Qty *', 'number'], ['rate', 'Rate (₹/MT) *', 'number']]} />
+      <ItemTable nameOnly materialOnly use="purchase" items={f.items} onChange={(v) => setF({ ...f, items: v })} cols={[['qty', 'Qty *', 'number'], ['rate', 'Rate (₹/MT) *', 'number']]} />
     </Modal>
   );
 }
@@ -901,7 +910,7 @@ export function PurchaseOrderPage() {
           columns={[
             ['Order No.', noCell],
             ['Vendor', vendorOf],
-            ['Material', namesText, 'clip'], ['Size', sizesText, 'clip'], ['Rate (₹/MT)', ratesText, 'clip'], ['Payment Terms', (o) => (isAdvance(o) ? <AdvanceTag on /> : '—')], ['Qty', (o) => `${qtyOf(o)}`], ['Received', (o) => orderStatus(o, state.advices).done], ['Pending', (o) => orderStatus(o, state.advices).pending],
+            ['Material', namesText, 'clip'], ['Rate (₹/MT)', ratesText, 'clip'], ['Payment Terms', (o) => (isAdvance(o) ? <AdvanceTag on /> : '—')], ['Qty', (o) => `${qtyOf(o)}`], ['Received', (o) => orderStatus(o, state.advices).done], ['Pending', (o) => orderStatus(o, state.advices).pending],
             ['PO No.', (o) => o.po?.no || <span className="muted">Not made</span>],
             ['Verified', (o) => (isRejected(o) ? <span className="badge red">Rejected</span> : o.verified ? <span className="badge green">Verified</span> : <span className="badge amber">To verify</span>)],
             ['', (o) => <ViewBtn onClick={() => setView(o.id)} />, 'acts'],
@@ -926,8 +935,8 @@ function OrderDetail({ o, onClose, verify }) {
       <div className="grid2"><Row k="Date" v={fmtDate(o.date)} /><Row k="Freight Terms" v={termsText('purchase', o.freightTerms)} /><Row k="Payment Terms" v={isAdvance(o) ? payTermsText(o) || 'Advance Payment' : ''} /><Row k="Created By" v={o.by} /><Row k="PO" v="Not made yet – see Create PO" /></div>
       <h4>Items</h4>
       <table className="tbl mini">
-        <thead><tr><th>Item</th><th>Size</th><th>Unit</th><th>Qty</th><th>Rate (₹/MT)</th></tr></thead>
-        <tbody>{o.items.map((i, x) => <tr key={x}><td>{i.desc}</td><td>{i.size}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{i.qty}</td><td>{Number(i.rate) > 0 ? Number(i.rate).toLocaleString('en-IN') : '—'}</td></tr>)}</tbody>
+        <thead><tr><th>Item</th><th>Unit</th><th>Qty</th><th>Rate (₹/MT)</th></tr></thead>
+        <tbody>{o.items.map((i, x) => <tr key={x}><td>{i.desc}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{i.qty}</td><td>{Number(i.rate) > 0 ? Number(i.rate).toLocaleString('en-IN') : '—'}</td></tr>)}</tbody>
       </table>
       {verify && <RemarkField o={o} remark={remark} setRemark={setRemark} />}
     </Modal>
@@ -959,7 +968,7 @@ function PurchaseVerifyPage() {
           columns={[
             ['Order No.', noCell], ['PO No.', (o) => o.po?.no || <span className="muted">Not made</span>],
             ['Vendor', vendorOf],
-            ['Material', namesText, 'clip'], ['Size', sizesText, 'clip'], ['Rate (₹/MT)', ratesText, 'clip'], ['Payment Terms', (o) => (isAdvance(o) ? <AdvanceTag on /> : '—')], ['Qty', (o) => `${qtyOf(o)}`], ['Received', (o) => orderStatus(o, state.advices).done], ['Pending', (o) => orderStatus(o, state.advices).pending],
+            ['Material', namesText, 'clip'], ['Rate (₹/MT)', ratesText, 'clip'], ['Payment Terms', (o) => (isAdvance(o) ? <AdvanceTag on /> : '—')], ['Qty', (o) => `${qtyOf(o)}`], ['Received', (o) => orderStatus(o, state.advices).done], ['Pending', (o) => orderStatus(o, state.advices).pending],
             ['Created By', (o) => o.po?.by || o.by],
             ['', (o) => (<><ViewBtn onClick={() => setView({ id: o.id, verify: false })} />{' '}{canAct && <ActionBtn onClick={() => setView({ id: o.id, verify: true })} />}</>), 'acts'],
           ]}
@@ -1004,7 +1013,7 @@ function CreatePoQueue() {
   };
   const cols = [
     ['Order No.', noCell], ['PO No.', (o) => o.po?.no || <span className="muted">—</span>], ['Vendor', partyOf],
-    ['Material', namesText, 'clip'], ['Size', sizesText, 'clip'], ['Rate (₹/MT)', ratesText, 'clip'], ['Qty', (o) => `${qtyOf(o)}`], ['Received', (o) => orderStatus(o, state.advices).done], ['Pending', (o) => orderStatus(o, state.advices).pending],
+    ['Material', namesText, 'clip'], ['Rate (₹/MT)', ratesText, 'clip'], ['Qty', (o) => `${qtyOf(o)}`], ['Received', (o) => orderStatus(o, state.advices).done], ['Pending', (o) => orderStatus(o, state.advices).pending],
     ...(tabKey === 'done' ? [['PO Date', (o) => (o.po?.sentAt ? fmtDT(o.po.sentAt) : fmtDate(o.po?.date) || '—')]] : []),
     ['', (o) => (
       <>
@@ -1028,8 +1037,8 @@ function CreatePoQueue() {
           footer={canAct && !sel.po ? <button className="btn primary" onClick={() => { setView(null); setForm(sel.id); }}><Ico name="action" />Generate PO</button> : null}>
           <PartyCard name={partyOf(sel)} type={vtype} style={{ marginBottom: 10 }} />
           <table className="tbl mini">
-            <thead><tr><th>Item</th><th>Size</th><th>Unit</th><th>Qty</th></tr></thead>
-            <tbody>{sel.items.map((i, x) => <tr key={x}><td>{i.desc}</td><td>{i.size}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{i.qty}</td></tr>)}</tbody>
+            <thead><tr><th>Item</th><th>Unit</th><th>Qty</th></tr></thead>
+            <tbody>{sel.items.map((i, x) => <tr key={x}><td>{i.desc}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{i.qty}</td></tr>)}</tbody>
           </table>
         </Modal>
       )}
@@ -1213,11 +1222,11 @@ function PoForm({ o, onClose, onSave, onPreview }) {
       </Sec>
       <Sec icon="products" title="Items" sub="Qty from the order, rate and GST % from Master → Products – a change here changes the order too">
         <table className="tbl mini">
-          <thead><tr><th>#</th><th>Product</th><th>Size</th><th>Qty</th><th>Unit</th><th>Rate (₹/MT)</th><th>GST %</th><th>Amount</th></tr></thead>
+          <thead><tr><th>#</th><th>Product</th><th>Qty</th><th>Unit</th><th>Rate (₹/MT)</th><th>GST %</th><th>Amount</th></tr></thead>
           <tbody>
             {f.items.map((i, x) => (
               <tr key={x}>
-                <td>{x + 1}</td><td><b>{i.desc}</b></td><td>{[i.size, i.grade].filter(Boolean).join(' / ') || '—'}</td>
+                <td>{x + 1}</td><td><b>{i.desc}</b></td>
                 <td><input type="number" min="0" style={{ width: 90 }} value={i.qty} onChange={(e) => setItem(x, 'qty', e.target.value)} /></td>
                 <td>{i.uom || unitOf(state.items, i) || '—'}</td>
                 <td><input type="number" min="0" style={{ width: 110 }} value={i.rate} onChange={(e) => setItem(x, 'rate', e.target.value)} /></td>
@@ -1225,7 +1234,7 @@ function PoForm({ o, onClose, onSave, onPreview }) {
                 <td>{inr(lineAmt(i))}</td>
               </tr>
             ))}
-            {amount > 0 && <tr><td colSpan={7}><b>Total (with GST {inr(tax)})</b></td><td><b>{inr(amount + tax)}</b></td></tr>}
+            {amount > 0 && <tr><td colSpan={6}><b>Total (with GST {inr(tax)})</b></td><td><b>{inr(amount + tax)}</b></td></tr>}
           </tbody>
         </table>
       </Sec>

@@ -4,7 +4,7 @@ import { useStore } from '../store.jsx';
 import { PARTY_LABEL, blankUom, blankVendor, impactOf, vendorErrors } from '../data.js';
 import { Field, Modal, PageHead } from '../components/ui.jsx';
 import { STATES, DISTRICTS } from '../lib/indiaDistricts.js';
-import DataTable, { actionsColumn } from '../components/DataTable.jsx';
+import DataTable, { actionsColumn, SeeMoreCell } from '../components/DataTable.jsx';
 import ModalFooter from '../components/ModalFooter.jsx';
 import Tabs from '../components/Tabs.jsx';
 import ChoiceModal from '../components/ChoiceModal.jsx';
@@ -242,7 +242,7 @@ export function VendorsPage() {
         <DataTable
           rows={rows} empty={`No ${label.toLowerCase()} vendors.`}
           columns={[
-            ['Name', (v) => <><b>{v.name}</b><div className="muted clip">{v.address}</div></>],
+            ['Name', (v) => <><b>{v.name}</b><div className="muted clip reveal-cell"><SeeMoreCell value={v.address} /></div></>],
             ['Contact', (v) => <>{dash(v.contactName)}{v.contacts?.length > 0 && <div className="muted">+{v.contacts.length} more</div>}</>],
             ['Mobile', (v) => dash(v.mobile)], ['GST', (v) => dash(v.gst)],
             ['Email', (v) => dash(v.email)], ['State', (v) => dash(v.state)], ['District', (v) => dash(v.district)], ['TDS', (v) => v.tds],
