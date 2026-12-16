@@ -78,7 +78,7 @@ input[type=checkbox] { width: auto; }
 .see-more-cell.open .see-more-btn { margin-left: 5px; }
 .stage-tbl { table-layout: fixed; min-width: 940px; }
 .stage-tbl .stage-col-action { width: 210px; }
-.stage-tbl .stage-col-action.wide { width: 350px; } /* rows with an extra button (Print Invoice / Photo / Edit) */
+.stage-tbl .stage-col-action.wide { width: 590px; } /* View + Edit + Print Estimate + Print Invoice stay inside Action */
 .stage-tbl .stage-col-advice { width: 155px; }
 .stage-tbl .stage-col-truck { width: 130px; }
 .stage-tbl .stage-col-party { width: 185px; }
