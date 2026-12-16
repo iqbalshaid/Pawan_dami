@@ -40,7 +40,7 @@ export async function downloadEstimate(a, state) {
   autoTable(doc, {
     ...grid, startY: 72,
     body: [[
-      { content: `Customer\n${clean(a.billingInfo?.party || a.party || '-')}`, styles: { fontStyle: 'bold', cellWidth: 270 } },
+      { content: `Party Name\n${clean(a.party || a.billingInfo?.party || '-')}`, styles: { fontStyle: 'bold', cellWidth: 270 } },
       { content: `Advice No.\n${clean(a.no || '-')}`, styles: { cellWidth: 140 } },
       { content: `Vehicle No.\n${clean(a.transport?.vehicle || '-')}`, styles: { cellWidth: 140 } },
       { content: `Date\n${dmy(b.time)}`, styles: { cellWidth: 120 } },
@@ -85,7 +85,9 @@ export async function downloadEstimate(a, state) {
   ];
   const summaryRows = summary.map(([label, value], index) => index === 0
     ? [{ content: `Amount in words\n${clean(inWords(b.total))}`, rowSpan: summary.length, styles: { fontStyle: 'bold', valign: 'top' } }, label, value]
-    : ['', label, value]);
+    // The row-spanned amount-in-words cell is already present on these rows.
+    // Do not insert an empty cell here, otherwise the amount shifts outside the table.
+    : [label, value]);
   autoTable(doc, {
     ...grid, startY: doc.lastAutoTable.finalY,
     body: summaryRows,

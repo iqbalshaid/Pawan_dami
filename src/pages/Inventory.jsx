@@ -289,6 +289,12 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
     setF((s) => ({ ...s, items: s.items.map((it, x) => (x === i ? { ...it, desc: hit[0].name, size: hit[0].size, grade: types.length === 1 ? types[0] : '' } : it)) }));
   };
   const setItem = (i, k, v) => setF((s) => ({ ...s, items: s.items.map((it, x) => (x === i ? { ...it, [k]: v } : it)) }));
+  // Data entry is usually for one material type at a time. New rows inherit the
+  // first row's selected Type (Regular / J/L); it can still be changed per row.
+  const addItem = () => setF((s) => {
+    const firstType = s.items[0]?.grade || '';
+    return { ...s, items: [...s.items, { ...emptyItem, grade: firstType }] };
+  });
   const buy = sub === 'purchase';
   // qty of that product on the order this advice is for
   const orderedOf = () => (pickedOrder || source)?.total || 0; // the qty on the order (the order has just the product and its qty)
@@ -551,7 +557,7 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
           </div>
         );
       })()}
-      <button className="btn sm" onClick={() => set('items', [...f.items, { ...emptyItem }])}><Ico name="add" />Add item</button>
+      <button className="btn sm" onClick={addItem}><Ico name="add" />Add item</button>
 
     </Modal>
   );
