@@ -1058,39 +1058,59 @@ function AdviceVsActual({ a }) {
 /* ═══════════ 6. Invoice Quantity Adjustment (sales) ═══════════ */
 
 function InvoiceQuantityAdjustmentForm({ a, sub, done, edit }) {
-  const { updateAdvice } = useStore();
+  const { updateAdvice, state } = useStore();
   const [who, whoField] = useIncharge(sub, 'adjustment');
   const old = a.invoiceAdjustment || null;
-  const loadedQty = Math.round(loadedTotal(a) * 1000) / 1000;
-  const [adjustment, setAdjustment] = useState(String(old?.adjustment ?? '0'));
-  const [remark, setRemark] = useState(old?.remark || '');
-  const adjustmentQty = Number(adjustment);
-  const finalQty = Math.round((loadedQty + (Number.isFinite(adjustmentQty) ? adjustmentQty : 0)) * 1000) / 1000;
-  const valid = Number.isFinite(adjustmentQty) && finalQty > 0;
+  const loadingQty = Math.round(loadedTotal(a) * 1000) / 1000;
+  // Invoice quantities are their own copy: changing them corrects the commercial invoice,
+  // without overwriting the physical Loading / Unloading record.
+  const [lines, setLines] = useState(() => {
+    const out = a.items.map((i, index) => {
+      const saved = old?.lines?.find((x) => Number(x.index) === index);
+      return { index, desc: i.desc, size: i.size, grade: i.grade, uom: i.uom, orderRef: i.orderRef || a.orderRef, qty: String(saved?.qty ?? i.loadQty ?? i.planQty ?? '') };
+    });
+    // Records saved by the first adjustment version did not have per-item lines.
+    // Keep their already-selected final total when this adjustment is opened again.
+    if (!old?.lines?.length && Number(old?.qty) > 0 && out.length) {
+      const diff = Number(old.qty) - out.reduce((sum, i) => sum + (Number(i.qty) || 0), 0);
+      out[out.length - 1].qty = String(Math.max(0, Math.round(((Number(out[out.length - 1].qty) || 0) + diff) * 1000) / 1000));
+    }
+    return out;
+  });
+  const setQty = (index, qty) => setLines((all) => all.map((line) => (line.index === index ? { ...line, qty } : line)));
+  const finalQty = Math.round(lines.reduce((sum, line) => sum + (Number(line.qty) || 0), 0) * 1000) / 1000;
+  const adjustmentQty = Math.round((finalQty - loadingQty) * 1000) / 1000;
+  const valid = lines.length > 0 && lines.every((line) => line.qty !== '' && Number.isFinite(Number(line.qty)) && Number(line.qty) >= 0) && finalQty > 0;
 
   return (
     <>
       <div className="alert info">Set the commercial invoice quantity here. The saved final quantity will automatically be used in Invoice & Document Verification.</div>
       <AdviceVsActual a={a} />
       {whoField}
-      <div className="form-grid">
-        <Field label="Loaded Quantity (MT)"><input value={loadedQty} readOnly /></Field>
-        <Field label="Adjustment (+/− MT) *" hint="Use a negative value to reduce the loaded quantity">
-          <input type="number" step="0.001" value={adjustment} onChange={(e) => setAdjustment(e.target.value)} />
-        </Field>
-        <Field label="Final Invoice Quantity (MT)"><input value={finalQty} readOnly /></Field>
-        <Field label="Adjustment reason / remark" span={2}><input value={remark} onChange={(e) => setRemark(e.target.value)} placeholder="Optional" /></Field>
-      </div>
-      {Number.isFinite(adjustmentQty) && adjustmentQty !== 0 && (
-        <div className="alert info">Loaded <b>{loadedQty} MT</b> {adjustmentQty > 0 ? '+' : '−'} {Math.abs(adjustmentQty)} MT = final invoice quantity <b>{finalQty} MT</b>.</div>
-      )}
+      <h4>Loaded Quantity for Invoice</h4>
+      <p className="muted">Edit the Qty of each material exactly like Loading / Unloading. This changes only the invoice quantity, not the saved physical loading record.</p>
+      <table className="tbl mini">
+        <thead><tr><th>Item</th><th>Size</th><th>Loaded Qty *</th><th>Unit</th></tr></thead>
+        <tbody>
+          {lines.map((line) => (
+            <tr key={line.index}>
+              <td>{line.desc}</td>
+              <td>{[line.size, line.grade].filter(Boolean).join(' ') || '—'}</td>
+              <td><input type="number" min="0" step="0.001" value={line.qty} onChange={(e) => setQty(line.index, e.target.value)} style={{ width: 110 }} /></td>
+              <td>{unitOf(state.items, line) || 'MT'}</td>
+            </tr>
+          ))}
+          <tr><td colSpan={2}><b>Total</b></td><td><b>{finalQty}</b></td><td>MT</td></tr>
+        </tbody>
+      </table>
       {!valid && <div className="alert warn">Final invoice quantity must be greater than zero.</div>}
       <button className="btn primary" disabled={!valid} onClick={() => {
         const time = nowISO();
         updateAdvice(a.id, {
           ...(edit ? {} : { stage: 'FINAL_DONE' }),
           invoiceAdjustment: {
-            loadedQty, adjustment: adjustmentQty, qty: finalQty, remark: remark.trim(),
+            loadedQty: loadingQty, adjustment: adjustmentQty, qty: finalQty,
+            lines: lines.map((line) => ({ ...line, qty: Number(line.qty) || 0 })), remark: old?.remark || '',
             time: old?.time || time, by: old?.by || who,
             ...(old ? { editedAt: time, editedBy: who } : {}),
           },
@@ -1102,6 +1122,7 @@ function InvoiceQuantityAdjustmentForm({ a, sub, done, edit }) {
 }
 
 function InvoiceQuantityAdjustmentHistory({ a }) {
+  const { state } = useStore();
   return (
     <History
       rec={a.invoiceAdjustment} notDone="Invoice quantity adjustment is not complete yet." title="Invoice Quantity Adjustment History"
@@ -1109,6 +1130,7 @@ function InvoiceQuantityAdjustmentHistory({ a }) {
         ['Loaded quantity', `${r.loadedQty} MT`],
         ['Adjustment', `${Number(r.adjustment) > 0 ? '+' : ''}${r.adjustment} MT`],
         ['Final invoice quantity', <b>{r.qty} MT</b>],
+        ...(r.lines || []).map((line, index) => [`Item ${index + 1}: ${[line.desc, line.size, line.grade].filter(Boolean).join(' ')}`, `${line.qty} ${unitOf(state.items, line) || 'MT'}`]),
         r.remark && ['Reason / remark', r.remark],
         ['Adjusted', doneBy(r.time, r.by)],
         r.editedAt && ['Last edited', doneBy(r.editedAt, r.editedBy)],
@@ -1158,10 +1180,15 @@ function BillingForm({ a, sub, done, edit }) {
   const [lines, setLines] = useState(() => {
     if (!multi) return [];
     if (old?.lines?.length) return old.lines.map((l) => ({ orderRef: l.orderRef, qty: String(l.qty), rate: String(l.rate) }));
+    const invoiceLines = Array.isArray(a.invoiceAdjustment?.lines) ? a.invoiceAdjustment.lines : [];
     const out = refsOf(a).map((ref) => {
       const mine = linesFor(a, ref);
       const ord = orderInfo(state.orders, state.advices, { type: a.type, orderRef: ref });
-      return { orderRef: ref, qty: Math.round(mine.reduce((t, i) => t + Number(i.loadQty ?? i.planQty ?? 0), 0) * 1000) / 1000, rate: Number(mine.find((i) => Number(i.rate) > 0)?.rate) || ord?.rate || Number(a.rate) || 0 };
+      const adjusted = invoiceLines.filter((i) => String(i.orderRef || a.orderRef || '') === String(ref));
+      const qty = adjusted.length
+        ? adjusted.reduce((t, i) => t + (Number(i.qty) || 0), 0)
+        : mine.reduce((t, i) => t + Number(i.loadQty ?? i.planQty ?? 0), 0);
+      return { orderRef: ref, qty: Math.round(qty * 1000) / 1000, rate: Number(mine.find((i) => Number(i.rate) > 0)?.rate) || ord?.rate || Number(a.rate) || 0 };
     });
     // The saved adjustment is the quantity to invoice. Put any difference on the last order line.
     const targetQty = finalAdjustedQty ?? (net != null ? net / 1000 : null);
