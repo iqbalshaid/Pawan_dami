@@ -16,7 +16,7 @@ import TatSettings from './pages/TatSettings.jsx';
 import AiScanSettings from './pages/AiScanSettings.jsx';
 import Ico from './components/Icon.jsx';
 import ItemMaster from './pages/ItemMaster.jsx';
-import { DepartmentsPage, PaymentTermsPage, PoFormatPage, ShiftsPage, UomPage, VendorsPage } from './pages/MasterPages.jsx';
+import { BillFormatPage, DepartmentsPage, PaymentTermsPage, PoFormatPage, ShiftsPage, UomPage, VendorsPage } from './pages/MasterPages.jsx';
 import StockPage from './pages/Stock.jsx';
 import InventoryDashboard from './pages/InventoryDashboard.jsx';
 import SalesDashboard from './pages/SalesDashboard.jsx';
@@ -223,6 +223,7 @@ export default function App() {
           <Route path="/master/vendors" element={<MenuGuard k="vendors"><Profile><VendorsPage /></Profile></MenuGuard>} />
           <Route path="/master/payment-terms" element={<MenuGuard k="paymentTerms"><Profile><PaymentTermsPage /></Profile></MenuGuard>} />
           <Route path="/master/po-format" element={<MenuGuard k="poFormat"><Profile><PoFormatPage /></Profile></MenuGuard>} />
+          <Route path="/master/bill-format" element={<MenuGuard k="billFormat"><Profile><BillFormatPage /></Profile></MenuGuard>} />
           <Route path="/master/uom" element={<MenuGuard k="uom"><Profile><UomPage /></Profile></MenuGuard>} />
           <Route path="/master/shifts" element={<MenuGuard k="shifts"><Profile><ShiftsPage /></Profile></MenuGuard>} />
           <Route path="/master/departments" element={<MenuGuard k="departments"><Profile><DepartmentsPage /></Profile></MenuGuard>} />

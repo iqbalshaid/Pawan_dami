@@ -65,6 +65,7 @@ const names = (state, type) => (state.vendors || []).filter((v) => v.type === ty
 function ItemTable({ items, cols, onChange, use, hideAdd, nameOnly, onlyProduct, typeCol, materialOnly = false }) {
   const { state } = useStore();
   const setItem = (i, k, v) => onChange(items.map((it, x) => (x === i ? { ...it, [k]: v } : it)));
+  const uoms = state.uoms || [];
   // onlyProduct = offer just that one product name (Sales Order: MS PIPE)
   const products = (state.items || []).filter((x) => x.active && x.use === use && (!onlyProduct || String(x.name).toLowerCase().split(' ').join('') === onlyProduct));
   const hasRate = cols.some(([k]) => k === 'rate');
@@ -80,6 +81,7 @@ function ItemTable({ items, cols, onChange, use, hideAdd, nameOnly, onlyProduct,
   // The product list shows each name once; the Size list then offers only the sizes of the chosen product.
   const productNames = [...new Set(products.map(displayName))];
   const variantsOf = (name) => products.filter((m) => displayName(m) === name);
+  const defaultUom = (it) => products.find((m) => lineIsItem(it, m))?.uom || products.find((m) => m.name === it.desc)?.uom || '';
   const pickName = (i, name) => {
     const v = variantsOf(name);
     if (v.length === 1 && !nameOnly) return pick(i, v[0].id);
@@ -127,7 +129,20 @@ function ItemTable({ items, cols, onChange, use, hideAdd, nameOnly, onlyProduct,
               )}
               {typeCol && <td><b>{Number(it.rate) > 0 ? finalRate(it).toLocaleString('en-IN') : '—'}</b>{it.grade === 'J/L' && Number(it.rate) > 0 && <div className="muted">{Number(it.rate).toLocaleString('en-IN')} + {JL_EXTRA}</div>}</td>}
               {use === 'sales' && !nameOnly && <td><b>{it.grade || '—'}</b></td>}
-              <td><b>{products.find((m) => lineIsItem(it, m))?.uom || products.find((m) => m.name === it.desc)?.uom || it.uom || '—'}</b></td>
+              <td>
+                {(() => {
+                  // Product UOM is the initial selection; the user may choose any unit maintained in Master → UOM.
+                  const value = it.uom || defaultUom(it);
+                  const isLegacyUom = value && !uoms.some((u) => u.abbr === value);
+                  return (
+                    <Select value={value} onChange={(e) => setItem(i, 'uom', e.target.value)}>
+                      <option value="">— Select unit —</option>
+                      {isLegacyUom && <option value={value}>{value}</option>}
+                      {uoms.map((u) => <option key={u.id || u.abbr} value={u.abbr}>{u.abbr} – {u.name}</option>)}
+                    </Select>
+                  );
+                })()}
+              </td>
               <td>{items.length > 1 && <button className="icon-btn" onClick={() => onChange(items.filter((_, x) => x !== i))}>✕</button>}</td>
             </tr>
           ))}

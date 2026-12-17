@@ -16,7 +16,8 @@ import { importMessage, importRows } from '../components/importRows.js';
 import useSafeDelete from '../components/useSafeDelete.js';
 import Select from '../components/Select.jsx';
 import { DESIGN_DEFAULT, SAMPLE_PO, poHtml, poPdfBlob } from '../lib/poPdf.js';
-import { aiPoTemplate } from '../lib/aiScan.js';
+import { SAMPLE_INVOICE, invoiceHtml } from '../lib/invoicePdf.js';
+import { aiInvoiceTemplate, aiPoTemplate } from '../lib/aiScan.js';
 import TermsEditor, { cleanTerms } from '../components/TermsEditor.jsx';
 
 const dash = (v) => v || '—';
@@ -464,6 +465,87 @@ export function TermModal({ term, label, onClose, onSave, title }) {
 }
 
 const readDataUrl = (file) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(new Error('Could not read the file')); r.readAsDataURL(file); });
+
+/* ═══════════ Bill Format: an uploaded sales tax invoice becomes the format used by Print Invoice. ═══════════ */
+export function BillFormatPage() {
+  const { state, saveSettings, user } = useStore();
+  const cur = state.settings?.invoiceFormat?.html ? state.settings.invoiceFormat : null;
+  const [draft, setDraft] = useState(null); // { html, file, src } – made by AI, not saved yet
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [preview, setPreview] = useState('');
+  const html = draft?.html || cur?.html || '';
+
+  useEffect(() => {
+    if (!html) { setPreview(''); return undefined; }
+    let live = true;
+    const timer = setTimeout(() => {
+      invoiceHtml(SAMPLE_INVOICE, state, html).then((doc) => { if (live) setPreview(doc); }).catch((e) => { if (live) setErr(e.message); });
+    }, 200);
+    return () => { live = false; clearTimeout(timer); };
+  }, [html, state]);
+
+  const upload = async (file) => {
+    if (!file) return;
+    setErr('');
+    if (file.size > 5 * 1024 * 1024) return setErr('File is too big – keep it under 5 MB.');
+    if (!/^(application\/pdf|image\/(jpeg|png|webp))$/.test(file.type)) return setErr('Upload a PDF, JPG, PNG or WEBP of your tax invoice.');
+    setBusy(true);
+    try {
+      const src = await readDataUrl(file);
+      const made = await aiInvoiceTemplate(src);
+      setDraft({ ...made, file: file.name, src });
+    } catch (e) {
+      setErr(e.noKey ? 'No API key saved. Add the AI API key in Master → AI Photo Scan first.' : e.message);
+    } finally { setBusy(false); }
+  };
+  const save = () => {
+    if (!draft) return;
+    // Settings are loaded on every page, so retain the original only when it is small enough.
+    const source = draft.src && draft.src.length <= 1_000_000 ? draft.src : '';
+    saveSettings({ invoiceFormat: { html: draft.html, file: draft.file, source, time: new Date().toISOString(), by: user.name } });
+    setDraft(null);
+  };
+  const remove = () => confirm('Remove your bill format? New invoices will use the built-in tax invoice format again.') && saveSettings({ invoiceFormat: null });
+
+  return (
+    <>
+      <PageHead title="Master · Bill Format" sub="Upload a sample sales tax invoice (PDF or photo). AI copies its layout once; every new printed invoice then uses this format. Without an upload, the built-in tax invoice is used." />
+      <div className="card">
+        <div className="toolbar" style={{ alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <div style={{ flex: 1, minWidth: 220 }}>
+            {draft ? <><b>New bill format from “{draft.file}”</b> – check the sample preview, then save.</>
+              : cur ? <><b>Your bill format is in use</b>{cur.file ? ` (from “${cur.file}”)` : ''}<div className="muted">Saved by {cur.by || '—'} · {cur.time ? new Date(cur.time).toLocaleString('en-IN') : ''}</div></>
+              : <><b>Built-in tax invoice format</b> is in use.</>}
+          </div>
+          {draft ? (
+            <>
+              <button className="btn" onClick={() => setDraft(null)}>Discard</button>
+              <label className={`btn${busy ? ' disabled' : ''}`}><Ico name="sync" />Try another file<input type="file" hidden accept=".pdf,image/*" disabled={busy} onChange={(e) => { upload(e.target.files[0]); e.target.value = ''; }} /></label>
+              <button className="btn primary" onClick={save}><Ico name="approve" />Save this format</button>
+            </>
+          ) : (
+            <>
+              {cur && <button className="btn" onClick={remove}><Ico name="delete" />Use built-in format</button>}
+              <label className={`btn primary${busy ? ' disabled' : ''}`}><Ico name="upload" />{busy ? 'AI is reading your bill…' : 'Upload bill format'}
+                <input type="file" hidden accept=".pdf,image/*" disabled={busy} onChange={(e) => { upload(e.target.files[0]); e.target.value = ''; }} />
+              </label>
+            </>
+          )}
+        </div>
+        {busy && <div className="alert info">Reading the bill and making the template – this can take up to a minute.</div>}
+        {err && <div className="alert danger">{err}</div>}
+        <div className="alert info" style={{ marginTop: 12 }}><b>Item description:</b> while making each invoice, the billing user chooses either <b>Full item with size</b> (e.g. <b>MS Strip 29-28 × 2.0</b>) or <b>Product name only</b> (e.g. <b>MS Strip</b>).</div>
+        {html && (
+          <div style={{ marginTop: 16 }}>
+            <div className="card-title"><h3>Sample invoice preview</h3><span className="muted">Your saved bill data will replace these sample values when printing.</span></div>
+            {preview ? <iframe className="po-frame" sandbox="" srcDoc={preview} title="Bill format preview" /> : <div className="page-loading"><span /></div>}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
 
 /* ═══════════ PO Format: upload your own Purchase PO (PDF or photo). The AI turns it once into a template
    (settings.poFormat = { purchase: { html, file, time, by } }); every PO is then filled into it.

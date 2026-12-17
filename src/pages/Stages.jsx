@@ -1258,11 +1258,11 @@ function BillingForm({ a, sub, done, edit }) {
   const [verified, setVerified] = useState(a.docVerify ? a.docVerify.verified || 'Yes' : ''); // '' | 'Yes' | 'No'
   const [verificationRemark, setVerificationRemark] = useState(a.docVerify?.remark || '');
   const [f, setF] = useState(old ? {
-    freight: exWorks ? '' : String(old.freight || ''), other: String(old.other || ''), gstPct: String(old.gstPct ?? '18'),
+    freight: exWorks ? '' : String(old.freight || ''), other: String(old.other || ''), gstPct: String(old.gstPct ?? '18'), itemDisplay: old.itemDisplay || 'full',
     invoiceNo: old.invoiceNo || '', ewayBill: old.ewayBill || '', remark: old.remark || '',
   } : {
     freight: exWorks ? '' : String(a.freight || ''), other: '',
-    gstPct: '18', invoiceNo: nextInvoiceNo(), ewayBill: '', remark: '',
+    gstPct: '18', itemDisplay: 'full', invoiceNo: nextInvoiceNo(), ewayBill: '', remark: '',
   });
   const n = (k) => Number(f[k]) || 0;
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
@@ -1327,6 +1327,12 @@ function BillingForm({ a, sub, done, edit }) {
           <input type="number" value={exWorks ? '' : f.freight} onChange={set('freight')} placeholder="0" disabled={exWorks} />
         </Field>
         <Field label="Other approved adjustments (₹)"><input type="number" value={f.other} onChange={set('other')} placeholder="0" /></Field>
+        <Field label="Item description on bill *" span={2} hint="Choose how every item line should print on this invoice.">
+          <div style={{ display: 'flex', gap: 22, flexWrap: 'wrap' }}>
+            <label className="special-chk"><input type="radio" name="itemDisplay" checked={f.itemDisplay === 'full'} onChange={() => setF({ ...f, itemDisplay: 'full' })} /> <b>Full item with size</b> <span className="muted">(MS Strip 29-28 × 2.0)</span></label>
+            <label className="special-chk"><input type="radio" name="itemDisplay" checked={f.itemDisplay === 'name'} onChange={() => setF({ ...f, itemDisplay: 'name' })} /> <b>Product name only</b> <span className="muted">(MS Strip)</span></label>
+          </div>
+        </Field>
       </div>
       <table className="tbl mini amt">
         <tbody>
@@ -1371,7 +1377,7 @@ function BillingForm({ a, sub, done, edit }) {
         }));
         const billing = {
           qty: Math.round(linesQty * 1000) / 1000, rate: Math.round(averageRate * 100) / 100, basic, gauge, lines: savedLines,
-          extra, freight: freightAmt, terms: termsOf(a), other: n('other'),
+          extra, freight: freightAmt, terms: termsOf(a), other: n('other'), itemDisplay: f.itemDisplay,
           taxable, gstPct: n('gstPct'), gstAmt, total,
           invoiceNo: f.invoiceNo.trim(), hsn: hsn.trim(), ewayBill: f.ewayBill.trim(), remark: f.remark.trim(),
           time: old?.time || time, by: old?.by || who, ...(old ? { editedBy: who, editedAt: time } : {}),

@@ -93,7 +93,7 @@ function linesOf(o, state) {
 }
 
 /** The logo printed on POs: the one uploaded in Master → PO Format, else the app's own logo. */
-const logoOf = async (settings) => settings?.poDesign?.logo || (await logo());
+export const logoOf = async (settings) => settings?.poDesign?.logo || (await logo());
 
 let logoCache;
 async function logo() {
@@ -425,7 +425,7 @@ export const SAMPLE_PO = (sub, settings) => ({
 });
 
 /** Draw an HTML document onto A4 pages (794 px wide) and return a jsPDF document. */
-async function htmlToPdf(docHtml) {
+export async function htmlToPdf(docHtml) {
   const [{ jsPDF }, { default: html2canvas }] = await Promise.all([import('jspdf'), import('html2canvas')]);
   const frame = document.createElement('iframe');
   frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;height:1123px;border:0;visibility:hidden';

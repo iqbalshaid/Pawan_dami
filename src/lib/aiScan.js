@@ -43,6 +43,12 @@ export const aiPoTemplate = async (file, sub) => {
   return { html: r.html, terms: Array.isArray(r.terms) ? r.terms : [] };
 };
 
+/** Master → Bill Format: uploaded tax invoice (PDF / photo) → an HTML template filled for every sales invoice. */
+export const aiInvoiceTemplate = async (file) => {
+  const r = await call({ action: 'invoice_template', file });
+  return { html: r.html };
+};
+
 /**
  * Inventory → Update from PDF: a stock sheet (PDF / image data URL) → { rows: [{ size, type, qty, product }], adjustments: [{ name, qty }] }.
  * `kind` = 'sales' (Finished Goods, with Regular / J/L types) | 'purchase' (Raw Material). Nothing is saved by this call.

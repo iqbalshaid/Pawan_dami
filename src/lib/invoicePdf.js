@@ -2,7 +2,7 @@
 // Layout (like a standard Indian tax invoice): title → seller / consignee / buyer + invoice details → goods table with charges and GST
 // → amount in words → HSN / tax summary → tax in words → PAN, declaration, bank details, signature.
 import { linesFor, orderInfo, orderRefText, lineIsItem, termsOf, unitOf } from '../data.js';
-import { companyOf, interState } from './poPdf.js';
+import { companyOf, fillTemplate, htmlToPdf, interState, logoOf, safeDoc } from './poPdf.js';
 import { printPdf } from './printPdf.js';
 
 // jsPDF's built-in fonts are Latin-1 only
@@ -49,11 +49,95 @@ export const rupeesInWords = (amount) => {
   return `INR ${r}${paise ? ` and ${below100(paise)} Paise` : ''} Only`;
 };
 
+// A product may have been entered in an older master as "MS Strip 20-23 x 2.20".
+// On a multi-line bill we print its plain product name; a one-item bill keeps its size.
+const DIMENSION_AT_END = /\s+(\d+(?:\.\d+)?(?:\s*[-x*×]\s*\d+(?:\.\d+)?)+)\s*(?:mm)?$/i;
+const plainProduct = (desc) => String(desc || '').trim().replace(DIMENSION_AT_END, '').trim();
+const lineSize = (line) => [line?.size, line?.grade].filter(Boolean).join(' ').trim()
+  || (DIMENSION_AT_END.exec(String(line?.desc || '').trim())?.[1] || '');
+const itemText = (line, showSize) => {
+  const product = plainProduct(line?.desc) || String(line?.desc || '').trim() || 'Goods';
+  const size = lineSize(line);
+  return showSize && size ? `${product} ${size}` : product;
+};
+const sourceLine = (a, line) => {
+  if (line?.desc) return line;
+  return linesFor(a, line?.orderRef)[0] || line || {};
+};
+
+/** Data made available to an uploaded Master → Bill Format template. */
+export async function invoiceData(a, state) {
+  const b = a.billing || {};
+  const co = companyOf(state.settings);
+  const vendor = (state.vendors || []).find((v) => v.type === 'Sales' && String(v.name || '').trim().toLowerCase() === String(a.party || '').trim().toLowerCase());
+  const buyerGst = a.billingInfo?.gst || vendor?.gst || '';
+  const buyerSt = stateOf(buyerGst, vendor?.state);
+  const igst = interState(co, vendor, buyerGst);
+  const info = orderInfo(state.orders || [], state.advices || [], a);
+  const order = info?.o;
+  const unit = unitOf(state.items || [], a.items?.[0]) || 'MT';
+  const master = (state.items || []).find((m) => a.items?.some((i) => lineIsItem(i, m)));
+  const hsn = b.hsn || master?.hsn || '';
+  const originals = Array.isArray(b.lines) && b.lines.length ? b.lines : (a.items || []);
+  // The billing user chooses this for every invoice. Older invoices keep the former full-item display.
+  const showSize = b.itemDisplay !== 'name';
+  const lines = originals.map((raw, index) => {
+    const line = sourceLine(a, raw);
+    const qty = Number(raw.qty ?? line.qty ?? b.qty ?? 0);
+    const rate = Number(raw.finalRate ?? raw.rate ?? line.rate ?? b.rate ?? 0);
+    const amount = Number(raw.basic ?? (qty * rate));
+    const product = plainProduct(line.desc) || 'Goods';
+    const size = lineSize(line);
+    return {
+      sn: index + 1, product, size: showSize ? size : '', description: itemText(line, showSize), hsn,
+      qty: qty.toFixed(3), unit: line.uom || unit, rate: money(rate), amount: money(amount),
+    };
+  });
+  const exWorks = termsOf(a) === 'ex';
+  const half = Math.round((Number(b.gstAmt) || 0) * 50) / 100;
+  return {
+    company_name: co.name, company_address: co.address, company_gstin: co.gstin, company_pan: co.pan,
+    company_email: co.email || '', company_phone: co.phone || '', logo: (await logoOf(state.settings)) || '',
+    buyer_name: a.billingInfo?.party || a.party || '', buyer_address: a.billingInfo?.address || vendor?.address || '', buyer_gstin: buyerGst,
+    buyer_state: buyerSt.name, buyer_state_code: buyerSt.code, consignee_name: a.billingInfo?.party || a.party || '',
+    consignee_address: a.shipTo || order?.shipTo || a.billingInfo?.address || vendor?.address || '',
+    invoice_no: b.invoiceNo || '', invoice_date: dmy(b.time), delivery_note: a.no || '', order_no: orderRefText(a) || order?.no || '',
+    order_date: dmy(order?.date), customer_ref: order?.custRef || '', eway_bill: b.ewayBill || '', gate_pass_no: a.dispatch?.gatePassNo || '',
+    vehicle_no: a.transport?.vehicle || '', transporter: a.transport?.name || '', destination: a.shipTo || order?.shipTo || '',
+    payment_terms: order?.paymentTerms || '', freight_terms: exWorks ? 'EX-Works' : 'FOR',
+    items: lines, total_qty: Number(b.qty || lines.reduce((sum, line) => sum + Number(line.qty), 0)).toFixed(3),
+    taxable: money(b.taxable), freight: money(b.freight), other: money(b.other), cgst: money(half), sgst: money(Number(b.gstAmt) - half),
+    igst: money(b.gstAmt), tax_total: money(b.gstAmt), grand_total: money(b.total), amount_words: rupeesInWords(b.total), tax_words: rupeesInWords(b.gstAmt),
+    intra_state: !igst, inter_state: igst,
+  };
+}
+
+export const invoiceFormatOf = (settings) => (settings?.invoiceFormat?.html ? settings.invoiceFormat : null);
+export async function invoiceHtml(a, state, html) {
+  return safeDoc(fillTemplate(html, await invoiceData(a, state)));
+}
+
+/** Preview record for Master → Bill Format. */
+export const SAMPLE_INVOICE = {
+  type: 'sales', no: 'SLS-0001', date: new Date().toISOString(), party: 'Sample Customer Pvt. Ltd.', orderRef: 'SO-0001',
+  billingInfo: { party: 'Sample Customer Pvt. Ltd.', address: 'Industrial Area, Raipur, Chhattisgarh', gst: '22AAAAA0000A1Z5' },
+  shipTo: 'Industrial Area, Raipur, Chhattisgarh', transport: { vehicle: 'CG 04 AB 1234', name: 'Sample Transport' },
+  dispatch: { gatePassNo: 'GP-0001', time: new Date().toISOString() },
+  items: [{ desc: 'MS Strip', size: '20-23 x 2.20', qty: 10, uom: 'MT', rate: 58000 }],
+  billing: { invoiceNo: 'INV/26-27/0001', qty: 10, rate: 58000, taxable: 580000, freight: 0, other: 0, gstPct: 18, gstAmt: 104400, total: 684400, hsn: '72111950', ewayBill: 'EWB-0001', itemDisplay: 'full', time: new Date().toISOString(), lines: [{ desc: 'MS Strip', size: '20-23 x 2.20', qty: 10, rate: 58000, finalRate: 58000, basic: 580000 }] },
+};
+
 /**
  * Print the tax invoice of a sales advice `a` (it needs a.billing). `state` = the store state (orders, vendors, items, settings).
  * Bank details are printed when they are in settings.company (bankName, bankAccount, bankIfsc, bankBranch, bankHolder).
  */
 export async function downloadInvoice(a, state) {
+  const ownFormat = invoiceFormatOf(state.settings);
+  if (ownFormat) {
+    const doc = await htmlToPdf(await invoiceHtml(a, state, ownFormat.html));
+    printPdf(doc);
+    return;
+  }
   const [{ jsPDF }, { autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
   const b = a.billing;
   if (!b) throw new Error('The invoice is not made yet.');
@@ -115,12 +199,13 @@ export async function downloadInvoice(a, state) {
 
   // ── goods: item, charges, GST ──
   const qty = Number(b.qty) || 0;
-  const desc = a.items.map((i) => t(`${i.desc} ${i.size || ''}`.trim())).filter(Boolean);
+  const showSize = b.itemDisplay !== 'name';
+  const desc = a.items.map((i) => t(itemText(i, showSize))).filter(Boolean);
   const itemWiseRate = (b.lines || []).some((line) => line.finalRate != null);
   const lineRows = (b.lines || []).map((l, i) => [
     { content: String(i + 1), styles: { halign: 'center' } },
     {
-      content: t(l.desc ? `${l.desc} ${l.size || ''}`.trim() : linesFor(a, l.orderRef).map((x) => `${x.desc} ${x.size || ''}`.trim()).join('\n') || 'Goods')
+      content: t(itemText(sourceLine(a, l), showSize))
         + (itemWiseRate ? `${l.pcs ? `\nPcs ${l.pcs}` : ''}\nBasic ${money(l.rate)} + Diff ${money(l.diff)} + Loading ${money(l.loading)}` : ''),
       styles: { fontStyle: 'bold' },
     },

@@ -215,6 +215,34 @@ Deno.serve(async (req) => {
       return reply({ html, terms });
     }
 
+    // ── Master → Bill Format: turn an uploaded sales tax invoice into a reusable HTML template. ──
+    // Called only when the format changes; every invoice afterwards is made locally from the saved template.
+    if (body.action === 'invoice_template') {
+      if (!isAdmin(me.role)) return fail('Only a Super Admin / Admin can change the bill format', 403);
+      const f = /^data:(application\/pdf|image\/(?:jpeg|png|webp|gif));base64,(.+)$/s.exec(String(body.file || ''));
+      if (!f) return fail('Send the bill format as a PDF or an image (jpeg / png / webp)');
+      if (f[2].length > 7_000_000) return fail('File is too big – keep it under 5 MB');
+      const prompt = [
+        'This is a sample Indian sales tax invoice. Recreate its LAYOUT and STYLE as one reusable HTML template that our software fills for every new invoice.',
+        'Output exactly one fenced ```html ... ``` block and nothing else. Use one <style> element followed by body markup. No script, event handlers, external fonts, images, or links.',
+        'Use A4 portrait: one 794px-wide wrapper, white background, Arial/Helvetica font, 24px to 32px padding. Copy every visible border, table, column, typography, alignment, fixed label, footer and signature area from the sample.',
+        'Use bordered HTML tables for all grids. Keep fixed labels from the sample, but replace every company, customer, invoice, item, quantity, rate, tax and amount value with the placeholders below.',
+        'Company: {{company_name}} {{company_address}} {{company_gstin}} {{company_pan}} {{company_email}} {{company_phone}}. Logo: <img src="{{logo}}" style="max-height:80px;max-width:200px">.',
+        'Customer / delivery: {{buyer_name}} {{buyer_address}} {{buyer_gstin}} {{buyer_state}} {{buyer_state_code}} {{consignee_name}} {{consignee_address}}.',
+        'Invoice / transport: {{invoice_no}} {{invoice_date}} {{delivery_note}} {{order_no}} {{order_date}} {{customer_ref}} {{eway_bill}} {{gate_pass_no}} {{vehicle_no}} {{transporter}} {{destination}} {{payment_terms}} {{freight_terms}}.',
+        'Items: repeat exactly one goods row using {{#items}}...{{/items}}. Fields available: {{sn}} {{product}} {{size}} {{description}} {{hsn}} {{qty}} {{unit}} {{rate}} {{amount}}. Use {{description}} where the sample has one Description of Goods column.',
+        'Totals: {{total_qty}} {{taxable}} {{freight}} {{other}} {{cgst}} {{sgst}} {{igst}} {{tax_total}} {{grand_total}} {{amount_words}} {{tax_words}}.',
+        'Put CGST and SGST rows inside {{#intra_state}}...{{/intra_state}}. Put the IGST row inside {{#inter_state}}...{{/inter_state}}.',
+        'Do not retain names, GSTINs, addresses, numbers, item names or rates from the sample. If a sample field has no matching placeholder, keep its label and leave its value blank.',
+      ].join('\n');
+      const { text: raw, cut } = await askAi(key, model, f[1], f[2], prompt, 16000);
+      if (cut) return fail('The format is too long for one template – try a simpler one-page bill');
+      const block = /```(?:html)?\s*([\s\S]*?)```/.exec(raw);
+      const html = (block ? block[1] : raw).trim();
+      if (!/{{\s*invoice_no\s*}}/.test(html) || !/{{#items}}/.test(html)) return fail('The AI could not make a bill template from this file – try a clearer PDF or photo');
+      return reply({ html });
+    }
+
     // ── Inventory: a stock sheet (PDF / photo) → the stock of each size, for a preview in the app ──
     // Nothing is saved here. The app matches the rows with Master → Products and the user confirms the update.
     if (body.action === 'stock_sheet') {
