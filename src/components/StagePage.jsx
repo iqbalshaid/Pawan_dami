@@ -4,7 +4,7 @@ import { useStore } from '../store.jsx';
 import { labelsFor, stepTat, tatRuleFor, tatStatusText } from '../data.js';
 import { fmtWeekDT } from './format.js';
 import { PrintSlipButton } from './PrintSlipButton.jsx';
-import { AdvanceTag, AdviceSummary, Badge, SpecialTag, Empty, Modal, PageHead, fmtDT, materialNames, materialSizes, rateOfAdvice, rateText, statusText } from './ui.jsx';
+import { AdvanceTag, AdviceSummary, Badge, adviceMaker, SpecialTag, Empty, Modal, PageHead, fmtDT, materialNames, materialSizes, rateOfAdvice, rateText, statusText } from './ui.jsx';
 import { ExportButtons } from './DataIO.jsx';
 import Tabs from './Tabs.jsx';
 import { usePaged } from './Pager.jsx';
@@ -43,7 +43,16 @@ export default function StagePage({ sub, module, title, subtitle, tabs, minimalS
   // the weighments (first / final / net) are shown on every step after the final weighment
   const showWeights = money || ['gatepass', 'grn'].includes(module);
   const rateCol = money && { label: 'Rate (₹/MT)', value: (a) => rateText(rateOfAdvice(a, state)) };
-  const cols = [...(rateCol ? [rateCol] : []), ...(tab.cols || []), ...(tatCol ? [tatCol] : [])];
+  // History tabs: who did THIS step
+  const STEP_BY = {
+    gatein: (a) => a.gateIn?.by, weighin: (a) => a.tare?.by, loading: (a) => a.loading?.endBy || a.loading?.by, weighout: (a) => a.final?.by,
+    adjustment: (a) => a.invoiceAdjustment?.by, billing: (a) => a.docVerify?.by || a.billing?.by, gatepass: (a) => a.dispatch?.by, gateout: (a) => a.gateOut?.by,
+    grn: (a) => a.grn?.by, accounts: (a) => a.accounts?.by,
+  };
+  const byCol = tab.readOnly && STEP_BY[module] && { label: 'Done by', value: (a) => STEP_BY[module](a) || '—' };
+  // Action column: only as wide as the buttons this tab really shows (View, Edit, Action, and the print buttons given by `rowW`)
+  const actW = 24 + 92 + (tab.readOnly && tab.Edit ? 88 : 0) + (!tab.readOnly ? 108 : 0) + (tab.rowActions ? tab.rowW || 150 : 0);
+  const cols = [...(rateCol ? [rateCol] : []), ...(tab.cols || []), ...(byCol ? [byCol] : []), ...(tatCol ? [tatCol] : [])];
 
   const all = state.advices.filter((a) => a.type === sub);
   // search / party / date filter of the open tab
@@ -81,7 +90,7 @@ export default function StagePage({ sub, module, title, subtitle, tabs, minimalS
         ) : (
           <div className="tbl-scroll"><table className="tbl stage-tbl">
             <colgroup>
-              <col className={`stage-col-action${tab.rowActions || tab.Edit ? " wide" : ""}`} />
+              <col className="stage-col-action" style={{ width: actW }} />
               <col className="stage-col-advice" />
               <col className="stage-col-truck" />
               <col className="stage-col-party" />
@@ -107,7 +116,7 @@ export default function StagePage({ sub, module, title, subtitle, tabs, minimalS
                         onClick={() => setSel({ id: a.id, mode: 'action' })}><Ico name="action" />Action</button>
                     )}
                   </td>
-                  <td><b>{a.no}</b><div className="muted">{fmtDT(a.date)}</div></td>
+                  <td><b>{a.no}</b><div className="muted">{fmtDT(a.date)}</div>{adviceMaker(a) && <div className="muted">{adviceMaker(a)}</div>}</td>
                   <td><span className="truck sm">{a.transport.vehicle}</span></td>
                   <td>{a.party}<SpecialTag on={a.special} remark={a.specialRemark} /><AdvanceTag on={/advance/i.test(a.payTerms || '')} /></td>
                   <td className="clip reveal-cell"><SeeMoreCell value={materialNames(a)} /></td>

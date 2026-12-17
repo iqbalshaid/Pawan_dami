@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Ico from '../components/Icon.jsx';
 import { useStore } from '../store.jsx';
 import { INDENT_STATUS, deptNameOf, isRejected, lineIsItem, isAdvance, linkedTo, orderProgress, orderStatus, payTermsText, poProgress, soApproved, termsText, unitOf } from '../data.js';
-import { AdvanceTag, Badge, Empty, Field, Modal, OrderBox, PageHead, SpecialTag, Timeline } from '../components/ui.jsx';
+import { AdvanceTag, baseName, Badge, Empty, Field, Modal, OrderBox, PageHead, SpecialTag, Timeline } from '../components/ui.jsx';
 import { useListFilter } from '../components/ListFilter.jsx';
 import Combo from '../components/Combo.jsx';
 import PartyCard from '../components/PartyCard.jsx';
@@ -31,7 +31,7 @@ const ORDER_FILTER = {
 const qtyOf = (o) => o.items.reduce((s, i) => s + Number(i.qty || 0), 0);
 const itemsText = (o) => o.items.map((i) => `${i.desc} ${i.size}`.trim()).join(', ') || '—';
 // item names and their sizes as two separate columns (same order, so row N of one matches row N of the other)
-const namesText = (o) => o.items.map((i) => i.desc).filter(Boolean).join(', ') || '—';
+const namesText = (o) => [...new Set(o.items.map((i) => baseName(i.desc)).filter(Boolean))].join(', ') || '—';
 const typesText = (o) => o.items.map((i) => i.grade || '—').join(', ') || '—';
 const sizesText = (o) => o.items.map((i) => i.size || '—').join(', ') || '—';
 // rate of each item, one per item (same order as Material / Size)
@@ -39,7 +39,7 @@ const ratesText = (o) => o.items.map((i) => (Number(i.rate) > 0 ? Number(i.rate)
 const today = () => new Date().toISOString().slice(0, 10);
 
 // Shared list cells / buttons of the order and indent tables
-const noCell = (o) => <><b>{o.no}</b><div className="muted">{fmtDate(o.date)}</div></>;
+const noCell = (o) => <><b>{o.no}</b><div className="muted">{fmtDate(o.date)}</div>{o.by && <div className="muted">{o.by}</div>}</>;
 const ViewBtn = ({ onClick }) => <button className="btn sm" onClick={onClick}><Ico name="view" />View</button>;
 const ActionBtn = ({ onClick }) => <button className="btn sm primary" onClick={onClick}><Ico name="action" />Action</button>;
 const EditBtn = ({ onClick }) => <button className="btn sm" onClick={onClick}><Ico name="edit" />Edit</button>;
@@ -71,7 +71,7 @@ function ItemTable({ items, cols, onChange, use, hideAdd, nameOnly, onlyProduct,
   const hasRate = cols.some(([k]) => k === 'rate');
   const pick = (i, id) => {
     const m = products.find((x) => x.id === id);
-    if (m) onChange(items.map((it, x) => (x === i ? { ...it, desc: m.name, size: m.size, grade: m.grade, uom: m.uom, ...(hasRate && !it.rate && m.rate ? { rate: m.rate } : {}) } : it)));
+    if (m) onChange(items.map((it, x) => (x === i ? { ...it, desc: m.name, size: m.size, grade: typeCol ? (it.grade || m.grade || 'Regular') : m.grade, uom: typeCol ? (it.uom || 'MT') : m.uom, ...(hasRate && !it.rate && m.rate ? { rate: m.rate } : {}) } : it)));
   };
   // A direct Purchase Order only chooses the material. Width / thickness are selected
   // later on its Unloading Advice, so strip a trailing range from its picker label.
@@ -81,11 +81,15 @@ function ItemTable({ items, cols, onChange, use, hideAdd, nameOnly, onlyProduct,
   // The product list shows each name once; the Size list then offers only the sizes of the chosen product.
   const productNames = [...new Set(products.map(displayName))];
   const variantsOf = (name) => products.filter((m) => displayName(m) === name);
+  // a row without Type / Unit (new row, or an older order) starts as Regular and MT
+  useEffect(() => {
+    if (typeCol && items.some((it) => !it.grade || !it.uom)) onChange(items.map((it) => ({ ...it, grade: it.grade || 'Regular', uom: it.uom || 'MT' })));
+  }, [typeCol, items]); // eslint-disable-line react-hooks/exhaustive-deps
   const defaultUom = (it) => products.find((m) => lineIsItem(it, m))?.uom || products.find((m) => m.name === it.desc)?.uom || '';
   const pickName = (i, name) => {
     const v = variantsOf(name);
     if (v.length === 1 && !nameOnly) return pick(i, v[0].id);
-    onChange(items.map((it, x) => (x === i ? { ...it, desc: name, size: '', grade: '', uom: v[0]?.uom || it.uom } : it)));
+    onChange(items.map((it, x) => (x === i ? { ...it, desc: name, size: '', grade: typeCol ? (it.grade || 'Regular') : '', uom: typeCol ? (it.uom || 'MT') : (v[0]?.uom || it.uom) } : it)));
     return undefined; // nameOnly (Sales Order): just the product – the size and type are chosen on the Loading Advice
   };
   return (
@@ -132,7 +136,7 @@ function ItemTable({ items, cols, onChange, use, hideAdd, nameOnly, onlyProduct,
               <td>
                 {(() => {
                   // Product UOM is the initial selection; the user may choose any unit maintained in Master → UOM.
-                  const value = it.uom || defaultUom(it);
+                  const value = it.uom || (typeCol ? 'MT' : defaultUom(it));
                   const isLegacyUom = value && !uoms.some((u) => u.abbr === value);
                   return (
                     <Select value={value} onChange={(e) => setItem(i, 'uom', e.target.value)}>

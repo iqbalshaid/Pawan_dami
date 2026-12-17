@@ -492,10 +492,11 @@ export function ArrivalPage({ sub }) {
         {bar}
         {rows.length === 0 ? <Empty text={tab === 'rejected' ? 'No arrival has been rejected.' : 'No vehicle has arrived yet.'} /> : (
           <table className="tbl">
-            <thead><tr><th>Arrived</th><th>Truck</th><th>{sub === 'purchase' ? 'Vendor' : 'Party'}</th><th>Order</th><th>Transporter</th><th>Driver</th><th>Mobile</th>{sub === 'purchase' && <th>Bilty / LR</th>}{tab === 'rejected' ? <><th>Rejected</th><th>Reason</th></> : <><th>Advice</th><th>Status</th><th>Action</th></>}</tr></thead>
+            <thead><tr>{tab !== 'rejected' && <th>Action</th>}<th>Arrived</th><th>Truck</th><th>{sub === 'purchase' ? 'Vendor' : 'Party'}</th><th>Order</th><th>Transporter</th><th>Driver</th><th>Mobile</th>{sub === 'purchase' && <th>Bilty / LR</th>}{tab === 'rejected' ? <><th>Rejected</th><th>Reason</th></> : <><th>Advice</th><th>Status</th></>}</tr></thead>
             <tbody>
               {rows.map((a) => (
                 <tr key={a.id}>
+                  {tab !== 'rejected' && <td className="acts">{canEditArrival(a) && can(sub, 'arrival', 'action') && <button className="btn sm" onClick={() => setEditing(a.id)}><Ico name="edit" />Edit</button>}</td>}
                   <td>{fmtDT(a.arrival.time)}<div className="muted">{a.arrival.by}</div></td>
                   <td><span className="truck sm">{a.transport.vehicle}</span></td>
                   <td>{a.party || '—'}<SpecialTag on={a.special} remark={a.specialRemark} /><AdvanceTag on={/advance/i.test(a.payTerms || '')} /></td>
@@ -506,8 +507,7 @@ export function ArrivalPage({ sub }) {
                     <><td>{fmtDT(a.arrivalRejected.time)}<div className="muted">{a.arrivalRejected.by}</div></td><td>{a.arrivalRejected.reason || '—'}</td></>
                   ) : (
                     <><td>{a.arrival && !a.adviceDone ? <span className="badge amber">Advice pending</span> : <b>{a.no}</b>}</td>
-                    <td><Badge a={a} /></td>
-                    <td>{canEditArrival(a) && can(sub, 'arrival', 'action') && <button className="btn sm" onClick={() => setEditing(a.id)}><Ico name="edit" />Edit</button>}</td></>
+                    <td><Badge a={a} /></td></>
                   )}
                 </tr>
               ))}
@@ -1555,9 +1555,9 @@ export function BillingPage({ sub }) {
       sub={sub} module="billing" title="Invoice & Document Verification" subtitle="Prepare the tax invoice and verify the documents after final weighment. Record customer payments (full or in parts) against the invoice."
       tabs={[
         { key: 'b', label: 'Invoice & Verification Pending', stages: ['FINAL_DONE'], title: 'Invoice & Document Verification', Form: BillingForm },
-        { key: 'due', label: 'Unpaid / Part Paid', stages: invoiced, filter: (a) => has(a) && salesPayStatus(a) !== 'Paid', title: 'Payment Received', Form: SalesPaymentForm, cols: payCol, rowActions: (a) => <><EstimateDownload a={a} /><InvoiceDownload a={a} /></> },
-        { key: 'paid', label: 'Paid', stages: invoiced, filter: (a) => has(a) && salesPayStatus(a) === 'Paid', title: 'Payments', Form: SalesPaymentHistory, readOnly: true, rowActions: (a) => <><EstimateDownload a={a} /><InvoiceDownload a={a} /></> },
-        { key: 'history', label: 'History', stages: invoiced, title: 'Invoice & Document Verification History', Form: BillingHistory, readOnly: true, Edit: BillingForm, editable: (a) => a.stage === 'GATEPASS', rowActions: (a) => <><EstimateDownload a={a} /><InvoiceDownload a={a} /></> },
+        { key: 'due', label: 'Unpaid / Part Paid', stages: invoiced, filter: (a) => has(a) && salesPayStatus(a) !== 'Paid', title: 'Payment Received', Form: SalesPaymentForm, cols: payCol, rowW: 320, rowActions: (a) => <><EstimateDownload a={a} /><InvoiceDownload a={a} /></> },
+        { key: 'paid', label: 'Paid', stages: invoiced, filter: (a) => has(a) && salesPayStatus(a) === 'Paid', title: 'Payments', Form: SalesPaymentHistory, readOnly: true, rowW: 320, rowActions: (a) => <><EstimateDownload a={a} /><InvoiceDownload a={a} /></> },
+        { key: 'history', label: 'History', stages: invoiced, title: 'Invoice & Document Verification History', Form: BillingHistory, readOnly: true, Edit: BillingForm, editable: (a) => a.stage === 'GATEPASS', rowW: 320, rowActions: (a) => <><EstimateDownload a={a} /><InvoiceDownload a={a} /></> },
       ]}
     />
   );

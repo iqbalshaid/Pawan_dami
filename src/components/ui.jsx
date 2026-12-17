@@ -27,7 +27,14 @@ export const plannedTotal = (a) => a.items.reduce((s, i) => s + Number(i.planQty
 export const hasLoadQty = (a) => a.items.some((i) => i.loadQty != null);
 export const loadedTotal = (a) => Math.round(a.items.reduce((s, i) => s + Number(i.loadQty ?? i.planQty ?? 0), 0) * 1000) / 1000;
 // Material and Size as two separate table columns (row N of one matches row N of the other)
-export const materialNames = (a) => a.items.map((i) => i.desc).filter(Boolean).join(', ') || '—';
+/** Product name without its size: "MS Strip 198-200" → "MS Strip", "MS Pipe 96 X 48" → "MS Pipe" (the size has its own column). */
+export const baseName = (desc) => {
+  const d = String(desc || '').trim();
+  return d.replace(/\s*[([].*$/, '').replace(/\s+\d.*$/, '').trim() || d;
+};
+/** Who made this advice: the Loading / Unloading Advice maker, else whoever recorded its arrival / created it. */
+export const adviceMaker = (a) => a.adviceBy || a.createdBy || a.arrival?.by || '';
+export const materialNames = (a) => [...new Set(a.items.map((i) => baseName(i.desc)).filter(Boolean))].join(', ') || '—';
 export const materialSizes = (a) => a.items.map((i) => i.size || '—').join(', ') || '—';
 export const materialText = (a) =>
   a.items.length ? a.items.map((i) => `${i.desc} ${i.size}`.trim()).join(', ') : '—';

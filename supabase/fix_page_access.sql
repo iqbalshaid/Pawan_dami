@@ -6,6 +6,8 @@
 -- Also: Inventory stock updates (Edit / Update from PDF) are open to the Super Admin and to users whose department is
 -- Accounts & Finance (a department whose name contains "account"), as well as to anyone with the Master → Products menu.
 --
+-- Also: the Unit dropdown on the Order / Indent / PO / Advice item rows now lists every unit of Master → UOM (these pages did not load the units, so only the default MT showed).
+--
 -- Run once: Supabase → SQL Editor → New query → paste this whole file → Run. Safe to run again.
 -- The app works before and after it is run (it falls back to the old page names until this is done).
 
@@ -44,8 +46,13 @@ begin
 
   if p_page = 'dashboard' then
     if not public.has_menu('dashboard') then raise exception 'No access to Dashboard'; end if;
+    -- the owner (Admin / Super Admin) also gets the money (invoice totals, payments, rates) and the orders: the Dashboard shows payments received / to pay
     res := res || jsonb_build_object('advices', coalesce((select jsonb_agg(x) from (
-             select jsonb_array_elements(public.records_json('advices', s, false)) x from unnest(subs) s) t), '[]'::jsonb));
+             select jsonb_array_elements(public.records_json('advices', s, public.is_admin())) x from unnest(subs) s) t), '[]'::jsonb));
+    if public.is_admin() then
+      res := res || jsonb_build_object('orders', coalesce((select jsonb_agg(x) from (
+               select jsonb_array_elements(public.records_json('orders', s, true)) x from unnest(subs) s) t), '[]'::jsonb));
+    end if;
 
   elsif p_page = 'inventory' then
     if not public.has_menu('inventory') then raise exception 'No access to Inventory'; end if;
@@ -103,11 +110,11 @@ begin
       res := res || jsonb_build_object('orders', public.records_json('orders', p_sub, money));
     end if;
     masters := case
-      when p_page in ('order', 'orderapproval') and p_sub = 'purchase' then array['items', 'vendors', 'departments', 'paymentTerms']
-      when p_page in ('order', 'orderapproval') then array['items', 'vendors', 'paymentTerms']
-      when p_page in ('indent', 'indentapproval', 'po') then array['items', 'vendors', 'departments']
-      when p_page in ('inventory', 'advice') then array['items', 'vendors', 'paymentTerms', 'departments']
-      when p_page = 'arrival' then array['items', 'vendors']   -- Vehicle Arrival: transporters, parties and the units of the items
+      when p_page in ('order', 'orderapproval') and p_sub = 'purchase' then array['items', 'uoms', 'vendors', 'departments', 'paymentTerms']   -- uoms: the Unit dropdown of the item rows lists every unit of Master → UOM
+      when p_page in ('order', 'orderapproval') then array['items', 'uoms', 'vendors', 'paymentTerms']
+      when p_page in ('indent', 'indentapproval', 'po') then array['items', 'uoms', 'vendors', 'departments']
+      when p_page in ('inventory', 'advice') then array['items', 'uoms', 'vendors', 'paymentTerms', 'departments']
+      when p_page = 'arrival' then array['items', 'uoms', 'vendors']   -- Vehicle Arrival: transporters, parties and the units of the items
       else array['items'] end;   -- stage pages: the item picker of Loading / Unloading
     res := res || jsonb_build_object('pageV2', true);   -- tells the app this database knows the screen page names
   end if;

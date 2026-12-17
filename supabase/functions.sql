@@ -477,9 +477,9 @@ begin
       res := res || jsonb_build_object('orders', public.records_json('orders', p_sub, money));
     end if;
     masters := case
-      when p_page in ('order', 'orderapproval') then array['items', 'vendors', 'paymentTerms']
-      when p_page in ('indent', 'indentapproval', 'po') then array['items', 'vendors', 'departments']
-      when p_page = 'inventory' then array['items', 'vendors']
+      when p_page in ('order', 'orderapproval') then array['items', 'uoms', 'vendors', 'paymentTerms']
+      when p_page in ('indent', 'indentapproval', 'po') then array['items', 'uoms', 'vendors', 'departments']
+      when p_page = 'inventory' then array['items', 'uoms', 'vendors']
       else array['items'] end;   -- stage pages: the item picker of Loading / Unloading
   end if;
 

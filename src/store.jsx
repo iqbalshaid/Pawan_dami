@@ -346,7 +346,7 @@ export function StoreProvider({ children }) {
       // ── records ──
       // The number (SLS-0001, SO/26/001 …) is given by the database and filled in when it arrives.
       createAdvice: (type, data) => {
-        const rec = { ...data, id: newId('a'), type, no: '', stage: 'CREATED', date: new Date().toISOString() };
+        const rec = { ...data, id: newId('a'), type, no: '', stage: 'CREATED', date: new Date().toISOString(), createdBy: user?.name || '' };
         insert('advices', rec);
         return rec;
       },

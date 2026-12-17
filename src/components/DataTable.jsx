@@ -29,7 +29,8 @@ export function SeeMoreCell({ value, limit = 38 }) {
 export default function DataTable({ rows, columns, empty, rowStyle, mini }) {
   // the Edit / Delete (blank-header) column is always the first column, headed "Action"
   const all = columns.filter(Boolean);
-  const actionFirst = mini ? all : [...all.filter((c) => c[0] === ''), ...all.filter((c) => c[0] !== '')];
+  const isAct = (c) => c[0] === '' || c[0] === 'Action';
+  const actionFirst = mini ? all : [...all.filter(isAct), ...all.filter((c) => !isAct(c))];
   const cols = [...actionFirst.filter((c) => c[0] !== 'Status'), ...actionFirst.filter((c) => c[0] === 'Status')]
     .map((c) => (c[0] === '' ? ['Action', c[1], c[2]] : c));
   const { shown, pager } = usePaged(rows, mini ? Infinity : undefined);

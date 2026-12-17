@@ -4,7 +4,7 @@ import Ico from '../components/Icon.jsx';
 import { useStore } from '../store.jsx';
 import { actOf, isMulti, labelsFor, lineIsItem, minText, orderInfo, orderInfos, orderRefText, pendingFrom, sourcesFor, stepTat, tatRuleFor, tatStatusText, termsText } from '../data.js';
 import { PrintSlipButton } from '../components/PrintSlipButton.jsx';
-import { AdvanceTag, AdviceSummary, Badge, SpecialTag, Empty, Field, Modal, OrderBox, PageHead, biltyOf, biltyPending, fmtDT, materialNames, materialSizes, plannedTotal, rateOfAdvice, rateText, statusText } from '../components/ui.jsx';
+import { AdvanceTag, AdviceSummary, Badge, adviceMaker, SpecialTag, Empty, Field, Modal, OrderBox, PageHead, biltyOf, biltyPending, fmtDT, materialNames, materialSizes, plannedTotal, rateOfAdvice, rateText, statusText } from '../components/ui.jsx';
 import { ExportButtons } from '../components/DataIO.jsx';
 import ModalFooter from '../components/ModalFooter.jsx';
 import Tabs from '../components/Tabs.jsx';
@@ -108,7 +108,7 @@ export function InventoryPage({ sub }) {
                     <button className="btn sm" onClick={() => setView(a.id)}><Ico name="view" />View</button>
                     {canEditAdvice(a) && can(sub, 'inventory', 'create') && <button className="btn sm" onClick={() => setEditing(a.id)}><Ico name="edit" />Edit</button>}
                   </td>
-                  <td><b>{a.no}</b><div className="muted">{fmtDT(a.date)}</div></td>
+                  <td><b>{a.no}</b><div className="muted">{fmtDT(a.date)}</div>{adviceMaker(a) && <div className="muted">{adviceMaker(a)}</div>}</td>
                   <td>{a.party}<SpecialTag on={a.special} remark={a.specialRemark} /><AdvanceTag on={/advance/i.test(a.payTerms || '')} /></td>
                   <td className="clip reveal-cell"><SeeMoreCell value={materialNames(a)} /></td><td className="clip reveal-cell"><SeeMoreCell value={materialSizes(a)} /></td>
                   <td>{rateText(rateOfAdvice(a, state))}</td>
