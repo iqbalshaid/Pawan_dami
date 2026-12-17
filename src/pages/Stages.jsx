@@ -137,17 +137,18 @@ function BelongingsTable({ a }) {
   );
 }
 
-function GateInForm({ a, sub, done }) {
+function GateInForm({ a, sub, done, edit }) {
   const { updateAdvice } = useStore();
   const [who, whoField] = useIncharge(sub, 'gatein');
+  const g0 = edit ? a.gateIn : null; // edit: Gate-In as recorded (possible until the First Weighment is done)
   const transporterName = a.transport.name || ''; // comes from the advice – not asked again here
   const [driver, setDriver] = useState({ name: a.transport.driver || '', mobile: a.transport.mobile || '' });
-  const [belongings, setBelongings] = useState([]);
+  const [belongings, setBelongings] = useState((g0?.belongings || []).map((r) => ({ item: r.item || '', qty: String(r.qty || 1), remark: r.remark || '' })));
   const belongingsOk = belongings.every((r) => r.item.trim());
   // The Gate-In incharge captures the Bilty / LR either by uploading its proof photo
   // or by entering its number manually. These fields are saved in Supabase with Gate-In.
-  const [doc, setDoc] = useState({ biltyNo: '', biltyPhoto: '', invoiceNo: '', invoicePhoto: '', ewayBill: '', ewayPhoto: '' });
-  const [biltyMethod, setBiltyMethod] = useState('photo'); // 'photo' | 'manual'
+  const [doc, setDoc] = useState({ biltyNo: g0?.biltyNo || '', biltyPhoto: g0?.biltyPhoto || '', invoiceNo: g0?.invoiceNo || '', invoicePhoto: g0?.invoicePhoto || '', ewayBill: g0?.ewayBill || '', ewayPhoto: g0?.ewayPhoto || '' });
+  const [biltyMethod, setBiltyMethod] = useState(g0?.biltyMethod || 'photo'); // 'photo' | 'manual'
   const [ocr, setOcr] = useState({ reading: false, error: '' });
   const purchase = a.type === 'purchase';
   const arr = a.arrival; // arrival step already recorded transporter, driver, Bilty and bill
@@ -192,9 +193,9 @@ function GateInForm({ a, sub, done }) {
     };
     const list = belongings.map((r) => ({ item: r.item.trim(), qty: Number(r.qty) || 1, remark: r.remark.trim() }));
     updateAdvice(a.id, {
-      stage: 'GATED_IN',
+      ...(edit ? {} : { stage: 'GATED_IN' }),
       transport: arr ? a.transport : { ...a.transport, name: transporterName.trim(), driver: driver.name.trim(), mobile: driver.mobile.trim() },
-      gateIn: { time: nowISO(), by: who, ...d, belongings: list },
+      gateIn: { ...(g0 || {}), time: g0?.time || nowISO(), by: g0?.by || who, ...d, belongings: list, ...(edit ? { editedAt: nowISO(), editedBy: who } : {}) },
     });
     done();
   };
@@ -247,7 +248,7 @@ function GateInForm({ a, sub, done }) {
       )}
       <BelongingsInput rows={belongings} setRows={setBelongings} />
       {whoField}
-      <button className="btn primary" disabled={!ok} onClick={save}>Save Gate-In</button>
+      <button className="btn primary" disabled={!ok} onClick={save}>{edit ? 'Save Changes' : 'Save Gate-In'}</button>
     </>
   );
 }
@@ -280,15 +281,22 @@ function GateInHistory({ a }) {
 /* ═══════════ 1. Vehicle Arrival – the driver reaches the gate with the transport details ═══════════ */
 const blankArrival = { orderRef: '', party: '', transporter: '', vehicle: '', driver: '', mobile: '', biltyNo: '', biltyPhoto: '', billNo: '', billPhoto: '', billAmount: '' };
 
-function ArrivalForm({ sub, onClose }) {
-  const { state, createAdvice, user } = useStore();
+function ArrivalForm({ sub, advice, onClose }) {
+  const { state, createAdvice, updateAdvice, user } = useStore();
   const buy = sub === 'purchase';
-  const [f, setF] = useState(blankArrival);
-  const [items, setItems] = useState([{ desc: '', size: '', qty: '', rate: '' }]); // rate: read from the bill / the order – kept in the background, not shown
+  const arr0 = advice?.arrival; // edit: the arrival as recorded (possible until the Loading / Unloading Advice is made)
+  const [f, setF] = useState(advice ? {
+    orderRef: advice.orderRef || '', party: advice.party || '', transporter: advice.transport?.name || '', vehicle: advice.transport?.vehicle || '', driver: advice.transport?.driver || '',
+    mobile: advice.transport?.mobile || '', biltyNo: arr0?.biltyNo || '', biltyPhoto: arr0?.biltyPhoto || '', billNo: arr0?.billNo || '', billPhoto: arr0?.billPhoto || '',
+    billAmount: advice.billAmount > 0 ? String(advice.billAmount) : '',
+  } : blankArrival);
+  const [items, setItems] = useState(advice && buy && advice.items?.length
+    ? advice.items.map((i) => ({ desc: i.desc || '', size: i.size || '', qty: i.reqQty ? String(i.reqQty) : '', rate: i.rate > 0 ? String(i.rate) : '' }))
+    : [{ desc: '', size: '', qty: '', rate: '' }]); // rate: read from the bill / the order – kept in the background, not shown
   const [scan, setScan] = useState({ bilty: false, bill: false, msg: '' });
-  const [biltyMethod, setBiltyMethod] = useState('photo'); // 'photo' | 'manual'
+  const [biltyMethod, setBiltyMethod] = useState(advice && !arr0?.biltyPhoto ? 'manual' : 'photo'); // 'photo' | 'manual'
   const manualBilty = biltyMethod === 'manual';
-  const [billMethod, setBillMethod] = useState('photo'); // supplier bill: 'photo' | 'manual'
+  const [billMethod, setBillMethod] = useState(advice && !arr0?.billPhoto ? 'manual' : 'photo'); // supplier bill: 'photo' | 'manual'
   const manualBill = billMethod === 'manual';
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
   const transporters = (state.vendors || []).filter((v) => v.type === 'Transport');
@@ -297,7 +305,7 @@ function ArrivalForm({ sub, onClose }) {
   const orders = openOrders(sub, state.orders || [], state.advices);
   // the truck is for a PARTY: every party that still has an open order is listed once; the order(s) are picked on the Loading / Unloading Advice
   // (a truck can take the material of several orders of the party). A party with just one open order is linked to it straight away.
-  const parties = [...new Set(orders.map((x) => x.party))];
+  const parties = [...new Set([...(advice?.party ? [advice.party] : []), ...orders.map((x) => x.party)])];
   const partyOrders = orders.filter((x) => x.party === f.party);
   const info = partyOrders[0];
   const pickParty = (name) => {
@@ -347,6 +355,18 @@ function ArrivalForm({ sub, onClose }) {
       ? goodItems.map((i) => ({ desc: i.desc.trim(), size: i.size.trim(), thickness: '', grade: '', reqQty: Number(i.qty), planQty: Number(i.qty), rate: Number(i.rate) || Number(info?.rate) || 0 }))
       : [{ desc: '', size: '', grade: '', reqQty: 0, planQty: 0 }];
     const v = transporters.find((t) => t.name === f.transporter);
+    if (advice) {
+      updateAdvice(advice.id, {
+        party: f.party.trim(), orderRef: f.orderRef,
+        transport: { ...(advice.transport || {}), name: f.transporter.trim(), vehicle: f.vehicle.trim().toUpperCase(), driver: f.driver.trim(), mobile: f.mobile.trim(), ...(v ? { contact: v.contactName || '' } : {}) },
+        payTerms: [...new Set(partyOrders.map((x) => (buy ? (x.advance ? x.payText || 'Advance Payment' : '') : x.payText)).filter(Boolean))].join(' / '),
+        special: partyOrders.some((x) => x.special), specialRemark: partyOrders.find((x) => x.special)?.specialRemark || '',
+        ...(buy ? { items: advItems, rate: advItems[0]?.rate || '', billAmount: Number(f.billAmount) > 0 ? Number(f.billAmount) : 0 } : {}),
+        arrival: { ...arr0, biltyNo: f.biltyNo.trim().toUpperCase(), biltyPhoto: manualBilty ? '' : f.biltyPhoto, billNo: f.billNo.trim(), billPhoto: manualBill ? '' : f.billPhoto, editedAt: nowISO(), editedBy: user.name },
+      });
+      onClose();
+      return;
+    }
     createAdvice(sub, {
       purpose: buy ? 'unloading' : 'loading', party: f.party.trim(), acName: '', orderRef: f.orderRef, rate: buy ? advItems[0]?.rate || '' : '', ...(buy && Number(f.billAmount) > 0 ? { billAmount: Number(f.billAmount) } : {}), reqQty: 0,
       billingInfo: { party: '', address: '', gst: '', instr: '' },
@@ -359,8 +379,8 @@ function ArrivalForm({ sub, onClose }) {
     onClose();
   };
   return (
-    <Modal title={`Record Vehicle Arrival – ${buy ? 'Purchase' : 'Sales'}`} wide onClose={onClose}
-      footer={<>{missing.length > 0 && <small className="muted" style={{ marginRight: 'auto' }}>Still needed: {missing.join(' · ')}</small>}<button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!ok} onClick={save}>Save Arrival</button></>}>
+    <Modal title={advice ? `Edit Vehicle Arrival – ${advice.transport?.vehicle || ''}` : `Record Vehicle Arrival – ${buy ? 'Purchase' : 'Sales'}`} wide onClose={onClose}
+      footer={<>{missing.length > 0 && <small className="muted" style={{ marginRight: 'auto' }}>Still needed: {missing.join(' · ')}</small>}<button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!ok} onClick={save}>{advice ? 'Save Changes' : 'Save Arrival'}</button></>}>
       <h4>Order</h4>
       <div className="form-grid">
         <Field label={buy ? 'Vendor *' : 'Party *'} span={2} hint={parties.length ? 'Only parties that still have an order pending (not completely dispatched / received) are listed' : 'No party has a pending order – make the order first (an order that is fully dispatched / received is not listed)'}>
@@ -441,9 +461,13 @@ function ArrivalForm({ sub, onClose }) {
   );
 }
 
+// Edit shows only while the Loading / Unloading Advice is not made; once the advice exists the arrival is locked.
+const canEditArrival = (a) => !!a.arrival && !a.adviceDone && !a.arrivalRejected && a.stage === 'CREATED';
+
 export function ArrivalPage({ sub }) {
   const { state, can } = useStore();
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState(null); // advice id being corrected
   const [tab, setTab] = useState('arrived'); // 'arrived' | 'rejected' (arrival rejected on the Advice page – the vehicle does not come in)
   const mine = state.advices.filter((a) => a.type === sub && a.arrival);
   const rejected = mine.filter((a) => a.arrivalRejected);
@@ -468,7 +492,7 @@ export function ArrivalPage({ sub }) {
         {bar}
         {rows.length === 0 ? <Empty text={tab === 'rejected' ? 'No arrival has been rejected.' : 'No vehicle has arrived yet.'} /> : (
           <table className="tbl">
-            <thead><tr><th>Arrived</th><th>Truck</th><th>{sub === 'purchase' ? 'Vendor' : 'Party'}</th><th>Order</th><th>Transporter</th><th>Driver</th><th>Mobile</th>{sub === 'purchase' && <th>Bilty / LR</th>}{tab === 'rejected' ? <><th>Rejected</th><th>Reason</th></> : <><th>Advice</th><th>Status</th></>}</tr></thead>
+            <thead><tr><th>Arrived</th><th>Truck</th><th>{sub === 'purchase' ? 'Vendor' : 'Party'}</th><th>Order</th><th>Transporter</th><th>Driver</th><th>Mobile</th>{sub === 'purchase' && <th>Bilty / LR</th>}{tab === 'rejected' ? <><th>Rejected</th><th>Reason</th></> : <><th>Advice</th><th>Status</th><th>Action</th></>}</tr></thead>
             <tbody>
               {rows.map((a) => (
                 <tr key={a.id}>
@@ -482,7 +506,8 @@ export function ArrivalPage({ sub }) {
                     <><td>{fmtDT(a.arrivalRejected.time)}<div className="muted">{a.arrivalRejected.by}</div></td><td>{a.arrivalRejected.reason || '—'}</td></>
                   ) : (
                     <><td>{a.arrival && !a.adviceDone ? <span className="badge amber">Advice pending</span> : <b>{a.no}</b>}</td>
-                    <td><Badge a={a} /></td></>
+                    <td><Badge a={a} /></td>
+                    <td>{canEditArrival(a) && can(sub, 'arrival', 'action') && <button className="btn sm" onClick={() => setEditing(a.id)}><Ico name="edit" />Edit</button>}</td></>
                   )}
                 </tr>
               ))}
@@ -491,6 +516,9 @@ export function ArrivalPage({ sub }) {
         )}
       </div>
       {adding && <ArrivalForm sub={sub} onClose={() => setAdding(false)} />}
+      {editing && state.advices.find((a) => a.id === editing && canEditArrival(a)) && (
+        <ArrivalForm sub={sub} advice={state.advices.find((a) => a.id === editing)} onClose={() => setEditing(null)} />
+      )}
     </>
   );
 }
@@ -505,7 +533,7 @@ export function VerificationPage({ sub }) {
       sub={sub} module="gatein" title="Gate In" subtitle="After the Loading / Unloading Advice is made, the gate incharge lets the vehicle in (Gate In)."
       tabs={[
         { key: 'in', label: 'Gate In Pending', stages: ['CREATED'], filter: (a) => !a.arrival || !!a.adviceDone, title: 'Security Checking & Vehicle Entry', Form: GateInForm, cols: gateInCols },
-        { key: 'history', label: 'History', stages: afterStage('CREATED'), title: 'Gate-In History', Form: GateInHistory, readOnly: true, cols: gateInCols },
+        { key: 'history', label: 'History', stages: afterStage('CREATED'), title: 'Gate-In History', Form: GateInHistory, readOnly: true, cols: gateInCols, Edit: GateInForm, editable: (a) => a.stage === 'GATED_IN' && !!a.gateIn },
       ]}
     />
   );
@@ -534,9 +562,9 @@ const slipWeightFromText = (text, want) => {
 };
 
 /** Slip photo → weight. `onPhoto` runs OCR and fills `w`; the incharge can always correct the number. */
-function useSlipWeight(want) {
-  const [w, setW] = useState('');
-  const [photo, setPhoto] = useState('');
+function useSlipWeight(want, init) {
+  const [w, setW] = useState(init?.w || '');
+  const [photo, setPhoto] = useState(init?.photo || '');
   const [ocr, setOcr] = useState({ reading: false, error: '' });
   const onPhoto = async (p) => {
     setPhoto(p);
@@ -585,14 +613,15 @@ function SlipWeightField({ s }) {
 }
 
 /* ═══════════ 3 & 5. First Weighment / Final Weighment ═══════════ */
-function WeightForm({ a, sub, done, mode }) {
+function WeightForm({ a, sub, done, mode, edit }) {
   const { updateAdvice } = useStore();
   const first = mode === 'first';
+  const r0 = edit ? (first ? a.tare : a.final) : null; // edit: the weighment as recorded (possible until the next step is done)
   const [who, whoField] = useIncharge(sub, first ? 'weighin' : 'weighout');
-  const [method, setMethod] = useState('photo'); // 'photo' | 'manual'
-  const [mw, setMw] = useState('');
-  const slip = useSlipWeight(first === (a.type === 'purchase') ? 'gross' : 'tare');
-  const [remark, setRemark] = useState('');
+  const [method, setMethod] = useState(r0?.method || 'photo'); // 'photo' | 'manual'
+  const [mw, setMw] = useState(r0 && r0.method === 'manual' ? String(r0.weight ?? '') : '');
+  const slip = useSlipWeight(first === (a.type === 'purchase') ? 'gross' : 'tare', r0 && r0.method !== 'manual' ? { w: String(r0.weight ?? ''), photo: r0.photo || '' } : null);
+  const [remark, setRemark] = useState(r0?.remark || '');
   const manual = method === 'manual';
   const w = manual ? mw : slip.w;
   const photo = slip.photo;
@@ -609,11 +638,12 @@ function WeightForm({ a, sub, done, mode }) {
   const [askExtra, setAskExtra] = useState(false);
   const [extraRemark, setExtraRemark] = useState('');
   const submit = (extra) => {
+    const stamp = { time: r0?.time || nowISO(), by: r0?.by || who, ...(edit ? { editedAt: nowISO(), editedBy: who } : {}) };
     const rec = manual
-      ? { weight: Number(mw), photo: '', remark: remark.trim(), method, time: nowISO(), by: who }
-      : { weight: Number(slip.w), photo, remark: '', method, time: nowISO(), by: who };
+      ? { weight: Number(mw), photo: '', remark: remark.trim(), method, ...stamp }
+      : { weight: Number(slip.w), photo, remark: '', method, ...stamp };
     if (extra) rec.extra = { kg: extraKg, less, adviceKg, loadingRemark: a.loading?.changeNote || '', remark: extra };
-    updateAdvice(a.id, first ? { stage: 'TARE_DONE', tare: rec } : { stage: 'ADJUSTMENT', final: rec });
+    updateAdvice(a.id, first ? { ...(edit ? {} : { stage: 'TARE_DONE' }), tare: rec } : { ...(edit ? {} : { stage: 'ADJUSTMENT' }), final: rec });
     done();
   };
   return (
@@ -652,7 +682,7 @@ function WeightForm({ a, sub, done, mode }) {
         </div>
       )}
       <button className="btn primary" disabled={!valid} onClick={() => (extraKg > 0 ? setAskExtra(true) : submit())}>
-        Save
+        {edit ? 'Save Changes' : 'Save'}
       </button>
       {askExtra && (
         <Modal title={less ? 'Less material – reason needed' : 'Extra material – reason needed'} onClose={() => setAskExtra(false)}
@@ -708,7 +738,7 @@ export function WeighmentPage({ sub }) {
       subtitle={`${weightName(sub, 'first')} – Weighbridge. Upload the slip photo or enter the weight manually.`}
       tabs={[
         { key: 'first', label: 'First Weighment Pending', stages: ['GATED_IN'], title: 'First Weighment & Yard Movement', Form: (p) => <WeightForm {...p} mode="first" /> },
-        { key: 'history', label: 'History', stages: afterStage('GATED_IN'), title: 'First Weighment History', Form: (p) => <WeightHistory {...p} mode="first" />, readOnly: true },
+        { key: 'history', label: 'History', stages: afterStage('GATED_IN'), title: 'First Weighment History', Form: (p) => <WeightHistory {...p} mode="first" />, readOnly: true, Edit: (p) => <WeightForm {...p} mode="first" />, editable: (a) => a.stage === 'TARE_DONE' && !!a.tare },
       ]}
     />
   );
@@ -799,7 +829,7 @@ export function FinalWeighmentPage({ sub }) {
           key: 'reweigh', label: 'Re-Weighment (TAT late)', stages: ['GATEPASS', 'CLEARED'], filter: late, title: 'Re-Weighment', Form: ReweighForm,
           cols: [{ label: 'Delay', value: (a) => minText(exitTat(a, state.settings)?.overMin || 0), danger: () => true }],
         },
-        { key: 'history', label: 'History', stages: afterStage('LOADED'), title: 'Final Weighment History', Form: (p) => <WeightHistory {...p} mode="final" />, readOnly: true },
+        { key: 'history', label: 'History', stages: afterStage('LOADED'), title: 'Final Weighment History', Form: (p) => <WeightHistory {...p} mode="final" />, readOnly: true, Edit: (p) => <WeightForm {...p} mode="final" />, editable: (a) => a.stage === 'ADJUSTMENT' && !!a.final && !a.reweighs?.length },
       ]}
     />
   );
@@ -1930,11 +1960,12 @@ function EstimateDownload({ a }) {
   return <button type="button" className="btn sm" onClick={go}><Ico name="print" />Print Estimate</button>;
 }
 
-function GatePassForm({ a, sub, done }) {
+function GatePassForm({ a, sub, done, edit }) {
   const { updateAdvice, state } = useStore();
   const [who, whoField] = useIncharge(sub, 'gatepass');
-  const [gatePassNo, setGatePassNo] = useState('');
-  const [photos, setPhotos] = useState([]); // one or more photos of the gate pass / documents
+  const d0 = edit ? a.dispatch : null; // edit: gate pass as issued (possible until Gate-Out is done)
+  const [gatePassNo, setGatePassNo] = useState(d0?.gatePassNo || '');
+  const [photos, setPhotos] = useState(d0?.photos || []); // one or more photos of the gate pass / documents
   const generate = () => {
     const seq = String(state.advices.filter((x) => x.dispatch?.gatePassNo).length + 1).padStart(4, '0');
     setGatePassNo(`GP-${new Date().getFullYear()}-${seq}`);
@@ -1967,9 +1998,9 @@ function GatePassForm({ a, sub, done }) {
       <PhotoInput value="" onChange={(v) => v && setPhotos((l) => [...l, v])} />
       <small className="muted" style={{ display: 'block', margin: '4px 0 10px' }}>{photos.length ? photos.length + ' photo(s) added – add more if needed.' : 'Optional – add the photo(s) of the gate pass / documents.'}</small>
       <button className="btn primary" disabled={!gatePassNo.trim()} onClick={() => {
-        updateAdvice(a.id, { stage: 'CLEARED', dispatch: { gatePassNo: gatePassNo.trim(), time: nowISO(), by: who, ...(photos.length ? { photos } : {}) } });
+        updateAdvice(a.id, { ...(edit ? {} : { stage: 'CLEARED' }), dispatch: { gatePassNo: gatePassNo.trim(), time: d0?.time || nowISO(), by: d0?.by || who, ...(photos.length ? { photos } : {}), ...(edit ? { editedAt: nowISO(), editedBy: who } : {}) } });
         done();
-      }}>Save Gate Pass</button>
+      }}>{edit ? 'Save Changes' : 'Save Gate Pass'}</button>
     </>
   );
 }
@@ -1992,7 +2023,7 @@ export function GatePassPage({ sub }) {
       sub={sub} module="gatepass" title="Gate Pass" subtitle="Generate the gate pass after invoice & document verification. The truck then goes to Gate-Out."
       tabs={[
         { key: 'gp', label: 'Gate Pass Pending', stages: ['GATEPASS'], title: 'Generate Gate Pass', Form: GatePassForm },
-        { key: 'history', label: 'History', stages: afterStage('GATEPASS'), title: 'Gate Pass History', Form: GatePassHistory, readOnly: true, rowActions: (a) => <GatePassDownload a={a} /> },
+        { key: 'history', label: 'History', stages: afterStage('GATEPASS'), title: 'Gate Pass History', Form: GatePassHistory, readOnly: true, Edit: GatePassForm, editable: (a) => a.stage === 'CLEARED' && !!a.dispatch, rowActions: (a) => <GatePassDownload a={a} /> },
       ]}
     />
   );
