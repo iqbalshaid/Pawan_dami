@@ -66,6 +66,7 @@ input[type=checkbox] { width: auto; }
 .tbl .c { text-align: center; }
 .tbl.mini td, .tbl.mini th { padding: 5px 6px; }
 .tbl.mini input { padding: 5px 7px; }
+.tbl.mini select { min-width: 96px; }
 .acts { white-space: nowrap; }
 .acts .btn + .btn { margin-left: 6px; }
 .clip { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

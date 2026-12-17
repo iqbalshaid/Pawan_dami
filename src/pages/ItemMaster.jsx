@@ -227,7 +227,7 @@ export function ItemModal({ use, item, onClose, onSaved }) {
         <Field label="Unit *" hint={err.uom || 'Units come from Master → UOM'}>
           <div style={{ display: 'flex', gap: 8 }}>
             <Select style={{ flex: 1 }} value={f.uom} onChange={(e) => set('uom', e.target.value)}>
-              {(state.uoms || []).map((u) => <option key={u.abbr} value={u.abbr}>{u.abbr} – {u.name}</option>)}
+              {(state.uoms || []).map((u) => <option key={u.abbr} value={u.abbr}>{u.abbr}</option>)}
             </Select>
             <button type="button" className="btn sm" title="Add a new unit (Master → UOM)" onClick={() => setAddUom(true)}><Ico name="add" /></button>
           </div>

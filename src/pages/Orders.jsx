@@ -53,6 +53,8 @@ const Row = ({ k, v }) => (
 const JL_EXTRA = 500;
 const finalRate = (i) => (Number(i.rate) || 0) + (i.grade === 'J/L' ? JL_EXTRA : 0);
 const emptyLine = { desc: '', size: '', grade: '', qty: '', rate: '' };
+// Sales / Purchase order lines start as Regular + MT (the user can change both from the dropdowns)
+const orderLine = { ...emptyLine, grade: 'Regular', uom: 'MT' };
 
 // Party suggestions from Master: type 'Purchase' = Suppliers (PO / indent), 'Sales' = Customers (Sales Order).
 const names = (state, type) => (state.vendors || []).filter((v) => v.type === type).map((v) => v.name);
@@ -84,18 +86,19 @@ function ItemTable({ items, cols, onChange, use, hideAdd, nameOnly, onlyProduct,
   // a row without Type / Unit (new row, or an older order) starts as Regular and MT
   useEffect(() => {
     if (typeCol && items.some((it) => !it.grade || !it.uom)) onChange(items.map((it) => ({ ...it, grade: it.grade || 'Regular', uom: it.uom || 'MT' })));
-  }, [typeCol, items]); // eslint-disable-line react-hooks/exhaustive-deps
+    else if (use === 'purchase' && items.some((it) => !it.uom)) onChange(items.map((it) => ({ ...it, uom: it.uom || 'MT' })));
+  }, [typeCol, use, items]); // eslint-disable-line react-hooks/exhaustive-deps
   const defaultUom = (it) => products.find((m) => lineIsItem(it, m))?.uom || products.find((m) => m.name === it.desc)?.uom || '';
   const pickName = (i, name) => {
     const v = variantsOf(name);
     if (v.length === 1 && !nameOnly) return pick(i, v[0].id);
-    onChange(items.map((it, x) => (x === i ? { ...it, desc: name, size: '', grade: typeCol ? (it.grade || 'Regular') : '', uom: typeCol ? (it.uom || 'MT') : (v[0]?.uom || it.uom) } : it)));
+    onChange(items.map((it, x) => (x === i ? { ...it, desc: name, size: '', grade: typeCol ? (it.grade || 'Regular') : '', uom: typeCol || use === 'purchase' ? (it.uom || 'MT') : (v[0]?.uom || it.uom) } : it)));
     return undefined; // nameOnly (Sales Order): just the product – the size and type are chosen on the Loading Advice
   };
   return (
     <>
       <table className="tbl mini">
-        <thead><tr><th style={typeCol ? { width: '28%' } : undefined}>Product *</th>{cols.map(([k, label]) => <th key={k} style={typeCol ? { width: '15%' } : undefined}>{label}</th>)}{typeCol && <th style={{ width: '16%' }}>Type *</th>}{typeCol && <th>Final Rate (₹/MT)</th>}{use === 'sales' && !nameOnly && <th>Type</th>}<th>Unit</th><th /></tr></thead>
+        <thead><tr><th style={typeCol ? { width: '28%' } : undefined}>Product *</th>{cols.map(([k, label]) => <th key={k} style={typeCol ? { width: '15%' } : undefined}>{label}</th>)}{typeCol && <th style={{ width: '16%' }}>Type *</th>}{typeCol && <th>Final Rate (₹/MT)</th>}{use === 'sales' && !nameOnly && <th>Type</th>}<th style={typeCol ? { width: '12%', minWidth: 110 } : undefined}>Unit</th><th /></tr></thead>
         <tbody>
           {items.map((it, i) => (
             <tr key={i}>
@@ -124,7 +127,7 @@ function ItemTable({ items, cols, onChange, use, hideAdd, nameOnly, onlyProduct,
               })}
               {typeCol && (
                 <td>
-                  <Select value={it.grade || ''} onChange={(e) => setItem(i, 'grade', e.target.value)}>
+                  <Select value={it.grade || 'Regular'} onChange={(e) => setItem(i, 'grade', e.target.value)}>
                     <option value="">— Type —</option>
                     <option value="Regular">Regular</option>
                     <option value="J/L">J/L</option>
@@ -136,13 +139,13 @@ function ItemTable({ items, cols, onChange, use, hideAdd, nameOnly, onlyProduct,
               <td>
                 {(() => {
                   // Product UOM is the initial selection; the user may choose any unit maintained in Master → UOM.
-                  const value = it.uom || (typeCol ? 'MT' : defaultUom(it));
+                  const value = it.uom || (typeCol || use === 'purchase' ? 'MT' : defaultUom(it));
                   const isLegacyUom = value && !uoms.some((u) => u.abbr === value);
                   return (
                     <Select value={value} onChange={(e) => setItem(i, 'uom', e.target.value)}>
                       <option value="">— Select unit —</option>
                       {isLegacyUom && <option value={value}>{value}</option>}
-                      {uoms.map((u) => <option key={u.id || u.abbr} value={u.abbr}>{u.abbr} – {u.name}</option>)}
+                      {uoms.map((u) => <option key={u.id || u.abbr} value={u.abbr}>{u.abbr}</option>)}
                     </Select>
                   );
                 })()}
@@ -679,12 +682,12 @@ function SalesOrderForm({ onClose, order }) {
   const { createOrder, updateOrder, user, state } = useStore();
   // a new line starts with MS PIPE (when it is in Master → Products); the size and type are chosen later, on the Loading Advice
   const msPipe = (state.items || []).find((x) => x.active && x.use === 'sales' && String(x.name).toLowerCase().split(' ').join('') === 'mspipe');
-  const newLine = () => ({ ...emptyLine, desc: msPipe?.name || '', uom: msPipe?.uom || '' });
+  const newLine = () => ({ ...orderLine, desc: msPipe?.name || '' });
   const [f, setF] = useState(() => order
     ? {
         date: order.date || today(), party: order.party || '', acName: order.acName || '', custRef: order.custRef || '', salesPerson: order.salesPerson || '',
         billingInfo: { party: '', address: '', gst: '', ...order.billingInfo }, shipTo: order.shipTo || '',
-        items: order.items.map((i) => ({ ...emptyLine, ...i, qty: String(i.qty ?? ''), rate: String(i.baseRate ?? i.rate ?? '') })),
+        items: order.items.map((i) => ({ ...orderLine, ...i, grade: i.grade || 'Regular', uom: i.uom || 'MT', qty: String(i.qty ?? ''), rate: String(i.baseRate ?? i.rate ?? '') })),
         freightTerms: order.freightTerms || 'for', deliveryDate: order.deliveryDate || '', paymentTerms: order.paymentTerms || '', payTerms: order.payTerms || '', payDays: String(order.payDays ?? ''), advanceAmt: String(order.advanceAmt ?? (order.payTerms === 'advance' ? String(order.paymentTerms || '').replace(/[^0-9]/g, '') : '')), special: !!order.special, remarks: order.remarks || '',
         poValue: String(order.poValue ?? ''), poFile: order.poFile || null,
       }
@@ -870,7 +873,7 @@ function PoDetail({ o, verify, onClose, title }) {
 
 function PurchaseOrderForm({ onClose }) {
   const { state, createOrder, user } = useStore();
-  const [f, setF] = useState({ date: today(), vendor: '', freightTerms: 'for', advance: false, advanceAmt: '', items: [{ ...emptyLine }] });
+  const [f, setF] = useState({ date: today(), vendor: '', freightTerms: 'for', advance: false, advanceAmt: '', items: [{ ...emptyLine, uom: 'MT' }] });
   const valid = f.date && f.vendor.trim() && f.items.every((i) => i.desc && Number(i.qty) > 0 && Number(i.rate) > 0) && (!f.advance || Number(f.advanceAmt) > 0);
   const save = () => {
     const items = f.items.map((i) => ({ ...i, qty: Number(i.qty) || 0, rate: Number(i.rate) || 0 }));
@@ -1884,7 +1887,7 @@ function IndentForm({ onClose, order }) {
                   <Select value={r.uom} onChange={(e) => setRow(x, { uom: e.target.value })}>
                     <option value="">Select UOM</option>
                     {r.uom && !(state.uoms || []).some((u) => u.abbr === r.uom) && <option value={r.uom}>{r.uom}</option>}
-                    {(state.uoms || []).map((u) => <option key={u.abbr} value={u.abbr}>{u.abbr} – {u.name}</option>)}
+                    {(state.uoms || []).map((u) => <option key={u.abbr} value={u.abbr}>{u.abbr}</option>)}
                   </Select>
                 </div>
                 <div className="field">
