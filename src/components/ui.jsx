@@ -245,7 +245,12 @@ export function AdviceSummary({ a, compact, hideItems, minimal, rate, orderBox, 
   // payment terms / special party: from the order(s) when this page has them, else what the advice saved
   const special = allInfos.some((x) => x.special) || !!a.special;
   const specialRemark = allInfos.find((x) => x.special)?.specialRemark || a.specialRemark || '';
-  const payList = allInfos.length ? [...new Set(allInfos.map((x) => (x.sub === 'purchase' ? (x.advance ? x.payText || 'Advance Payment' : '') : x.payText)).filter(Boolean))] : (a.payTerms ? [a.payTerms] : []);
+  // Keep the term saved on the advice as a fallback: older linked orders can
+  // lack this field even though the truck's advice has the right value.
+  const payList = [...new Set([
+    ...allInfos.map((x) => (x.sub === 'purchase' ? (x.advance ? x.payText || 'Advance Payment' : '') : x.payText)).filter(Boolean),
+    ...(a.payTerms ? [a.payTerms] : []),
+  ])];
   const payText = payList.join(' / ');
   const advance = allInfos.some((x) => x.advance) || /advance/i.test(a.payTerms || '');
   const multi = isMulti(a); // one truck, several orders of the party – every line has its own order and rate
@@ -267,7 +272,7 @@ export function AdviceSummary({ a, compact, hideItems, minimal, rate, orderBox, 
         <Row k="Order Ref" v={orderRefText(a)} />
         <Row k="Transporter" v={a.transport.name} />
         <Row k="Bilty / LR" v={a.gateIn?.biltyNo || (a.gateIn?.biltyPhoto ? 'Photo uploaded at Gate-In' : 'Recorded at Gate-In')} />
-        {payText && <Row k="Payment Terms" v={payText} />}
+        <Row k="Payment Terms" v={payText || 'Not set'} />
         {rate && <Row k="Rate (₹/MT)" v={rateShown} />}
         {rate && a.billAmount > 0 && <Row k="Bill Amount (₹)" v={Number(a.billAmount).toLocaleString('en-IN')} />}
         <Row k="Required Qty" v={a.reqQty ? `${a.reqQty} ${tu}`.trim() : ''} />

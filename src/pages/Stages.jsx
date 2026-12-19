@@ -1554,12 +1554,18 @@ const invTotal = (a) => Math.round((Number(a.billing?.total) || 0) * 100) / 100;
 const salesPayStatus = (a) => a.salesPay?.status || 'Unpaid';
 
 export function SalesPaymentForm({ a, sub, done }) {
-  const { updateAdvice } = useStore();
+  const { updateAdvice, state } = useStore();
   const [who, whoField] = useIncharge(sub, 'billing');
   const prev = paymentsOf(a.salesPay);
   const total = invTotal(a);
   const received = sumPaid(prev);
   const due = Math.round((total - received) * 100) / 100;
+  // A truck can cover more than one order. The advice copy is included for
+  // legacy orders that do not have payment terms saved on the order itself.
+  const paymentTerms = [...new Set([
+    ...refsOf(a).map((ref) => orderInfo(state.orders, state.advices, { type: a.type, orderRef: ref })?.payText).filter(Boolean),
+    ...(a.payTerms ? [a.payTerms] : []),
+  ])].join(' / ') || '—';
   const [f, setF] = useState({ kind: prev.length ? 'part' : 'full', amount: '', date: new Date().toISOString().slice(0, 10), mode: PAY_MODES[0], ref: '', remark: '' });
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
   const now = f.kind === 'full' ? due : Number(f.amount) || 0;
@@ -1572,6 +1578,7 @@ export function SalesPaymentForm({ a, sub, done }) {
       <div className="alert info">
         Invoice <b>{a.billing?.invoiceNo}</b> · Total <b>{inr(total)}</b> · Received {inr(received)} · Balance <b>{inr(due)}</b>
       </div>
+      <div className="alert info">Payment Terms: <b>{paymentTerms}</b></div>
       {whoField}
       {due <= 0 ? <div className="alert ok">✔ This invoice is fully paid.</div> : (
         <>
@@ -1727,15 +1734,31 @@ function GrnHistory({ a }) {
 
 /* ═══════════ Purchase – Accounts & Finance (supplier bill + payment, after the GRN) ═══════════ */
 const PAY_MODES = ['Bank transfer (NEFT / RTGS)', 'UPI', 'Cheque', 'Cash'];
-// Purchase supplier bills are paid in one go – no part payment here (part payments are on the Sales invoice).
-const PAY_STATUS = ['Pending', 'Paid'];
+// Purchase supplier bills may be settled in one or more payments.
 
-// Payments (instalments) list – used by the Sales invoice: { payments: [{ amount, date, mode, ref, by, time }] }
+// Payments (instalments) list: { payments: [{ amount, date, mode, ref, by, time }] }
 const paymentsOf = (c) => c?.payments || [];
 const sumPaid = (list) => Math.round(list.reduce((s, p) => s + Number(p.amount || 0), 0) * 100) / 100;
 
+// Older purchase bills saved a single paid amount directly on `accounts`.
+// Keep those records as a one-row payment history after part payments are enabled.
+const purchasePaymentsOf = (accounts) => {
+  if (Array.isArray(accounts?.payments)) return accounts.payments;
+  if (Number(accounts?.paid) > 0) return [{
+    amount: Number(accounts.paid), date: accounts.payDate || '', mode: accounts.mode || '', ref: accounts.ref || '', by: accounts.by || '', time: accounts.time || '',
+  }];
+  return [];
+};
+const purchasePayStatus = (accounts) => {
+  if (!accounts) return 'Unpaid';
+  const amount = Number(accounts.amount) || 0;
+  const paid = sumPaid(purchasePaymentsOf(accounts));
+  if (amount > 0 && paid >= amount) return 'Paid';
+  return paid > 0 ? 'Part paid' : 'Unpaid';
+};
+
 /** Earlier payments of an invoice – date, amount, mode, reference, who entered it. */
-function PaymentsTable({ list, billAmount, title = 'Previous payments' }) {
+function PaymentsTable({ list, billAmount, title = 'Previous payments', totalLabel = 'Total received' }) {
   if (!list.length) return null;
   const total = sumPaid(list);
   return (
@@ -1750,7 +1773,7 @@ function PaymentsTable({ list, billAmount, title = 'Previous payments' }) {
               <td>{p.mode || '—'}</td><td>{p.ref || '—'}</td><td>{p.by || '—'}</td>
             </tr>
           ))}
-          <tr><td colSpan={2}><b>Total received</b></td><td><b>{inr(total)}</b></td><td colSpan={3}>{billAmount > 0 && <>Balance <b className={billAmount - total > 0 ? 'tone-amber' : 'tone-green'}>{inr(billAmount - total)}</b></>}</td></tr>
+          <tr><td colSpan={2}><b>{totalLabel}</b></td><td><b>{inr(total)}</b></td><td colSpan={3}>{billAmount > 0 && <>Balance <b className={billAmount - total > 0 ? 'tone-amber' : 'tone-green'}>{inr(billAmount - total)}</b></>}</td></tr>
         </tbody>
       </table>
     </div>
@@ -1760,8 +1783,13 @@ function PaymentsTable({ list, billAmount, title = 'Previous payments' }) {
 function AccountsForm({ a, sub, done, edit }) {
   const { updateAdvice, state } = useStore();
   const [who, whoField] = useIncharge(sub, 'accounts');
+  const paymentTerms = [...new Set([
+    ...refsOf(a).map((ref) => orderInfo(state.orders, state.advices, { type: a.type, orderRef: ref })?.payText).filter(Boolean),
+    ...(a.payTerms ? [a.payTerms] : []),
+  ])].join(' / ') || '—';
   // a bill saved earlier as Pending opens with its details filled, so only the payment needs adding
   const old = a.accounts || {};
+  const previousPayments = purchasePaymentsOf(old);
   const saved = !!a.accounts;
   const oldEstimate = old.estimate || {};
   const adjustedLines = Array.isArray(a.invoiceAdjustment?.lines) ? a.invoiceAdjustment.lines : [];
@@ -1795,13 +1823,17 @@ function AccountsForm({ a, sub, done, edit }) {
   const [f, setF] = useState({
     billNo: old.billNo ?? a.gateIn?.invoiceNo ?? '', billDate: old.billDate || '', amount: old.amount ?? (a.billAmount > 0 ? a.billAmount : ''), billPhoto: old.billPhoto || a.gateIn?.invoicePhoto || '',
     freight: String(oldEstimate.freight ?? a.freight ?? ''), insurance: String(oldEstimate.other ?? Math.round((Number(oldEstimate.insurancePerMt ?? charge.insurance) || 0) * initialQty)), gstPct: String(oldEstimate.gstPct ?? 18),
-    status: old.status === 'Paid' ? 'Paid' : 'Pending', payDate: old.payDate || '', mode: old.mode || PAY_MODES[0], ref: old.ref || '', remark: old.remark || '',
+    paymentChoice: 'unpaid', paymentAmount: '', payDate: new Date().toISOString().slice(0, 10), mode: PAY_MODES[0], ref: '', remark: old.remark || '',
   });
   const [insTouched, setInsTouched] = useState(!!oldEstimate.time);
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
   const amount = Number(f.amount) || 0;
-  const hasPay = f.status === 'Paid';
-  const paid = hasPay ? amount : 0;
+  const paidEarlier = sumPaid(previousPayments);
+  const balanceBeforePayment = Math.round((amount - paidEarlier) * 100) / 100;
+  const due = Math.max(0, balanceBeforePayment);
+  const paymentNow = Math.round((f.paymentChoice === 'full' ? due : f.paymentChoice === 'part' ? Number(f.paymentAmount) || 0 : 0) * 100) / 100;
+  const addingPayment = paymentNow > 0;
+  const paid = Math.round((paidEarlier + paymentNow) * 100) / 100;
   const setPriceLine = (index, key, value) => setPriceLines((all) => all.map((line, i) => (i === index ? { ...line, [key]: value } : line)));
   const calculatedLines = priceLines.map((line) => {
     const qty = Number(line.qty) || 0;
@@ -1830,11 +1862,14 @@ function AccountsForm({ a, sub, done, edit }) {
     ? a.items.reduce((t, i, index) => t + Number(i.rate || 0) * adjustedQtyOf(i, index), 0)
     : Number(a.rate || 0) * Number(a.invoiceAdjustment?.qty ?? a.grn?.invoiceQty ?? a.grn?.netQty ?? 0)) * 100) / 100;
   const estimateOff = estimateTotal > 0 && amount > 0 && Math.abs(amount - estimateTotal) > estimateTotal * 0.005;
-  const ok = f.billNo.trim() && f.billDate && amount > 0 && (!hasPay || f.payDate);
+  const paymentValid = f.paymentChoice === 'unpaid'
+    || (due > 0 && f.payDate && paymentNow > 0 && paymentNow <= due && (f.paymentChoice !== 'part' || paymentNow < due));
+  const ok = f.billNo.trim() && f.billDate && amount > 0 && balanceBeforePayment >= 0 && paymentValid;
   return (
     <>
       <div className="alert info">GRN <b>{a.grn?.grnNo}</b> · Invoice quantity <b>{a.invoiceAdjustment?.qty ?? a.grn?.invoiceQty ?? '—'}</b> · Received {a.grn?.netQty != null ? `${Number(a.grn.netQty).toFixed(3)}` : 'see slip photo'} · Quality {a.grn?.quality}</div>
       <InvoiceAdjustedQuantity a={a} />
+      <div className="alert info">Payment Terms: <b>{paymentTerms}</b></div>
       {whoField}
       <h4>Item-wise Purchase Estimate Calculation</h4>
       <p className="muted" style={{ margin: '0 0 6px' }}>Final rate = Basic Rate + Difference + Loading. Difference, loading and supplier insurance are filled from the Purchase master and can be changed here.</p>
@@ -1887,12 +1922,22 @@ function AccountsForm({ a, sub, done, edit }) {
         </div>
       )}
       <div className="alert info">Purchase estimate total: <b>{inr(estimateTotal)}</b> · This calculation is saved and can be printed after the payment is marked Paid.</div>
+      <PaymentsTable list={previousPayments} billAmount={amount} title="Payments made" totalLabel="Total paid" />
       <h4>Payment</h4>
       <div className="form-grid">
-        <Field label="Payment status *">
-          <Select value={f.status} onChange={(e) => set('status', e.target.value)}>{PAY_STATUS.map((x) => <option key={x}>{x}</option>)}</Select>
+        <Field label="Payment *" hint={`Balance due: ${inr(due)}`}>
+          <Select value={f.paymentChoice} onChange={(e) => set('paymentChoice', e.target.value)}>
+            <option value="unpaid">Do not record a payment now</option>
+            <option value="part">Part payment</option>
+            <option value="full">Full balance ({inr(due)})</option>
+          </Select>
         </Field>
-        {hasPay && <>
+        {f.paymentChoice === 'part' && (
+          <Field label="Amount paid now *" hint={paymentNow >= due ? 'Must be less than the balance – choose Full balance instead' : undefined}>
+            <input type="number" min="0" step="0.01" value={f.paymentAmount} onChange={(e) => set('paymentAmount', e.target.value)} />
+          </Field>
+        )}
+        {f.paymentChoice !== 'unpaid' && <>
           <Field label="Payment date *"><input type="date" value={f.payDate} onChange={(e) => set('payDate', e.target.value)} /></Field>
           <Field label="Payment mode"><Select value={f.mode} onChange={(e) => set('mode', e.target.value)}>{PAY_MODES.map((x) => <option key={x}>{x}</option>)}</Select></Field>
           <Field label="Reference / UTR / cheque no."><input value={f.ref} onChange={(e) => set('ref', e.target.value)} /></Field>
@@ -1902,6 +1947,13 @@ function AccountsForm({ a, sub, done, edit }) {
       {amount > 0 && <div className="alert ok">Bill {inr(amount)} · Paid {inr(paid)} · Balance <b>{inr(amount - paid)}</b></div>}
       <button className="btn primary" disabled={!ok} onClick={() => {
         const time = nowISO();
+        const payments = addingPayment
+          ? [...previousPayments, { amount: paymentNow, date: f.payDate, mode: f.mode, ref: f.ref.trim(), remark: f.remark.trim(), by: who, time }]
+          : previousPayments;
+        const totalPaid = sumPaid(payments);
+        const balance = Math.max(0, Math.round((amount - totalPaid) * 100) / 100);
+        const status = totalPaid >= amount ? 'Paid' : totalPaid > 0 ? 'Part paid' : 'Unpaid';
+        const lastPayment = payments.at(-1) || {};
         const lines = calculatedLines.map((line) => ({
           index: line.index, orderRef: line.orderRef, desc: line.desc, size: line.size, grade: line.grade, pcs: Number(line.pcs) || 0,
           qty: line.qty, rate: line.rate, diff: line.diff, diffType: line.diffType || '', loading: line.loading, finalRate: line.finalRate, basic: line.amount,
@@ -1912,8 +1964,8 @@ function AccountsForm({ a, sub, done, edit }) {
           time: oldEstimate.time || time, by: oldEstimate.by || who, ...(oldEstimate.time ? { editedBy: who, editedAt: time } : {}),
         };
         const accounts = {
-          billNo: f.billNo.trim(), billDate: f.billDate, amount, billPhoto: f.billPhoto, poAmount, estimate, status: f.status, paid, balance: amount - paid,
-          payDate: hasPay ? f.payDate : '', mode: hasPay ? f.mode : '', ref: hasPay ? f.ref.trim() : '', remark: f.remark.trim(), time, by: who,
+          billNo: f.billNo.trim(), billDate: f.billDate, amount, billPhoto: f.billPhoto, poAmount, estimate, payments, status, paid: totalPaid, balance,
+          payDate: lastPayment.date || '', mode: lastPayment.mode || '', ref: lastPayment.ref || '', remark: f.remark.trim(), time, by: who,
         };
         updateAdvice(a.id, { accounts: saved ? { ...accounts, time: old.time, by: old.by, editedBy: who, editedAt: time } : accounts });
         done();
@@ -1937,20 +1989,27 @@ function AccountsHistory({ a }) {
         ['Entered', doneBy(c.time, c.by)],
         c.editedAt && ['Last edited', doneBy(c.editedAt, c.editedBy)],
       ]}
-    ><EstimateDownload a={a} /><InvoiceAdjustedQuantity a={a} /></History>
+    >
+      <EstimateDownload a={a} />
+      <InvoiceAdjustedQuantity a={a} />
+      <PaymentsTable list={purchasePaymentsOf(a.accounts)} billAmount={Number(a.accounts?.amount) || 0} title="Payments made" totalLabel="Total paid" />
+    </History>
   );
 }
 
 // Does not hold the truck: the GRN already sent it to Gate-Out, so accounts work runs in parallel with it.
 export function AccountsPage({ sub }) {
   const has = (a) => !!a.grn;
+  // The advice keeps the PO's advance/payment term, so Accounts can show it
+  // in the list before the user opens the bill-payment action.
+  const paymentTermsCol = { label: 'Payment Terms', value: (a) => a.payTerms || '—' };
   return (
     <StagePage
-      sub={sub} module="accounts" title="Accounts & Finance" subtitle="Enter the supplier bill and payment for every truck whose material is received (GRN done)."
+      sub={sub} module="accounts" title="Accounts & Finance" subtitle="Enter the supplier bill and record full or part payments after the GRN."
       tabs={[
         // bill not entered yet, or entered but not paid – both wait here until the payment is marked Paid
-        { key: 'p', label: 'Bill / Payment Pending', stages: ['CLEARED', 'OUT'], filter: (a) => has(a) && a.accounts?.status !== 'Paid', title: 'Supplier Bill & Payment', Form: AccountsForm },
-        { key: 'history', label: 'Paid', stages: ['CLEARED', 'OUT'], filter: (a) => has(a) && a.accounts?.status === 'Paid', title: 'Accounts History', Form: AccountsHistory, readOnly: true, Edit: AccountsForm, editable: (a) => !!a.accounts, rowW: 130, rowActions: (a) => <EstimateDownload a={a} /> },
+        { key: 'p', label: 'Unpaid / Part Paid', stages: ['CLEARED', 'OUT'], filter: (a) => has(a) && purchasePayStatus(a.accounts) !== 'Paid', title: 'Supplier Bill & Payment', Form: AccountsForm, cols: [paymentTermsCol] },
+        { key: 'history', label: 'Paid History', stages: ['CLEARED', 'OUT'], filter: (a) => has(a) && purchasePayStatus(a.accounts) === 'Paid', title: 'Accounts History', Form: AccountsHistory, readOnly: true, Edit: AccountsForm, editable: (a) => !!a.accounts, rowW: 130, rowActions: (a) => <EstimateDownload a={a} />, cols: [paymentTermsCol] },
       ]}
     />
   );
@@ -2193,7 +2252,6 @@ export function GatePassPage({ sub }) {
       sub={sub} module="gatepass" title="Gate Pass" subtitle="Generate the gate pass after invoice & document verification. The truck then goes to Gate-Out."
       tabs={[
         { key: 'gp', label: 'Gate Pass Pending', stages: ['GATEPASS'], title: 'Generate Gate Pass', Form: GatePassForm },
-        { key: 'history', label: 'History', stages: afterStage('GATEPASS'), title: 'Gate Pass History', Form: GatePassHistory, readOnly: true, Edit: GatePassForm, editable: (a) => a.stage === 'CLEARED' && !!a.dispatch, rowActions: (a) => <GatePassDownload a={a} /> },
       ]}
     />
   );
