@@ -1171,9 +1171,22 @@ function InvoiceQuantityAdjustmentForm({ a, sub, done, edit }) {
   // Invoice quantities are their own copy: changing them corrects the commercial invoice,
   // without overwriting the physical Loading / Unloading record.
   const [lines, setLines] = useState(() => {
-    const out = a.items.map((i, index) => {
-      const saved = old?.lines?.find((x) => Number(x.index) === index);
-      return { index, desc: i.desc, size: i.size, grade: saved?.grade || i.grade || 'Regular', uom: i.uom, orderRef: i.orderRef || a.orderRef, qty: String(saved?.qty ?? i.loadQty ?? i.planQty ?? '') };
+    // Once an adjustment has been saved, its lines are the invoice's source of
+    // truth. In particular, do not put a line back after the user removed it.
+    const savedLines = old?.lines?.length ? old.lines : null;
+    const out = (savedLines || a.items).map((source, position) => {
+      const index = savedLines && Number.isFinite(Number(source.index)) ? Number(source.index) : position;
+      const item = a.items[index] || a.items[position] || {};
+      const saved = savedLines ? source : null;
+      return {
+        index,
+        desc: saved?.desc ?? item.desc,
+        size: saved?.size ?? item.size,
+        grade: saved?.grade || item.grade || 'Regular',
+        uom: saved?.uom ?? item.uom,
+        orderRef: saved?.orderRef || item.orderRef || a.orderRef,
+        qty: String(saved?.qty ?? item.loadQty ?? item.planQty ?? ''),
+      };
     });
     // Records saved by the first adjustment version did not have per-item lines.
     // Keep their already-selected final total when this adjustment is opened again.
@@ -1185,6 +1198,7 @@ function InvoiceQuantityAdjustmentForm({ a, sub, done, edit }) {
   });
   const setQty = (index, qty) => setLines((all) => all.map((line) => (line.index === index ? { ...line, qty } : line)));
   const setGrade = (index, grade) => setLines((all) => all.map((line) => (line.index === index ? { ...line, grade } : line)));
+  const removeLine = (index) => setLines((all) => all.filter((line) => line.index !== index));
   const nameKey = (value) => String(baseName(value) || '').trim().toLowerCase();
   const typeOptions = (line) => [...new Set([
     line.grade, 'Regular', 'J/L',
@@ -1203,7 +1217,7 @@ function InvoiceQuantityAdjustmentForm({ a, sub, done, edit }) {
       <h4>{purchase ? 'Supplier Invoice Quantity' : 'Loaded Quantity for Invoice'}</h4>
       <p className="muted">Edit the Qty of each material exactly like Loading / Unloading. This changes only the invoice quantity, not the saved physical {purchase ? 'unloading' : 'loading'} record.</p>
       <table className="tbl mini">
-        <thead><tr><th>Item</th><th>Size</th>{!purchase && <th>Type</th>}<th>Loaded Qty *</th><th>Unit</th></tr></thead>
+        <thead><tr><th>Item</th><th>Size</th>{!purchase && <th>Type</th>}<th>Loaded Qty *</th><th>Unit</th><th aria-label="Remove item" /></tr></thead>
         <tbody>
           {lines.map((line) => (
             <tr key={line.index}>
@@ -1212,9 +1226,10 @@ function InvoiceQuantityAdjustmentForm({ a, sub, done, edit }) {
               {!purchase && <td><Select value={line.grade || 'Regular'} onChange={(e) => setGrade(line.index, e.target.value)} style={{ minWidth: 110 }}>{typeOptions(line).map((type) => <option key={type} value={type}>{type}</option>)}</Select></td>}
               <td><input type="number" min="0" step="0.001" value={line.qty} onChange={(e) => setQty(line.index, e.target.value)} style={{ width: 110 }} /></td>
               <td>{unitOf(state.items, line) || 'MT'}</td>
+              <td>{lines.length > 1 && <button type="button" className="icon-btn" title="Remove item from invoice" aria-label={`Remove ${baseName(line.desc) || 'item'} from invoice`} onClick={() => removeLine(line.index)}>✕</button>}</td>
             </tr>
           ))}
-          <tr><td colSpan={purchase ? 2 : 3}><b>Total</b></td><td><b>{finalQty}</b></td><td>MT</td></tr>
+          <tr><td colSpan={purchase ? 2 : 3}><b>Total</b></td><td><b>{finalQty}</b></td><td>MT</td><td /></tr>
         </tbody>
       </table>
       {!valid && <div className="alert warn">Final invoice quantity must be greater than zero.</div>}
@@ -1294,9 +1309,13 @@ function BillingForm({ a, sub, done, edit }) {
   // The invoice follows the paper bill: every material has its own basic rate, difference,
   // loading and final rate. Quantity comes from Invoice Quantity Adjustment when available.
   const [priceLines, setPriceLines] = useState(() => {
-    const adjusted = Array.isArray(a.invoiceAdjustment?.lines) && a.invoiceAdjustment.lines.length
+    const adjustedSource = Array.isArray(a.invoiceAdjustment?.lines) && a.invoiceAdjustment.lines.length
       ? a.invoiceAdjustment.lines
       : a.items.map((item, index) => ({ ...item, index, qty: item.loadQty ?? item.planQty ?? 0 }));
+    // A zero-quantity line is not part of the commercial invoice. Older
+    // adjustments can contain such rows, and requiring a rate for them keeps
+    // the Save Invoice button disabled even though the invoice total is valid.
+    const adjusted = adjustedSource.filter((line) => Number(line.qty ?? line.loadQty ?? line.planQty) > 0);
     const savedLines = old?.lines || [];
     const initial = adjusted.map((line, position) => {
       const index = Number.isFinite(Number(line.index)) ? Number(line.index) : position;
