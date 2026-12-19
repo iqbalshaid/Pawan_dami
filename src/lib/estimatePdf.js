@@ -16,8 +16,10 @@ const dmy = (value) => {
 
 /** Print the commercial estimate with the same item-wise calculation used in Billing. */
 export async function downloadEstimate(a, state) {
-  const b = a.billing;
-  if (!b) throw new Error('Save the billing first, then print the estimate.');
+  // Sales keeps the calculation on `billing`; Purchase keeps it with the
+  // supplier-account record. Both use the identical commercial estimate layout.
+  const b = a.billing || a.accounts?.estimate;
+  if (!b) throw new Error('Save the item-wise calculation first, then print the estimate.');
   const [{ jsPDF }, { autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
   const co = companyOf(state.settings);
   const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });

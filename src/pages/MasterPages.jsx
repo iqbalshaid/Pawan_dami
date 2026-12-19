@@ -437,15 +437,107 @@ const OLD_DATE = '2026-04-01';
 const NEW_DATE = '2026-12-10';
 const dmy = (d) => (d ? d.split('-').reverse().join('-') : '—');
 
+// Purchase gauge-difference sheet supplied on 09-12-2026.  A separate key is
+// deliberately used so purchase rates never overwrite the sales rate master.
+const PURCHASE_NEW_DATE = '2026-12-09';
+const PURCHASE_SIZE_DIFF_SEED = [
+  ['32 OD & 25 X 25', '98-100X1.20', 3600, 4100],
+  ['32 OD & 25 X 25', '98-100X1.65', 2900, 3400],
+  ['32 OD & 25 X 25', '98-100X2.00', 2900, 3400],
+  ['32 OD & 25 X 25', '98-100X2.20', 2900, 3400],
+  ['32 OD & 25 X 25', '98-100X2.50', 2900, 3400],
+  ['32 OD & 25 X 25', '98-100X2.90', 2900, 3400],
+  ['41 OD / 41 X 21 / 31 X 31', '128-130X1.20', 3300, 4100],
+  ['41 OD / 41 X 21 / 31 X 31', '128-130X1.60', 2600, 3400],
+  ['41 OD / 41 X 21 / 31 X 31', '128-130X2.00', 2600, 3400],
+  ['41 OD / 41 X 21 / 31 X 31', '128-130X2.20', 2600, 3400],
+  ['41 OD / 41 X 21 / 31 X 31', '128-130X2.50', 2600, 3400],
+  ['41 OD / 41 X 21 / 31 X 31', '128-130X3.00', 2600, 3400],
+  ['48 OD / 50 X 25 / 38 X 38', '148-150X1.20', 3100, 3600],
+  ['48 OD / 50 X 25 / 38 X 38', '148-150X1.60', 2400, 2900],
+  ['48 OD / 50 X 25 / 38 X 38', '148-150X1.90', 2400, 2900],
+  ['48 OD / 50 X 25 / 38 X 38', '148-150X2.00', 2400, 2900],
+  ['48 OD / 50 X 25 / 38 X 38', '148-150X2.20', 2400, 2900],
+  ['48 OD / 50 X 25 / 38 X 38', '148-150X2.50', 2400, 2900],
+  ['48 OD / 50 X 25 / 38 X 38', '148-150X3.00', 2400, 2900],
+  ['60 OD / 56 X 37 / 47 X 47 / 68 X 25', '184-186X1.20', 3100, 3600],
+  ['60 OD / 56 X 37 / 47 X 47 / 68 X 25', '184-186X1.60', 2400, 2900],
+  ['60 OD / 56 X 37 / 47 X 47 / 68 X 25', '184-186X2.00', 2400, 2900],
+  ['60 OD / 56 X 37 / 47 X 47 / 68 X 25', '184-186X2.20', 2400, 2900],
+  ['60 OD / 56 X 37 / 47 X 47 / 68 X 25', '184-186X2.50', 2400, 2900],
+  ['60 OD / 56 X 37 / 47 X 47 / 68 X 25', '184-186X3.00', 2400, 2900],
+  ['76 OD / 62 X 62 / 80 X 40', '234-236X1.40', 2700, 4200],
+  ['76 OD / 62 X 62 / 80 X 40', '234-236X1.60', 3500, 3400],
+  ['76 OD / 62 X 62 / 80 X 40', '234-236X2.00', 2600, 3400],
+  ['76 OD / 62 X 62 / 80 X 40', '234-236X2.20', 2600, 3400],
+  ['76 OD / 62 X 62 / 80 X 40', '234-236X2.50', 2600, 3400],
+  ['76 OD / 62 X 62 / 80 X 40', '234-236X2.80', 2600, 3400],
+  ['76 OD / 62 X 62 / 80 X 40', '234-236X3.00', 2600, 3400],
+  ['88 OD / 100 X 50 / 72 X 72', '274-276X1.60', 3500, 3400],
+  ['88 OD / 100 X 50 / 72 X 72', '274-276X2.00', 2700, 3300],
+  ['88 OD / 100 X 50 / 72 X 72', '274-276X2.20', 2700, 3300],
+  ['88 OD / 100 X 50 / 72 X 72', '274-276X2.50', 2700, 3300],
+  ['88 OD / 100 X 50 / 72 X 72', '274-276X3.00', 2700, 3300],
+  ['88 OD / 100 X 50 / 72 X 72', '274-276X3.20', 2700, 3300],
+  ['114 OD / 91 X 91 / 122 X 61', '356-358X2.00', 2700, 2700],
+  ['114 OD / 91 X 91 / 122 X 61', '356-358X2.50', 2700, 2700],
+  ['114 OD / 91 X 91 / 122 X 61', '356-358X3.00', 2700, 2700],
+  ['25 OD / 19 X 19', '75-78X1.20', 3900, 4900],
+  ['25 OD / 19 X 19', '75-78X1.60', 3200, 4200],
+  ['25 OD / 19 X 19', '75-78X2.00', 3200, 4200],
+  ['98-100', '198-200X1.20', 3100, 3600],
+  ['98-100', '198-200X1.60', 2400, 2900],
+  ['98-100', '198-200X2.00', 2400, 2900],
+  ['98-100', '198-200X2.20', 2400, 2900],
+  ['98-100', '198-200X3.00', 2400, 2900],
+  ['98-100', '198-200X2.50', 2400, 2900],
+].map(([group, size, old, next], i) => ({
+  id: `purchase-size-diff-${i + 1}`, group, size, old, new: next, oldDate: OLD_DATE, newDate: PURCHASE_NEW_DATE,
+}));
+
+// Purchase loading is common for all suppliers. Insurance is the only charge
+// that varies by supplier, so it is kept as a per-MT party master.
+const PURCHASE_CHARGES_SEED = {
+  loadingPerMt: 285,
+  insuranceByParty: [
+    ['CHANDRAHASNI ISPAT (P) LTD.', 15],
+    ['M R ENTERPRISES (BHILAI)', 15],
+    ['SINGHAL STEEL & POWER PVT LTD', 10],
+    ['SATYAM STEEL (STRIPS)', 0],
+    ['AGARSEN RE-ROLLERS PVT. LTD.', 10],
+    ['B.S. SPONGE PVT.LTD.', 10],
+    ['OM SWAROOP ISPAT PVT LTD', 10],
+    ['BLACKROCK STEEL AND POWER PVT LTD', 10],
+    ['MAHABIR METALLICS', 10],
+    ['ANJANI WIRES PRIVATE LIMITED', 0],
+    ['VINAY AGRAWAL', 15],
+    ['MAA MANGLA ISPAT PVT LTD', 10],
+    ['S.S. STEELS & POWER PRIVATE LIMITED', 15],
+    ['SHRI LAXMI NARAYAN REAL ISPAT PRIVATE LIMITED', 10],
+    ['VISHV GURU ISPAT PRIVATE LIMITED', 15],
+    ['MIGHTYSTEELFLOW INDUSTRIES PVT LTD', 10],
+    ['DV CONSTRUCTION AND SUPPLIERS', 15],
+    ['RUDRANSH CEMENT AND STEEL', 15],
+    ['SINGHAL ENTERPRISES PVT LTD', 10],
+    ['ISKCON STRIPS PVT LTD', 10],
+    ['HINDUSTAN STRUCTURAL PIPES LIMITED', 0],
+  ].map(([party, insurancePerMt], i) => ({ id: `purchase-insurance-${i + 1}`, party, insurancePerMt })),
+};
+
 const sizeKeyOfRaw = (s) => String(s).toUpperCase().replace(/[×*]/g, 'X').replace(/\s/g, '');
 
 export function SizeDiffPage() {
   const { state, saveSettings } = useStore();
+  const [type, setType] = useState('sales');
   const [edit, setEdit] = useState(null);
-  const all = state.settings?.sizeDiff || [];
+  const purchase = type === 'purchase';
+  const settingKey = purchase ? 'purchaseSizeDiff' : 'sizeDiff';
+  // The purchase sheet appears immediately for every company; it becomes part of
+  // the company's settings as soon as a row is added, edited or removed.
+  const all = state.settings?.[settingKey] ?? (purchase ? PURCHASE_SIZE_DIFF_SEED : []);
   const [q, setQ] = useState('');
   const [grp, setGrp] = useState('');
-  const groupOf = (r) => groupOfSize(r.size);   // 48ODX1.40 → 48OD, 60X40X2.80 → 60X40
+  const groupOf = (r) => r.group || groupOfSize(r.size);   // 48ODX1.40 → 48OD, 60X40X2.80 → 60X40
   const groups = [...new Set(all.map(groupOf))];
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -465,7 +557,7 @@ export function SizeDiffPage() {
   const dates = [...new Set(all.flatMap((r) => Object.keys(timeline(r))))].sort().reverse().filter(inRange);
   const slash = (d) => d.split('-').reverse().join('/');
   // with a date filter only the rates that came into force inside that period are listed
-  const list = all.filter((r) => (!grp || groupOf(r) === grp) && sizeKeyOf(r.size).includes(sizeKeyOf(q)) && ((!from && !to) || Object.keys(timeline(r)).some(inRange)));
+  const list = all.filter((r) => (!grp || groupOf(r) === grp) && sizeKeyOf(`${r.group || ''} ${r.size}`).includes(sizeKeyOf(q)) && ((!from && !to) || Object.keys(timeline(r)).some(inRange)));
   const [showHist, setShowHist] = useState(null);
   const [sheet, setSheet] = useState(false);
   // Changing the New rate moves the current New rate to Old (with its date) and the rate before that into the history;
@@ -476,19 +568,21 @@ export function SizeDiffPage() {
       const t = new Date(); const today = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
       next = { ...data, old: Number(old.new) || 0, oldDate: newOn(old), newDate: today, hist: [...(old.hist || []), { date: oldOn(old), rate: Number(old.old) || 0 }] };
     }
-    saveSettings({ sizeDiff: old ? all.map((r) => (r.id === old.id ? { ...r, ...next } : r)) : [...all, { id: `sd${Date.now()}`, ...next }] });
+    saveSettings({ [settingKey]: old ? all.map((r) => (r.id === old.id ? { ...r, ...next } : r)) : [...all, { id: `${purchase ? 'psd' : 'sd'}${Date.now()}`, ...next }] });
   };
-  const remove = (r) => { if (confirm(`Delete the difference of ${r.size}?`)) saveSettings({ sizeDiff: all.filter((x) => x.id !== r.id) }); };
+  const remove = (r) => { if (confirm(`Delete the difference of ${r.size}?`)) saveSettings({ [settingKey]: all.filter((x) => x.id !== r.id) }); };
+  const switchType = (next) => { setType(next); setEdit(null); setShowHist(null); setGrp(''); setQ(''); setFrom(''); setTo(''); setSheet(false); };
   return (
     <>
       <PageHead
-        title="Master · Size Difference" sub="Difference (₹/MT) of each size – Old and New rate sheet. Invoice & Document Verification fills it from the item's size and the chosen Diff. Type; the user can still change it there."
-        right={<><button className={`btn${sheet ? ' primary' : ''}`} onClick={() => setSheet((v) => !v)}>{sheet ? 'Back to list' : 'Rate Sheet'}</button><button className="btn primary" onClick={() => setEdit('new')}><Ico name="add" />Add Size</button></>}
+        title={`Master · ${purchase ? 'Purchase Gauge Difference' : 'Sales Size Difference'}`} sub={purchase ? 'Purchase gauge difference (₹/MT) by material size group and thickness. Old and New rates are kept separately from Sales.' : 'Difference (₹/MT) of each size – Old and New rate sheet. Invoice & Document Verification fills it from the item size and the chosen Diff. Type; the user can still change it there.'}
+        right={<>{!purchase && <button className={`btn${sheet ? ' primary' : ''}`} onClick={() => setSheet((v) => !v)}>{sheet ? 'Back to list' : 'Rate Sheet'}</button>}<button className="btn primary" onClick={() => setEdit('new')}><Ico name="add" />Add Size</button></>}
       />
       <div className="card">
+        <Tabs value={type} onChange={switchType} tabs={[{ key: 'sales', label: 'Sales', count: state.settings?.sizeDiff?.length || 0 }, { key: 'purchase', label: 'Purchase', count: state.settings?.purchaseSizeDiff?.length ?? PURCHASE_SIZE_DIFF_SEED.length }]} />
         <div className="toolbar" style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
-          <input style={{ maxWidth: 260 }} placeholder="Search size…" value={q} onChange={(e) => setQ(e.target.value)} />
-          <Select style={{ maxWidth: 200 }} value={grp} onChange={(e) => setGrp(e.target.value)}>
+          <input style={{ maxWidth: 260 }} placeholder={purchase ? 'Search size…' : 'Search size…'} value={q} onChange={(e) => setQ(e.target.value)} />
+          {!purchase && <><Select style={{ maxWidth: 200 }} value={grp} onChange={(e) => setGrp(e.target.value)}>
             <option value="">All sizes</option>
             {groups.map((g) => <option key={g} value={g}>{g}</option>)}
           </Select>
@@ -496,15 +590,19 @@ export function SizeDiffPage() {
           <input type="date" style={{ maxWidth: 160 }} value={from} onChange={(e) => setFrom(e.target.value)} />
           <label className="muted" style={{ alignSelf: 'center' }}>To</label>
           <input type="date" style={{ maxWidth: 160 }} value={to} onChange={(e) => setTo(e.target.value)} />
-          {(from || to) && <button className="btn" onClick={() => { setFrom(''); setTo(''); }}>Clear dates</button>}
+          {(from || to) && <button className="btn" onClick={() => { setFrom(''); setTo(''); }}>Clear dates</button>}</>}
           <span className="muted" style={{ alignSelf: 'center' }}>{list.length} of {all.length}</span>
         </div>
         <DataTable
           rows={list} empty="No sizes found."
-          columns={sheet ? [
+          columns={purchase ? [
+            ['Sizes & Thickness', (r) => <button type="button" title="Edit difference" onClick={() => setEdit(r.id)} style={{ background: 'none', border: 0, padding: 0, font: 'inherit', fontWeight: 700, cursor: 'pointer', color: 'inherit', textDecoration: 'underline dotted' }}>{r.size}</button>],
+            ['Old (₹/MT)', (r) => <b>{Number(r.old || 0).toLocaleString('en-IN')}</b>],
+            ['New (₹/MT)', (r) => <b>{Number(r.new || 0).toLocaleString('en-IN')}</b>],
+            actionsColumn((r) => setEdit(r.id), remove),
+          ] : sheet ? [
             ['S.No.', (r) => all.indexOf(r) + 1],
-            ['Inch', (r) => <b>{inchOf(r.size)}</b>],
-            ['Size', (r) => <b>{r.size}</b>],
+            ['Inch', (r) => <b>{inchOf(r.size)}</b>], ['Size', (r) => <b>{r.size}</b>],
             ...dates.map((d) => [<span key={d}>{slash(d)}<div className="muted">Rate Diff.</div></span>, (r) => { const v = timeline(r)[d]; return v == null ? <span className="muted">—</span> : Number(v).toLocaleString('en-IN'); }]),
             actionsColumn((r) => setEdit(r.id), remove),
           ] : [
@@ -515,13 +613,14 @@ export function SizeDiffPage() {
           ]}
         />
       </div>
+      {purchase && <PurchaseChargesMaster />}
       {showHist && (() => {
         const r = all.find((x) => x.id === showHist);
         if (!r) return null;
         const tl = timeline(r);
         const rows = Object.keys(tl).sort().reverse().map((date) => ({ date, rate: tl[date] }));
         return (
-          <Modal title={`Rate history – ${r.size}`} onClose={() => setShowHist(null)}>
+          <Modal title={`Rate history – ${purchase ? `${groupOf(r)} / ` : ''}${r.size}`} onClose={() => setShowHist(null)}>
             <table className="tbl mini">
               <thead><tr><th>From date</th><th>To</th><th>Difference (₹/MT)</th></tr></thead>
               <tbody>{rows.map((x, i) => <tr key={i}><td><b>{dmy(x.date)}</b></td><td>{i === 0 ? <span className="muted">now</span> : dmy(rows[i - 1].date)}</td><td>{Number(x.rate || 0).toLocaleString('en-IN')}{i === 0 && <span className="badge green" style={{ marginLeft: 8 }}>Current</span>}</td></tr>)}</tbody>
@@ -529,26 +628,93 @@ export function SizeDiffPage() {
           </Modal>
         );
       })()}
-      {edit && <SizeDiffModal row={edit === 'new' ? null : all.find((r) => r.id === edit)} list={all} onClose={() => setEdit(null)} onSave={save} />}
+      {edit && <SizeDiffModal purchase={purchase} row={edit === 'new' ? null : all.find((r) => r.id === edit)} list={all} onClose={() => setEdit(null)} onSave={save} />}
     </>
   );
 }
 
-export function SizeDiffModal({ row, list, onClose, onSave }) {
-  const [f, setF] = useState({ size: row?.size || '', old: row?.old != null ? String(row.old) : '', new: row?.new != null ? String(row.new) : '', oldDate: row?.oldDate || OLD_DATE, newDate: row?.newDate || NEW_DATE });
+function PurchaseChargesMaster() {
+  const { state, saveSettings } = useStore();
+  const charges = state.settings?.purchaseCharges ?? PURCHASE_CHARGES_SEED;
+  const rows = charges.insuranceByParty || [];
+  const [loading, setLoading] = useState(String(charges.loadingPerMt ?? PURCHASE_CHARGES_SEED.loadingPerMt));
+  const [edit, setEdit] = useState(null);
+  useEffect(() => setLoading(String(charges.loadingPerMt ?? PURCHASE_CHARGES_SEED.loadingPerMt)), [charges.loadingPerMt]);
+  const saveCharges = (next) => saveSettings({ purchaseCharges: next });
+  const saveLoading = () => {
+    const value = Number(loading);
+    if (value < 0 || !Number.isFinite(value)) return;
+    saveCharges({ ...charges, loadingPerMt: value, insuranceByParty: rows });
+  };
+  const saveParty = (data, old) => {
+    const insuranceByParty = old
+      ? rows.map((r) => (r.id === old.id ? { ...r, ...data } : r))
+      : [...rows, { id: `purchase-insurance-${Date.now()}`, ...data }];
+    saveCharges({ ...charges, loadingPerMt: Number(charges.loadingPerMt ?? PURCHASE_CHARGES_SEED.loadingPerMt), insuranceByParty });
+  };
+  const removeParty = (row) => {
+    if (confirm(`Remove insurance rate for ${row.party}?`)) {
+      saveCharges({ ...charges, loadingPerMt: Number(charges.loadingPerMt ?? PURCHASE_CHARGES_SEED.loadingPerMt), insuranceByParty: rows.filter((r) => r.id !== row.id) });
+    }
+  };
+  return (
+    <div className="card" style={{ marginTop: 16 }}>
+      <PageHead
+        title="Purchase Charges" sub="Loading is the common purchase charge. Insurance is separately maintained for each supplier per MT."
+        right={<button className="btn primary" onClick={() => setEdit('new')}><Ico name="add" />Add Supplier</button>}
+      />
+      <div className="toolbar" style={{ display: 'flex', alignItems: 'end', gap: 10, marginBottom: 12, flexWrap: 'wrap' }}>
+        <Field label="Default loading (₹/MT)">
+          <input type="number" min="0" step="0.01" value={loading} onChange={(e) => setLoading(e.target.value)} />
+        </Field>
+        <button className="btn" onClick={saveLoading} disabled={!loading.trim()}>Save loading</button>
+        <span className="muted" style={{ paddingBottom: 9 }}>Current purchase-master default: ₹{Number(charges.loadingPerMt ?? PURCHASE_CHARGES_SEED.loadingPerMt).toLocaleString('en-IN')} per MT.</span>
+      </div>
+      <DataTable
+        rows={rows} empty="No supplier insurance rates."
+        columns={[
+          ['Supplier', (r) => <b>{r.party}</b>],
+          ['Loading (₹/MT)', () => Number(charges.loadingPerMt ?? PURCHASE_CHARGES_SEED.loadingPerMt).toLocaleString('en-IN')],
+          ['Insurance difference (₹/MT)', (r) => Number(r.insurancePerMt) > 0 ? Number(r.insurancePerMt).toLocaleString('en-IN') : <span className="muted">No charge</span>],
+          actionsColumn((r) => setEdit(r.id), removeParty),
+        ]}
+      />
+      {edit && <PurchaseInsuranceModal row={edit === 'new' ? null : rows.find((r) => r.id === edit)} list={rows} onClose={() => setEdit(null)} onSave={saveParty} />}
+    </div>
+  );
+}
+
+function PurchaseInsuranceModal({ row, list, onClose, onSave }) {
+  const [f, setF] = useState({ party: row?.party || '', insurancePerMt: row?.insurancePerMt != null ? String(row.insurancePerMt) : '' });
+  const dup = list.some((r) => r.id !== row?.id && lc(r.party) === lc(f.party));
+  const save = () => { onSave({ party: f.party.trim(), insurancePerMt: Number(f.insurancePerMt) || 0 }, row); onClose(); };
+  return (
+    <Modal title={row ? `Edit insurance – ${row.party}` : 'Add supplier insurance'} onClose={onClose}
+      footer={<ModalFooter onClose={onClose} onSave={save} disabled={!f.party.trim() || f.insurancePerMt === '' || dup} />}>
+      <div className="form-grid">
+        <Field label="Supplier *" hint={dup ? 'This supplier is already added' : ''} span={2}>
+          <input autoFocus value={f.party} onChange={(e) => setF((s) => ({ ...s, party: e.target.value }))} placeholder="Supplier name" />
+        </Field>
+        <Field label="Insurance difference (₹/MT) *" span={2}>
+          <input type="number" min="0" step="0.01" value={f.insurancePerMt} onChange={(e) => setF((s) => ({ ...s, insurancePerMt: e.target.value }))} placeholder="0 for no charge" />
+        </Field>
+      </div>
+    </Modal>
+  );
+}
+
+export function SizeDiffModal({ purchase = false, row, list, onClose, onSave }) {
+  const [f, setF] = useState({ group: row?.group || '', size: row?.size || '', old: row?.old != null ? String(row.old) : '', new: row?.new != null ? String(row.new) : '', oldDate: row?.oldDate || OLD_DATE, newDate: row?.newDate || (purchase ? PURCHASE_NEW_DATE : NEW_DATE) });
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
   const dup = list.some((r) => r.id !== row?.id && sizeKeyOf(r.size) === sizeKeyOf(f.size));
   const { input } = formFields(f, set, { size: dup ? 'Already exists' : '' });
   const save = () => { onSave({ size: f.size.trim(), old: Number(f.old) || 0, new: Number(f.new) || 0, oldDate: f.oldDate, newDate: f.newDate }, row); onClose(); };
   return (
-    <Modal title={row ? `Edit Size – ${row.size}` : 'Add Size'} onClose={onClose}
-      footer={<ModalFooter onClose={onClose} onSave={save} disabled={!f.size.trim() || (f.old === '' && f.new === '') || dup} />}>
+    <Modal title={row ? `Edit ${purchase ? 'Thickness' : 'Size'} – ${row.size}` : `Add ${purchase ? 'Thickness' : 'Size'}`} onClose={onClose}
+      footer={<ModalFooter onClose={onClose} onSave={save} disabled={(!f.size.trim() || (f.old === '' && f.new === '') || dup)} />}>
       <div className="form-grid">
-        {input('Size *', 'size', { autoFocus: true, placeholder: '60X40X2.80' }, 2)}
-        {input('Old Difference (₹/MT)', 'old', { type: 'number', step: '0.01' })}
-        {input('Old applies from', 'oldDate', { type: 'date' })}
-        {input('New Difference (₹/MT)', 'new', { type: 'number', step: '0.01' })}
-        {input('New applies from', 'newDate', { type: 'date' })}
+        {input(purchase ? 'Sizes & Thickness *' : 'Size *', 'size', { autoFocus: true, placeholder: purchase ? '98-100X1.20' : '60X40X2.80' }, 2)}
+        {purchase ? <>{input('Old Difference (₹/MT)', 'old', { type: 'number', step: '0.01' })}{input('New Difference (₹/MT)', 'new', { type: 'number', step: '0.01' })}</> : <>{input('Old Difference (₹/MT)', 'old', { type: 'number', step: '0.01' })}{input('Old applies from', 'oldDate', { type: 'date' })}{input('New Difference (₹/MT)', 'new', { type: 'number', step: '0.01' })}{input('New applies from', 'newDate', { type: 'date' })}</>}
       </div>
     </Modal>
   );

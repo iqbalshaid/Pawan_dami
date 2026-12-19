@@ -16,6 +16,7 @@ import History from '../components/History.jsx';
 import { doneBy, fmtDT, fmtDate, inr, nowISO } from '../components/format.js';
 import { useStore } from '../store.jsx';
 import { hsnOfName, sizeDiffOn, actOf, afterStage, commonUnit, isMulti, lineIsItem, linesFor, orderInfo, orderRefText, refsOf, unitOf, exitTat, labelsFor, minText, openOrders, termsOf, termsText } from '../data.js';
+import { PURCHASE_SIZE_DIFF_SEED, purchaseChargesFor, purchaseSizeDiffOn } from '../lib/purchaseRateMaster.js';
 import Select from '../components/Select.jsx';
 import { SeeMoreCell } from '../components/DataTable.jsx';
 
@@ -285,6 +286,7 @@ const blankArrival = { orderRef: '', party: '', transporter: '', vehicle: '', dr
 function ArrivalForm({ sub, advice, onClose }) {
   const { state, createAdvice, updateAdvice, user } = useStore();
   const buy = sub === 'purchase';
+  const blankBillItem = () => ({ desc: buy ? 'MS Strips' : '', size: '', qty: '', rate: '' });
   const arr0 = advice?.arrival; // edit: the arrival as recorded (possible until the Loading / Unloading Advice is made)
   const [f, setF] = useState(advice ? {
     orderRef: advice.orderRef || '', party: advice.party || '', transporter: advice.transport?.name || '', vehicle: advice.transport?.vehicle || '', driver: advice.transport?.driver || '',
@@ -299,8 +301,19 @@ function ArrivalForm({ sub, advice, onClose }) {
   const manualBilty = biltyMethod === 'manual';
   const [billMethod, setBillMethod] = useState(advice && !arr0?.billPhoto ? 'manual' : 'photo'); // supplier bill: 'photo' | 'manual'
   const manualBill = billMethod === 'manual';
+  // A manually entered purchase bill starts with the normal material.  Bill
+  // photo scanning is left untouched and can replace it with scanned items.
+  useEffect(() => {
+    if (buy && manualBill && items.length === 1 && !items[0].desc && !items[0].size && !items[0].qty) setItems([blankBillItem()]);
+  }, [buy, manualBill]); // eslint-disable-line react-hooks/exhaustive-deps
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
   const transporters = (state.vendors || []).filter((v) => v.type === 'Transport');
+  // Product Master sizes plus the complete Purchase Difference sheet: every
+  // purchase thickness can be searched and selected on a manual supplier bill.
+  const purchaseSizeOptions = [...new Set([
+    ...(state.items || []).filter((item) => item.use === 'purchase').map((item) => item.size),
+    ...((state.settings?.purchaseSizeDiff ?? PURCHASE_SIZE_DIFF_SEED).map((row) => row.size)),
+  ].filter(Boolean))].sort((x, y) => String(x).localeCompare(String(y), undefined, { numeric: true }));
   const pickTransporter = (name) => set('transporter', name);
   // the vehicle comes for an order: only orders not yet fully dispatched (Sales) / received (Purchase) are listed – the party is the order's party
   const orders = openOrders(sub, state.orders || [], state.advices);
@@ -441,15 +454,15 @@ function ArrivalForm({ sub, advice, onClose }) {
             <tbody>
               {items.map((it, i) => (
                 <tr key={i}>
-                  {['desc', 'size', 'qty'].map((k) => (
-                    <td key={k}><input type={k === 'qty' ? 'number' : 'text'} value={it[k]} onChange={(e) => setItem(i, k, e.target.value)} /></td>
-                  ))}
+                  <td><input value={it.desc} onChange={(e) => setItem(i, 'desc', e.target.value)} /></td>
+                  <td><Combo value={it.size} onChange={(value) => setItem(i, 'size', value)} options={purchaseSizeOptions} maxOptions={200} placeholder="Search / select size" /></td>
+                  <td><input type="number" value={it.qty} onChange={(e) => setItem(i, 'qty', e.target.value)} /></td>
                   <td>{items.length > 1 && <button className="icon-btn" onClick={() => setItems((l) => l.filter((_, x) => x !== i))}>✕</button>}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          <button className="btn sm" onClick={() => setItems((l) => [...l, { desc: '', size: '', qty: '', rate: '' }])}><Ico name="add" />Add item</button>
+          <button className="btn sm" onClick={() => setItems((l) => [...l, blankBillItem()])}><Ico name="add" />Add item</button>
           <div className="form-grid" style={{ marginTop: 12 }}>
             <Field label="Bill Total Amount (₹)" hint={f.billAmount ? 'Read from the bill – correct it if needed. Shown on the Advice, Accounts and Invoice pages (not on the others)' : 'Not read from the bill – type the grand total of the bill (optional)'}>
               <input type="number" min="0" step="0.01" value={f.billAmount} onChange={(e) => set('billAmount', e.target.value)} />
@@ -1160,7 +1173,7 @@ function InvoiceQuantityAdjustmentForm({ a, sub, done, edit }) {
   const [lines, setLines] = useState(() => {
     const out = a.items.map((i, index) => {
       const saved = old?.lines?.find((x) => Number(x.index) === index);
-      return { index, desc: i.desc, size: i.size, grade: i.grade, uom: i.uom, orderRef: i.orderRef || a.orderRef, qty: String(saved?.qty ?? i.loadQty ?? i.planQty ?? '') };
+      return { index, desc: i.desc, size: i.size, grade: saved?.grade || i.grade || 'Regular', uom: i.uom, orderRef: i.orderRef || a.orderRef, qty: String(saved?.qty ?? i.loadQty ?? i.planQty ?? '') };
     });
     // Records saved by the first adjustment version did not have per-item lines.
     // Keep their already-selected final total when this adjustment is opened again.
@@ -1171,6 +1184,12 @@ function InvoiceQuantityAdjustmentForm({ a, sub, done, edit }) {
     return out;
   });
   const setQty = (index, qty) => setLines((all) => all.map((line) => (line.index === index ? { ...line, qty } : line)));
+  const setGrade = (index, grade) => setLines((all) => all.map((line) => (line.index === index ? { ...line, grade } : line)));
+  const nameKey = (value) => String(baseName(value) || '').trim().toLowerCase();
+  const typeOptions = (line) => [...new Set([
+    line.grade, 'Regular', 'J/L',
+    ...(state.items || []).filter((item) => item.use === 'sales' && nameKey(item.name) === nameKey(line.desc) && (!line.size || String(item.size || '').trim().toLowerCase() === String(line.size || '').trim().toLowerCase())).map((item) => item.grade),
+  ].filter(Boolean))];
   const finalQty = Math.round(lines.reduce((sum, line) => sum + (Number(line.qty) || 0), 0) * 1000) / 1000;
   const adjustmentQty = Math.round((finalQty - loadingQty) * 1000) / 1000;
   const valid = lines.length > 0 && lines.every((line) => line.qty !== '' && Number.isFinite(Number(line.qty)) && Number(line.qty) >= 0) && finalQty > 0;
@@ -1190,7 +1209,7 @@ function InvoiceQuantityAdjustmentForm({ a, sub, done, edit }) {
             <tr key={line.index}>
               <td>{baseName(line.desc)}</td>
               <td>{line.size || '—'}</td>
-              {!purchase && <td>{line.grade || 'Regular'}</td>}
+              {!purchase && <td><Select value={line.grade || 'Regular'} onChange={(e) => setGrade(line.index, e.target.value)} style={{ minWidth: 110 }}>{typeOptions(line).map((type) => <option key={type} value={type}>{type}</option>)}</Select></td>}
               <td><input type="number" min="0" step="0.001" value={line.qty} onChange={(e) => setQty(line.index, e.target.value)} style={{ width: 110 }} /></td>
               <td>{unitOf(state.items, line) || 'MT'}</td>
             </tr>
@@ -1720,51 +1739,135 @@ function PaymentsTable({ list, billAmount, title = 'Previous payments' }) {
 }
 
 function AccountsForm({ a, sub, done, edit }) {
-  const { updateAdvice } = useStore();
+  const { updateAdvice, state } = useStore();
   const [who, whoField] = useIncharge(sub, 'accounts');
   // a bill saved earlier as Pending opens with its details filled, so only the payment needs adding
   const old = a.accounts || {};
   const saved = !!a.accounts;
-  const [f, setF] = useState({
-    billNo: old.billNo ?? a.gateIn?.invoiceNo ?? '', billDate: old.billDate || '', amount: old.amount ?? (a.billAmount > 0 ? a.billAmount : ''), billPhoto: old.billPhoto || a.gateIn?.invoicePhoto || '',
-    status: old.status === 'Paid' ? 'Paid' : 'Pending', payDate: old.payDate || '', mode: old.mode || PAY_MODES[0], ref: old.ref || '', remark: old.remark || '',
-  });
-  const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
-  const amount = Number(f.amount) || 0;
-  const hasPay = f.status === 'Paid';
-  const paid = hasPay ? amount : 0;
+  const oldEstimate = old.estimate || {};
   const adjustedLines = Array.isArray(a.invoiceAdjustment?.lines) ? a.invoiceAdjustment.lines : [];
   const adjustedQtyOf = (item, index) => {
     const line = adjustedLines.find((x) => Number(x.index) === index);
     return line ? Number(line.qty) || 0 : Number(item.loadQty ?? item.planQty ?? 0);
   };
+  const charge = purchaseChargesFor(state.settings, a.party);
+  const [priceLines, setPriceLines] = useState(() => {
+    const source = adjustedLines.length ? adjustedLines : a.items.map((item, index) => ({ ...item, index, qty: adjustedQtyOf(item, index) }));
+    const savedLines = oldEstimate.lines || [];
+    return source.map((line, position) => {
+      const index = Number.isFinite(Number(line.index)) ? Number(line.index) : position;
+      const item = a.items[index] || a.items[position] || {};
+      const prior = savedLines.find((x) => Number(x.index) === index)
+        || savedLines.find((x) => String(x.orderRef || '') === String(line.orderRef || item.orderRef || a.orderRef || '') && String(x.desc || '') === String(line.desc || item.desc || ''));
+      // Same rule as Sales: an order made before a price change keeps the Old
+      // difference; a later order receives the New difference.
+      const ref = line.orderRef || item.orderRef || a.orderRef || '';
+      const orderDate = String(orderInfo(state.orders, state.advices, { type: a.type, orderRef: ref })?.o?.date || a.date || nowISO()).slice(0, 10);
+      const hit = purchaseSizeDiffOn(state.settings, line.size || item.size, orderDate);
+      return {
+        index, orderRef: line.orderRef || item.orderRef || a.orderRef || '', desc: line.desc || item.desc || '', size: line.size || item.size || '', grade: line.grade || item.grade || 'Regular',
+        pcs: String(prior?.pcs ?? line.pcs ?? item.pcs ?? ''), qty: String(prior?.qty ?? line.qty ?? adjustedQtyOf(item, index)),
+        rate: String(prior?.rate ?? item.rate ?? a.rate ?? ''), diff: String(prior?.diff ?? hit?.rate ?? ''), diffType: prior?.diffType || hit?.type || '',
+        loading: String(prior?.loading ?? charge.loading),
+      };
+    });
+  });
+  const initialQty = priceLines.reduce((sum, line) => sum + (Number(line.qty) || 0), 0);
+  const [f, setF] = useState({
+    billNo: old.billNo ?? a.gateIn?.invoiceNo ?? '', billDate: old.billDate || '', amount: old.amount ?? (a.billAmount > 0 ? a.billAmount : ''), billPhoto: old.billPhoto || a.gateIn?.invoicePhoto || '',
+    freight: String(oldEstimate.freight ?? a.freight ?? ''), insurance: String(oldEstimate.other ?? Math.round((Number(oldEstimate.insurancePerMt ?? charge.insurance) || 0) * initialQty)), gstPct: String(oldEstimate.gstPct ?? 18),
+    status: old.status === 'Paid' ? 'Paid' : 'Pending', payDate: old.payDate || '', mode: old.mode || PAY_MODES[0], ref: old.ref || '', remark: old.remark || '',
+  });
+  const [insTouched, setInsTouched] = useState(!!oldEstimate.time);
+  const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
+  const amount = Number(f.amount) || 0;
+  const hasPay = f.status === 'Paid';
+  const paid = hasPay ? amount : 0;
+  const setPriceLine = (index, key, value) => setPriceLines((all) => all.map((line, i) => (i === index ? { ...line, [key]: value } : line)));
+  const calculatedLines = priceLines.map((line) => {
+    const qty = Number(line.qty) || 0;
+    const rate = Number(line.rate) || 0;
+    const diff = Number(line.diff) || 0;
+    const loading = Number(line.loading) || 0;
+    const finalRate = rate + diff + loading;
+    return { ...line, qty, rate, diff, loading, finalRate, amount: qty * finalRate };
+  });
+  const linesQty = calculatedLines.reduce((sum, line) => sum + line.qty, 0);
+  const basic = calculatedLines.reduce((sum, line) => sum + line.amount, 0);
+  const gauge = calculatedLines.reduce((sum, line) => sum + line.qty * line.diff, 0);
+  const extra = calculatedLines.reduce((sum, line) => sum + line.qty * line.loading, 0);
+  const averageRate = linesQty ? basic / linesQty : 0;
+  const freight = Number(f.freight) || 0;
+  const insurance = Math.round(Number(f.insurance) || 0);
+  useEffect(() => {
+    if (!oldEstimate.time && !insTouched) setF((s) => ({ ...s, insurance: linesQty > 0 ? String(Math.round(charge.insurance * linesQty)) : '' }));
+  }, [linesQty, charge.insurance, insTouched, oldEstimate.time]);
+  const taxable = basic + freight + insurance;
+  const gstPct = Number(f.gstPct) || 0;
+  const gstAmt = taxable * gstPct / 100;
+  const estimateTotal = taxable + gstAmt;
   // PO value of what was received: rate × quantity (per item when rates are on the advice, else the PO rate × net received)
   const poAmount = Math.round((a.items.some((i) => Number(i.rate) > 0)
     ? a.items.reduce((t, i, index) => t + Number(i.rate || 0) * adjustedQtyOf(i, index), 0)
     : Number(a.rate || 0) * Number(a.invoiceAdjustment?.qty ?? a.grn?.invoiceQty ?? a.grn?.netQty ?? 0)) * 100) / 100;
-  const amtOff = poAmount > 0 && amount > 0 && Math.abs(amount - poAmount) > poAmount * 0.005;
+  const estimateOff = estimateTotal > 0 && amount > 0 && Math.abs(amount - estimateTotal) > estimateTotal * 0.005;
   const ok = f.billNo.trim() && f.billDate && amount > 0 && (!hasPay || f.payDate);
   return (
     <>
       <div className="alert info">GRN <b>{a.grn?.grnNo}</b> · Invoice quantity <b>{a.invoiceAdjustment?.qty ?? a.grn?.invoiceQty ?? '—'}</b> · Received {a.grn?.netQty != null ? `${Number(a.grn.netQty).toFixed(3)}` : 'see slip photo'} · Quality {a.grn?.quality}</div>
       <InvoiceAdjustedQuantity a={a} />
       {whoField}
+      <h4>Item-wise Purchase Estimate Calculation</h4>
+      <p className="muted" style={{ margin: '0 0 6px' }}>Final rate = Basic Rate + Difference + Loading. Difference, loading and supplier insurance are filled from the Purchase master and can be changed here.</p>
+      <div className="tbl-scroll"><table className="tbl mini invoice-price">
+        <thead><tr><th>S. No.</th><th>Item</th><th>Size Description</th><th>Pcs</th><th>Qty (MT) *</th><th>Basic Rate (₹/MT) *</th><th>Difference (₹/MT)</th><th>Loading (₹/MT)</th><th>Final Rate (₹/MT)</th><th>Amount (₹)</th></tr></thead>
+        <tbody>
+          {priceLines.map((line, index) => {
+            const calc = calculatedLines[index];
+            return <tr key={line.index ?? index}>
+              <td>{index + 1}</td><td>{baseName(line.desc) || '—'}</td><td>{line.size || '—'}</td>
+              <td><input type="number" min="0" step="1" value={line.pcs} onChange={(e) => setPriceLine(index, 'pcs', e.target.value)} placeholder="—" /></td>
+              <td><input type="number" min="0" step="0.001" value={line.qty} onChange={(e) => setPriceLine(index, 'qty', e.target.value)} /></td>
+              <td><input type="number" min="0" step="0.01" value={line.rate} onChange={(e) => setPriceLine(index, 'rate', e.target.value)} /></td>
+              <td><input type="number" step="0.01" value={line.diff} onChange={(e) => setPriceLine(index, 'diff', e.target.value)} placeholder="0" /></td>
+              <td><input type="number" step="0.01" value={line.loading} onChange={(e) => setPriceLine(index, 'loading', e.target.value)} placeholder="285" /></td>
+              <td><b>{inr(calc.finalRate)}</b></td><td><b>{inr(calc.amount)}</b></td>
+            </tr>;
+          })}
+          <tr className="sum"><td colSpan={4}><b>Total</b></td><td><b>{Math.round(linesQty * 1000) / 1000}</b></td><td /><td><b>{inr(gauge)}</b></td><td><b>{inr(extra)}</b></td><td><b>{inr(averageRate)}</b></td><td><b>{inr(basic)}</b></td></tr>
+        </tbody>
+      </table></div>
+      <div className="form-grid">
+        <Field label="Freight / transport charges (₹)"><input type="number" value={f.freight} onChange={(e) => set('freight', e.target.value)} placeholder="0" /></Field>
+        <Field label="Insurance (₹)" hint={`${a.party || 'Supplier'} · ₹${charge.insurance}/MT × ${Math.round(linesQty * 1000) / 1000} MT`}><input type="number" min="0" step="1" value={f.insurance} onChange={(e) => { setInsTouched(true); set('insurance', e.target.value); }} onBlur={(e) => set('insurance', String(Math.round(Number(e.target.value) || 0)))} placeholder="0" /></Field>
+      </div>
+      <table className="tbl mini amt"><tbody>
+        <tr><td>Material value (item-wise final rates)</td><td>{inr(basic)}</td></tr>
+        <tr><td>Difference included in final rates</td><td>{inr(gauge)}</td></tr>
+        <tr><td>Loading included in final rates</td><td>{inr(extra)}</td></tr>
+        <tr><td>Freight</td><td>{inr(freight)}</td></tr>
+        <tr><td>Insurance ({inr(charge.insurance)}/MT × {Math.round(linesQty * 1000) / 1000} MT)</td><td>{inr(insurance)}</td></tr>
+        <tr className="sum"><td>Taxable value</td><td>{inr(taxable)}</td></tr>
+        <tr><td>GST <input className="pct" type="number" value={f.gstPct} onChange={(e) => set('gstPct', e.target.value)} /> %</td><td>{inr(gstAmt)}</td></tr>
+        <tr className="grand"><td>Purchase estimate total</td><td>{inr(estimateTotal)}</td></tr>
+      </tbody></table>
       <h4>Supplier Bill</h4>
       <div className="form-grid">
         <Field label="Supplier bill / invoice no. *"><input value={f.billNo} onChange={(e) => set('billNo', e.target.value)} /></Field>
         <Field label="Bill date *"><input type="date" value={f.billDate} onChange={(e) => set('billDate', e.target.value)} /></Field>
-        <Field label="Bill amount (₹) *"><input type="number" min="0" step="0.01" value={f.amount} onChange={(e) => set('amount', e.target.value)} /></Field>
+        <Field label="Bill amount (₹) *" hint="Use the supplier bill total; it can differ from the estimate."><div style={{ display: 'flex', gap: 6 }}><input type="number" min="0" step="0.01" value={f.amount} onChange={(e) => set('amount', e.target.value)} /><button type="button" className="btn sm" onClick={() => set('amount', String(Math.round(estimateTotal * 100) / 100))}>Use estimate</button></div></Field>
         <Field label="Bill image / PDF">
           {f.billPhoto.startsWith('data:application/pdf')
             ? <div className="photo-prev"><a href={f.billPhoto} target="_blank" rel="noreferrer">PDF attached – open</a> <button type="button" className="btn ghost sm" onClick={() => set('billPhoto', '')}>Remove</button></div>
             : <PhotoInput value={f.billPhoto} onChange={(v) => set('billPhoto', v)} />}
         </Field>
       </div>
-      {poAmount > 0 && (
-        <div className={`alert ${amount > 0 ? (amtOff ? 'warn' : 'ok') : 'info'}`}>
-          Amount as per PO: <b>{inr(poAmount)}</b>{amount > 0 && (amtOff ? ` · Bill differs by ${inr(Math.abs(amount - poAmount))} – check with the PO` : ' · Bill matches the PO')}
+      {estimateTotal > 0 && (
+        <div className={`alert ${amount > 0 ? (estimateOff ? 'warn' : 'ok') : 'info'}`}>
+          Amount as per purchase estimate: <b>{inr(estimateTotal)}</b>{amount > 0 && (estimateOff ? ` · Bill differs by ${inr(Math.abs(amount - estimateTotal))} – check with the supplier bill` : ' · Bill matches the estimate')}
         </div>
       )}
+      <div className="alert info">Purchase estimate total: <b>{inr(estimateTotal)}</b> · This calculation is saved and can be printed after the payment is marked Paid.</div>
       <h4>Payment</h4>
       <div className="form-grid">
         <Field label="Payment status *">
@@ -1779,11 +1882,21 @@ function AccountsForm({ a, sub, done, edit }) {
       </div>
       {amount > 0 && <div className="alert ok">Bill {inr(amount)} · Paid {inr(paid)} · Balance <b>{inr(amount - paid)}</b></div>}
       <button className="btn primary" disabled={!ok} onClick={() => {
-        const accounts = {
-          billNo: f.billNo.trim(), billDate: f.billDate, amount, billPhoto: f.billPhoto, poAmount, status: f.status, paid, balance: amount - paid,
-          payDate: hasPay ? f.payDate : '', mode: hasPay ? f.mode : '', ref: hasPay ? f.ref.trim() : '', remark: f.remark.trim(), time: nowISO(), by: who,
+        const time = nowISO();
+        const lines = calculatedLines.map((line) => ({
+          index: line.index, orderRef: line.orderRef, desc: line.desc, size: line.size, grade: line.grade, pcs: Number(line.pcs) || 0,
+          qty: line.qty, rate: line.rate, diff: line.diff, diffType: line.diffType || '', loading: line.loading, finalRate: line.finalRate, basic: line.amount,
+        }));
+        const estimate = {
+          qty: Math.round(linesQty * 1000) / 1000, rate: Math.round(averageRate * 100) / 100, basic, gauge, lines, extra,
+          freight, other: insurance, insurancePerMt: charge.insurance, taxable, gstPct, gstAmt, total: estimateTotal,
+          time: oldEstimate.time || time, by: oldEstimate.by || who, ...(oldEstimate.time ? { editedBy: who, editedAt: time } : {}),
         };
-        updateAdvice(a.id, { accounts: saved ? { ...accounts, time: old.time, by: old.by, editedBy: who, editedAt: nowISO() } : accounts });
+        const accounts = {
+          billNo: f.billNo.trim(), billDate: f.billDate, amount, billPhoto: f.billPhoto, poAmount, estimate, status: f.status, paid, balance: amount - paid,
+          payDate: hasPay ? f.payDate : '', mode: hasPay ? f.mode : '', ref: hasPay ? f.ref.trim() : '', remark: f.remark.trim(), time, by: who,
+        };
+        updateAdvice(a.id, { accounts: saved ? { ...accounts, time: old.time, by: old.by, editedBy: who, editedAt: time } : accounts });
         done();
       }}>{edit ? 'Save Changes' : saved ? 'Save Payment' : 'Save Bill & Payment'}</button>
     </>
@@ -1796,6 +1909,7 @@ function AccountsHistory({ a }) {
       rec={a.accounts} notDone="Supplier bill is not entered yet." title="Accounts & Finance History"
       rows={(c) => [
         ['Supplier bill', <b>{c.billNo}</b>], ['Bill date', c.billDate], ['Bill amount', inr(c.amount)], c.poAmount > 0 && ['Amount as per PO', inr(c.poAmount)],
+        c.estimate && ['Purchase estimate total', <b>{inr(c.estimate.total)}</b>],
         a.invoiceAdjustment && ['Adjusted invoice quantity', `${a.invoiceAdjustment.qty} MT`],
         c.billPhoto && ['Bill image', <a href={c.billPhoto} target="_blank" rel="noreferrer">View</a>],
         ['Payment', c.status], ['Paid', inr(c.paid)], ['Balance', inr(c.balance)],
@@ -1804,7 +1918,7 @@ function AccountsHistory({ a }) {
         ['Entered', doneBy(c.time, c.by)],
         c.editedAt && ['Last edited', doneBy(c.editedAt, c.editedBy)],
       ]}
-    ><InvoiceAdjustedQuantity a={a} /></History>
+    ><EstimateDownload a={a} /><InvoiceAdjustedQuantity a={a} /></History>
   );
 }
 
@@ -1817,7 +1931,7 @@ export function AccountsPage({ sub }) {
       tabs={[
         // bill not entered yet, or entered but not paid – both wait here until the payment is marked Paid
         { key: 'p', label: 'Bill / Payment Pending', stages: ['CLEARED', 'OUT'], filter: (a) => has(a) && a.accounts?.status !== 'Paid', title: 'Supplier Bill & Payment', Form: AccountsForm },
-        { key: 'history', label: 'Paid', stages: ['CLEARED', 'OUT'], filter: (a) => has(a) && a.accounts?.status === 'Paid', title: 'Accounts History', Form: AccountsHistory, readOnly: true, Edit: AccountsForm, editable: (a) => !!a.accounts },
+        { key: 'history', label: 'Paid', stages: ['CLEARED', 'OUT'], filter: (a) => has(a) && a.accounts?.status === 'Paid', title: 'Accounts History', Form: AccountsHistory, readOnly: true, Edit: AccountsForm, editable: (a) => !!a.accounts, rowW: 130, rowActions: (a) => <EstimateDownload a={a} /> },
       ]}
     />
   );
@@ -1992,7 +2106,7 @@ function InvoiceDownload({ a }) {
 /** Print the commercial estimate, which is separate from the statutory tax invoice. */
 function EstimateDownload({ a }) {
   const { state } = useStore();
-  if (!a.billing) return null;
+  if (!a.billing && !a.accounts?.estimate) return null;
   const go = async () => { try { await downloadEstimate(a, state); } catch (e) { window.alert(`Could not print the estimate: ${e?.message || e}`); } };
   return <button type="button" className="btn sm" onClick={go}><Ico name="print" />Print Estimate</button>;
 }

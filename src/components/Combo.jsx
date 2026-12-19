@@ -8,14 +8,14 @@ import { createPortal } from 'react-dom';
  * The list is drawn on top of the page (not inside the card), so a card / modal that scrolls never cuts it off.
  * It follows the input when the page scrolls or a phone's keyboard opens, opening upwards when there is no room below.
  */
-export default function Combo({ value, onChange, options = [], placeholder, ...rest }) {
+export default function Combo({ value, onChange, options = [], placeholder, maxOptions = 50, ...rest }) {
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(-1);
   const [pos, setPos] = useState(null);
   const box = useRef(null);
   const pop = useRef(null);
   const q = (value || '').trim().toLowerCase();
-  const list = [...new Set(options.filter(Boolean))].filter((o) => !q || o.toLowerCase().includes(q)).slice(0, 50);
+  const list = [...new Set(options.filter(Boolean))].filter((o) => !q || o.toLowerCase().includes(q)).slice(0, maxOptions);
   const show = open && list.length > 0;
 
   // place the list under (or over) the input, inside the visible part of the screen
