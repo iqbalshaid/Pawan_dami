@@ -1,5 +1,6 @@
 // Constants, labels and seed data (UI-only – everything lives in localStorage)
 import { isAdminUser } from './components/auth.js';
+import { OLD_RATES, OLD_DATES } from './lib/sizeDiffHistory.js';
 
 export const SUBSYSTEMS = [
   { key: 'sales', label: 'Sales' },
@@ -60,11 +61,37 @@ export const MENU_PAGES = [
 ];
 /** Master → Size Difference: the ₹/MT difference of a size (e.g. 60X40X2.80), matched ignoring spaces, case and x / × / *. */
 export const sizeKeyOf = (s) => String(s || '').toUpperCase().replace(/[×*]/g, 'X').replace(/[^A-Z0-9.X]/g, '');
-// type 'Old' / 'New' = the rate sheet before / after the latest change; null when the size is not in the master
-export const sizeDiffOf = (settings, size, type = 'Old') => {
+// Every rate of a Master → Size Difference row by date: the 2023 sheet rates, the saved history, then Old and New.
+export const SIZE_OLD_DATE = '2026-04-01';
+export const SIZE_NEW_DATE = '2026-12-10';
+export const sizeTimelineOf = (r) => {
+  const m = {};
+  const legacy = OLD_RATES[String(r.size).toUpperCase().replace(/[×*]/g, 'X').replace(/\s/g, '')];
+  if (legacy) OLD_DATES.forEach((d, i) => { if (legacy[i] != null) m[d] = legacy[i]; });
+  (r.hist || []).forEach((x) => { m[x.date] = x.rate; });
+  if (r.old != null) m[r.oldDate || SIZE_OLD_DATE] = Number(r.old) || 0;
+  if (r.new != null) m[r.newDate || SIZE_NEW_DATE] = Number(r.new) || 0;
+  return m;
+};
+// The Difference (₹/MT) of a size that was in force on `date` (YYYY-MM-DD): the latest rate that started on or before it
+// (the oldest rate when the date is earlier than all). type = 'New' for the current rate, 'Old' for an earlier one.
+// null when the size is not in the master.
+export const sizeDiffOn = (settings, size, date) => {
   const k = sizeKeyOf(size);
   const row = k ? (settings?.sizeDiff || []).find((r) => sizeKeyOf(r.size) === k) : null;
-  return row ? Number(type === 'New' ? row.new : row.old) || 0 : null;
+  if (!row) return null;
+  const m = sizeTimelineOf(row);
+  const days = Object.keys(m).sort();
+  if (!days.length) return null;
+  const d = String(date || '').slice(0, 10);
+  const pick = [...days].reverse().find((x) => x <= d) || days[0];
+  return { rate: Number(m[pick]) || 0, type: pick === days[days.length - 1] ? 'New' : 'Old' };
+};
+// HSN codes of the materials we sell / buy; used on the invoice when Master → Products has no HSN for the item
+const HSN_CODES = [['mill scale', '26190090'], ['scrap', '72044900'], ['pipe', '730630'], ['strip', '72111950']];
+export const hsnOfName = (desc) => {
+  const d = String(desc || '').toLowerCase();
+  return HSN_CODES.find(([k]) => d.includes(k))?.[1] || '';
 };
 /** Is sidebar page `key` open to user `u`? */
 export const menuAllowed = (u, key) => {

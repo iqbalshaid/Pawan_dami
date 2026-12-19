@@ -224,16 +224,19 @@ Deno.serve(async (req) => {
       if (f[2].length > 7_000_000) return fail('File is too big – keep it under 5 MB');
       const prompt = [
         'This is a sample Indian sales tax invoice. Recreate its LAYOUT and STYLE as one reusable HTML template that our software fills for every new invoice.',
+        'Your goal is a FAITHFUL PRINT COPY, not a generic invoice. Printed side by side, its grid, blank areas, section heights and text placement must visibly match the sample.',
         'Output exactly one fenced ```html ... ``` block and nothing else. Use one <style> element followed by body markup. No script, event handlers, external fonts, images, or links.',
-        'Use A4 portrait: one 794px-wide wrapper, white background, Arial/Helvetica font, 24px to 32px padding. Copy every visible border, table, column, typography, alignment, fixed label, footer and signature area from the sample.',
-        'Use bordered HTML tables for all grids. Keep fixed labels from the sample, but replace every company, customer, invoice, item, quantity, rate, tax and amount value with the placeholders below.',
-        'Company: {{company_name}} {{company_address}} {{company_gstin}} {{company_pan}} {{company_email}} {{company_phone}}. Logo: <img src="{{logo}}" style="max-height:80px;max-width:200px">.',
+        'Page rules: exactly one A4 portrait wrapper of 794px width, white background, Arial/Helvetica font and 24px to 32px padding. Use box-sizing:border-box. Never use CSS grid for the invoice boxes: use HTML tables with width:100%;border-collapse:collapse;table-layout:fixed.',
+        'Border rules: inspect every line in the sample. Draw every visible outer border, every horizontal rule, every vertical divider and every cell border with border:1px solid #000. Do not merge cells that are separated in the sample. Match colspans, rowspans and relative column widths exactly.',
+        'Structure rules: copy the title band, seller / consignee / buyer blocks, invoice-detail matrix, goods grid, large blank goods area, charges, total row, amount-in-words band, HSN tax summary, tax-in-words band, declaration, bank details, signature and footer. Give the goods table a min-height / filler row so a one-item invoice preserves the sample\'s large blank area instead of collapsing.',
+        'Keep labels and their values in the SAME cell when that is how the sample prints them. Match bold, italics, alignment, font size and line breaks. Fixed wording stays exactly as shown; all data values become placeholders.',
+        'Company: {{company_name}} {{company_address}} {{company_gstin}} {{company_pan}} {{company_email}} {{company_phone}} {{company_state}} {{company_state_code}}. Logo: <img src="{{logo}}" style="max-height:80px;max-width:200px">.',
         'Customer / delivery: {{buyer_name}} {{buyer_address}} {{buyer_gstin}} {{buyer_state}} {{buyer_state_code}} {{consignee_name}} {{consignee_address}}.',
-        'Invoice / transport: {{invoice_no}} {{invoice_date}} {{delivery_note}} {{order_no}} {{order_date}} {{customer_ref}} {{eway_bill}} {{gate_pass_no}} {{vehicle_no}} {{transporter}} {{destination}} {{payment_terms}} {{freight_terms}}.',
+        'Invoice / transport: {{invoice_no}} {{invoice_date}} {{delivery_note}} {{delivery_note_date}} {{order_no}} {{order_date}} {{customer_ref}} {{eway_bill}} {{gate_pass_no}} {{lr_no}} {{vehicle_no}} {{transporter}} {{destination}} {{payment_terms}} {{freight_terms}}.',
         'Items: repeat exactly one goods row using {{#items}}...{{/items}}. Fields available: {{sn}} {{product}} {{size}} {{description}} {{hsn}} {{qty}} {{unit}} {{rate}} {{amount}}. Use {{description}} where the sample has one Description of Goods column.',
-        'Totals: {{total_qty}} {{taxable}} {{freight}} {{other}} {{cgst}} {{sgst}} {{igst}} {{tax_total}} {{grand_total}} {{amount_words}} {{tax_words}}.',
-        'Put CGST and SGST rows inside {{#intra_state}}...{{/intra_state}}. Put the IGST row inside {{#inter_state}}...{{/inter_state}}.',
-        'Do not retain names, GSTINs, addresses, numbers, item names or rates from the sample. If a sample field has no matching placeholder, keep its label and leave its value blank.',
+        'Totals: {{total_qty}} {{item_unit}} {{taxable}} {{freight}} {{other}} {{cgst}} {{sgst}} {{igst}} {{tax_total}} {{grand_total}} {{amount_words}} {{tax_words}} {{tax_hsn}} {{cgst_pct}} {{sgst_pct}} {{igst_pct}}.',
+        'Charge rows: use {{#charges}}<tr>...{{label}}...{{rate}}...{{per}}...{{amount}}...</tr>{{/charges}} exactly where the sample puts them. Put CGST and SGST rows inside {{#intra_state}}...{{/intra_state}}. Put the IGST row inside {{#inter_state}}...{{/inter_state}}.',
+        'Bank / footer: {{bank_holder}} {{bank_name}} {{bank_account}} {{bank_branch_ifsc}} {{jurisdiction}}. Do not retain names, GSTINs, addresses, numbers, item names or rates from the sample. If a sample field has no matching placeholder, keep its label and leave its value blank.',
       ].join('\n');
       const { text: raw, cut } = await askAi(key, model, f[1], f[2], prompt, 16000);
       if (cut) return fail('The format is too long for one template – try a simpler one-page bill');

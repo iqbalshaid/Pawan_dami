@@ -16,7 +16,7 @@ import { importMessage, importRows } from '../components/importRows.js';
 import useSafeDelete from '../components/useSafeDelete.js';
 import Select from '../components/Select.jsx';
 import { DESIGN_DEFAULT, SAMPLE_PO, poHtml, poPdfBlob } from '../lib/poPdf.js';
-import { SAMPLE_INVOICE, invoiceHtml } from '../lib/invoicePdf.js';
+import { SAMPLE_INVOICE, TALLY_INVOICE_TEMPLATE, invoiceHtml } from '../lib/invoicePdf.js';
 import { aiInvoiceTemplate, aiPoTemplate } from '../lib/aiScan.js';
 import { OLD_RATES, OLD_DATES, groupOfSize, inchOf } from '../lib/sizeDiffHistory.js';
 import TermsEditor, { cleanTerms } from '../components/TermsEditor.jsx';
@@ -594,11 +594,21 @@ const readDataUrl = (file) => new Promise((res, rej) => { const r = new FileRead
 export function BillFormatPage() {
   const { state, saveSettings, user } = useStore();
   const cur = state.settings?.invoiceFormat?.html ? state.settings.invoiceFormat : null;
+  const company = state.settings?.company || {};
   const [draft, setDraft] = useState(null); // { html, file, src } – made by AI, not saved yet
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [preview, setPreview] = useState('');
+  const [bank, setBank] = useState(() => ({
+    holder: company.bankHolder || '', name: company.bankName || '', account: company.bankAccount || '', branch: company.bankBranch || '', ifsc: company.bankIfsc || '',
+  }));
   const html = draft?.html || cur?.html || '';
+
+  // Settings arrive after the page first mounts, so also copy saved company
+  // details into these fields when the settings refresh.
+  useEffect(() => {
+    setBank({ holder: company.bankHolder || '', name: company.bankName || '', account: company.bankAccount || '', branch: company.bankBranch || '', ifsc: company.bankIfsc || '' });
+  }, [company.bankHolder, company.bankName, company.bankAccount, company.bankBranch, company.bankIfsc]);
 
   useEffect(() => {
     if (!html) { setPreview(''); return undefined; }
@@ -631,6 +641,21 @@ export function BillFormatPage() {
     setDraft(null);
   };
   const remove = () => confirm('Remove your bill format? New invoices will use the built-in tax invoice format again.') && saveSettings({ invoiceFormat: null });
+  // A measured template is more reliable than asking vision AI to infer the many
+  // tiny cells of a traditional Tally invoice from a photographed page.
+  const useTallyStyle = () => {
+    setErr('');
+    setDraft({ html: TALLY_INVOICE_TEMPLATE, file: 'Standard Tally-style tax invoice' });
+  };
+  const setBankField = (key) => (e) => setBank((s) => ({ ...s, [key]: e.target.value }));
+  const bankChanged = bank.holder !== (company.bankHolder || '') || bank.name !== (company.bankName || '') || bank.account !== (company.bankAccount || '')
+    || bank.branch !== (company.bankBranch || '') || bank.ifsc !== (company.bankIfsc || '');
+  const saveBank = () => saveSettings({
+    company: {
+      ...company,
+      bankHolder: bank.holder.trim(), bankName: bank.name.trim(), bankAccount: bank.account.trim(), bankBranch: bank.branch.trim(), bankIfsc: bank.ifsc.trim().toUpperCase(),
+    },
+  });
 
   return (
     <>
@@ -651,6 +676,7 @@ export function BillFormatPage() {
           ) : (
             <>
               {cur && <button className="btn" onClick={remove}><Ico name="delete" />Use built-in format</button>}
+              <button className="btn" disabled={busy} onClick={useTallyStyle}>Use Tally-style format</button>
               <label className={`btn primary${busy ? ' disabled' : ''}`}><Ico name="upload" />{busy ? 'AI is reading your bill…' : 'Upload bill format'}
                 <input type="file" hidden accept=".pdf,image/*" disabled={busy} onChange={(e) => { upload(e.target.files[0]); e.target.value = ''; }} />
               </label>
@@ -659,6 +685,17 @@ export function BillFormatPage() {
         </div>
         {busy && <div className="alert info">Reading the bill and making the template – this can take up to a minute.</div>}
         {err && <div className="alert danger">{err}</div>}
+        <div className="card" style={{ marginTop: 16, marginBottom: 16 }}>
+          <div className="card-title"><h3>Company bank details</h3><span className="muted">Saved once for your company and printed on every sales tax invoice.</span></div>
+          <div className="form-grid">
+            <Field label="Account holder / beneficiary name"><input value={bank.holder} onChange={setBankField('holder')} placeholder="e.g. Pawan Putra Tubes" /></Field>
+            <Field label="Bank name"><input value={bank.name} onChange={setBankField('name')} placeholder="e.g. HDFC Bank" /></Field>
+            <Field label="Account number"><input value={bank.account} onChange={setBankField('account')} inputMode="numeric" placeholder="Enter company account number" /></Field>
+            <Field label="IFSC code"><input value={bank.ifsc} onChange={setBankField('ifsc')} maxLength={11} placeholder="e.g. HDFC0000769" /></Field>
+            <Field label="Branch"><input value={bank.branch} onChange={setBankField('branch')} placeholder="e.g. GE Road, Raipur" /></Field>
+          </div>
+          <button className="btn primary" style={{ marginTop: 12 }} disabled={!bankChanged} onClick={saveBank}>Save company bank details</button>
+        </div>
         <div className="alert info" style={{ marginTop: 12 }}><b>Item description:</b> while making each invoice, the billing user chooses either <b>Full item with size</b> (e.g. <b>MS Strip 29-28 × 2.0</b>) or <b>Product name only</b> (e.g. <b>MS Strip</b>).</div>
         {html && (
           <div style={{ marginTop: 16 }}>

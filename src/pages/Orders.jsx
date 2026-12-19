@@ -931,7 +931,7 @@ export function PurchaseOrderPage() {
           rows={rows} empty="No Purchase Order yet."
           columns={[
             ['Order No.', noCell],
-            ['Vendor', vendorOf],
+            ['Vendor', vendorOf], ['Size', sizesText, 'clip'],
             ['Material', namesText, 'clip'], ['Rate (₹/MT)', ratesText, 'clip'], ['Payment Terms', (o) => (isAdvance(o) ? <AdvanceTag on /> : '—')], ['Qty', (o) => `${qtyOf(o)}`], ['Received', (o) => orderStatus(o, state.advices).done], ['Pending', (o) => orderStatus(o, state.advices).pending],
             ['PO No.', (o) => o.po?.no || <span className="muted">Not made</span>],
             ['Verified', (o) => (isRejected(o) ? <span className="badge red">Rejected</span> : o.verified ? <span className="badge green">Verified</span> : <span className="badge amber">To verify</span>)],
@@ -989,7 +989,7 @@ function PurchaseVerifyPage() {
           rows={rows} empty="No orders found."
           columns={[
             ['Order No.', noCell], ['PO No.', (o) => o.po?.no || <span className="muted">Not made</span>],
-            ['Vendor', vendorOf],
+            ['Vendor', vendorOf], ['Size', sizesText, 'clip'],
             ['Material', namesText, 'clip'], ['Rate (₹/MT)', ratesText, 'clip'], ['Payment Terms', (o) => (isAdvance(o) ? <AdvanceTag on /> : '—')], ['Qty', (o) => `${qtyOf(o)}`], ['Received', (o) => orderStatus(o, state.advices).done], ['Pending', (o) => orderStatus(o, state.advices).pending],
             ['Created By', (o) => o.po?.by || o.by],
             ['', (o) => (<><ViewBtn onClick={() => setView({ id: o.id, verify: false })} />{' '}{canAct && <ActionBtn onClick={() => setView({ id: o.id, verify: true })} />}</>), 'acts'],
@@ -1034,6 +1034,7 @@ function CreatePoQueue() {
     updateOrder(o.id, { ...patch, status: 'po', po: { ...po, sentAt: po.sentAt || nowISO(), sentBy: po.sentBy || user.name } });
   };
   const cols = [
+    ['Size', sizesText, 'clip'],
     ['Order No.', noCell], ['PO No.', (o) => o.po?.no || <span className="muted">—</span>], ['Vendor', partyOf],
     ['Material', namesText, 'clip'], ['Rate (₹/MT)', ratesText, 'clip'], ['Qty', (o) => `${qtyOf(o)}`], ['Received', (o) => orderStatus(o, state.advices).done], ['Pending', (o) => orderStatus(o, state.advices).pending],
     ...(tabKey === 'done' ? [['PO Date', (o) => (o.po?.sentAt ? fmtDT(o.po.sentAt) : fmtDate(o.po?.date) || '—')]] : []),

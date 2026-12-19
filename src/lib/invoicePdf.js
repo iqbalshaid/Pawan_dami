@@ -1,7 +1,7 @@
 // Tax Invoice of a sales truck as a PDF (A4) – the bill the customer gets with the vehicle.
 // Layout (like a standard Indian tax invoice): title → seller / consignee / buyer + invoice details → goods table with charges and GST
 // → amount in words → HSN / tax summary → tax in words → PAN, declaration, bank details, signature.
-import { linesFor, orderInfo, orderRefText, lineIsItem, termsOf, unitOf } from '../data.js';
+import { hsnOfName, linesFor, orderInfo, orderRefText, lineIsItem, termsOf, unitOf } from '../data.js';
 import { companyOf, fillTemplate, htmlToPdf, interState, logoOf, safeDoc } from './poPdf.js';
 import { printPdf } from './printPdf.js';
 
@@ -65,10 +65,119 @@ const sourceLine = (a, line) => {
   return linesFor(a, line?.orderRef)[0] || line || {};
 };
 
+/**
+ * The classic, Tally-style tax invoice used by Pawan Putra Tubes.  Unlike an
+ * AI-made format, this is a deliberately measured HTML grid, so its borders,
+ * merged sections and large goods area stay consistent on every print.
+ * It is also offered in Master -> Bill Format as a one-click starting format.
+ */
+export const TALLY_INVOICE_TEMPLATE = String.raw`<style>
+  * { box-sizing: border-box; }
+  .tax-invoice { width:794px; min-height:1123px; margin:0; padding:22px 28px; color:#111; background:#fff; font-family:Arial,Helvetica,sans-serif; font-size:11px; line-height:1.18; }
+  .tax-invoice table { width:100%; border-collapse:collapse; table-layout:fixed; }
+  .tax-invoice td, .tax-invoice th { border:1px solid #222; padding:3px 5px; vertical-align:top; overflow-wrap:anywhere; }
+  .tax-invoice .no-border { border:0; }
+  .tax-invoice .title { position:relative; height:26px; border:1px solid #222; border-bottom:0; font-size:14px; font-weight:700; text-align:center; padding-top:5px; }
+  .tax-invoice .copy { position:absolute; right:6px; top:5px; font-size:10px; font-style:italic; font-weight:400; }
+  .tax-invoice .party { height:106px; }
+  .tax-invoice .party-short { height:84px; }
+  .tax-invoice .company { font-size:13px; font-weight:700; }
+  .tax-invoice .muted { color:#555; }
+  .tax-invoice .field-label { color:#444; }
+  .tax-invoice .value { font-weight:700; }
+  .tax-invoice .detail td { height:37px; }
+  .tax-invoice .detail .small { height:25px; }
+  .tax-invoice .goods th { height:29px; font-weight:400; text-align:center; vertical-align:middle; }
+  .tax-invoice .goods td { border-top:0; border-bottom:0; }
+  .tax-invoice .goods .item td { height:45px; }
+  .tax-invoice .goods .fill td { height:184px; }
+  .tax-invoice .goods .charge td { height:18px; }
+  .tax-invoice .goods .total td { height:27px; border-top:1px solid #222; border-bottom:1px solid #222; vertical-align:middle; }
+  .tax-invoice .num { text-align:right; white-space:nowrap; }
+  .tax-invoice .center { text-align:center; }
+  .tax-invoice .right { text-align:right; }
+  .tax-invoice .words { border:1px solid #222; border-top:0; min-height:42px; padding:5px; }
+  .tax-invoice .words b { display:block; margin-top:4px; font-size:12px; }
+  .tax-invoice .tax th, .tax-invoice .tax td { text-align:right; padding:2px 4px; }
+  .tax-invoice .tax th:first-child, .tax-invoice .tax td:first-child { text-align:center; }
+  .tax-invoice .tax .total-tax td { font-weight:700; }
+  .tax-invoice .tax-words { border:1px solid #222; border-top:0; padding:5px; min-height:31px; }
+  .tax-invoice .bottom td { height:116px; }
+  .tax-invoice .declaration { font-size:10px; }
+  .tax-invoice .bank-title, .tax-invoice .sign { font-weight:700; }
+  .tax-invoice .sign { text-align:right; margin-top:24px; }
+  .tax-invoice .foot { padding-top:10px; text-align:center; font-size:10px; line-height:1.6; }
+</style>
+<div class="tax-invoice">
+  <div class="title">Tax Invoice <span class="copy">(TRIPLICATE FOR SUPPLIER)</span></div>
+  <table>
+    <colgroup><col style="width:50%"><col style="width:25%"><col style="width:25%"></colgroup>
+    <tbody>
+      <tr>
+        <td class="party" rowspan="3">
+          <div class="company">{{company_name}}</div>
+          <div>{{company_address}}</div>
+          <div><span class="field-label">GSTIN/UIN</span> &nbsp; {{company_gstin}}</div>
+          <div><span class="field-label">State Name</span> &nbsp; {{company_state}}, <span class="field-label">Code</span> : {{company_state_code}}</div>
+          <div>{{company_email}}</div>
+        </td>
+        <td><span class="field-label">Invoice No.</span><br><span class="value">{{invoice_no}}</span></td>
+        <td><span class="field-label">Dated</span><br><span class="value">{{invoice_date}}</span></td>
+      </tr>
+      <tr class="detail"><td><span class="field-label">Delivery Note</span><br><span class="value">{{delivery_note}}</span></td><td><span class="field-label">Mode/Terms of Payment</span><br><span class="value">{{payment_terms}}</span></td></tr>
+      <tr class="detail"><td><span class="field-label">Reference No. &amp; Date.</span><br><span class="value">{{order_no}}</span></td><td><span class="field-label">Other References</span><br><span class="value">{{customer_ref}}</span></td></tr>
+      <tr>
+        <td class="party-short" rowspan="3">
+          <span class="field-label">Consignee (Ship to)</span><br><span class="company">{{consignee_name}}</span><br>{{consignee_address}}<br>
+          <span class="field-label">GSTIN/UIN</span> &nbsp; {{buyer_gstin}}<br><span class="field-label">State Name</span> &nbsp; {{buyer_state}}, <span class="field-label">Code</span> : {{buyer_state_code}}
+        </td>
+        <td><span class="field-label">Buyer's Order No.</span><br><span class="value">{{order_no}}</span></td><td><span class="field-label">Dated</span><br><span class="value">{{order_date}}</span></td>
+      </tr>
+      <tr class="detail"><td><span class="field-label">Dispatch Doc No.</span><br><span class="value">{{gate_pass_no}}</span></td><td><span class="field-label">Delivery Note Date</span><br><span class="value">{{delivery_note_date}}</span></td></tr>
+      <tr class="detail"><td><span class="field-label">Dispatched through</span><br><span class="value">{{transporter}}</span></td><td><span class="field-label">Destination</span><br><span class="value">{{destination}}</span></td></tr>
+      <tr>
+        <td class="party-short" rowspan="2">
+          <span class="field-label">Buyer (Bill to)</span><br><span class="company">{{buyer_name}}</span><br>{{buyer_address}}<br>
+          <span class="field-label">GSTIN/UIN</span> &nbsp; {{buyer_gstin}}<br><span class="field-label">State Name</span> &nbsp; {{buyer_state}}, <span class="field-label">Code</span> : {{buyer_state_code}}
+        </td>
+        <td><span class="field-label">Bill of Lading/LR-RR No.</span><br><span class="value">{{lr_no}}</span></td><td><span class="field-label">Motor Vehicle No.</span><br><span class="value">{{vehicle_no}}</span></td>
+      </tr>
+      <tr class="detail"><td></td><td><span class="field-label">Terms of Delivery</span><br><span class="value">{{freight_terms}}</span></td></tr>
+    </tbody>
+  </table>
+  <table class="goods">
+    <colgroup><col style="width:5%"><col style="width:47%"><col style="width:10%"><col style="width:11%"><col style="width:11%"><col style="width:5%"><col style="width:11%"></colgroup>
+    <thead><tr><th>Sl<br>No.</th><th>Description of Goods</th><th>HSN/SAC</th><th>Quantity</th><th>Rate</th><th>per</th><th>Amount</th></tr></thead>
+    <tbody>
+      {{#items}}<tr class="item"><td class="center">{{sn}}</td><td><b>{{description}}</b>{{#size}}<br>{{size}}{{/size}}</td><td class="center">{{hsn}}</td><td class="num"><b>{{qty}} {{unit}}</b></td><td class="num">{{rate}}</td><td class="center">{{unit}}</td><td class="num"><b>{{amount}}</b></td></tr>{{/items}}
+      <tr class="fill"><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+      {{#charges}}<tr class="charge"><td></td><td class="right"><b><i>{{label}}</i></b></td><td></td><td></td><td class="num">{{rate}}</td><td class="center">{{per}}</td><td class="num"><b>{{amount}}</b></td></tr>{{/charges}}
+      <tr class="total"><td></td><td class="right"><b>Total</b></td><td></td><td class="num"><b>{{total_qty}} {{item_unit}}</b></td><td></td><td></td><td class="num"><b>Rs. {{grand_total}}</b></td></tr>
+    </tbody>
+  </table>
+  <div class="words"><span class="field-label">Amount Chargeable (in words)</span><b>{{amount_words}}</b><span style="float:right; margin-top:-15px">E. &amp; O.E</span></div>
+  <table class="tax">
+    <colgroup><col style="width:15%"><col style="width:18%"><col style="width:10%"><col style="width:15%"><col style="width:10%"><col style="width:15%"><col style="width:17%"></colgroup>
+    <thead><tr><th rowspan="2">HSN/SAC</th><th rowspan="2">Taxable<br>Value</th><th colspan="2">CGST</th><th colspan="2">SGST/UTGST</th><th rowspan="2">Total<br>Tax Amount</th></tr><tr><th>Rate</th><th>Amount</th><th>Rate</th><th>Amount</th></tr></thead>
+    <tbody>
+      {{#intra_state}}<tr><td>{{tax_hsn}}</td><td>{{taxable}}</td><td>{{cgst_pct}}</td><td>{{cgst}}</td><td>{{sgst_pct}}</td><td>{{sgst}}</td><td>{{tax_total}}</td></tr><tr class="total-tax"><td>Total</td><td>{{taxable}}</td><td></td><td>{{cgst}}</td><td></td><td>{{sgst}}</td><td>{{tax_total}}</td></tr>{{/intra_state}}
+      {{#inter_state}}<tr><td>{{tax_hsn}}</td><td>{{taxable}}</td><td colspan="2">IGST {{igst_pct}}</td><td colspan="2">{{igst}}</td><td>{{tax_total}}</td></tr><tr class="total-tax"><td>Total</td><td>{{taxable}}</td><td colspan="4"></td><td>{{tax_total}}</td></tr>{{/inter_state}}
+    </tbody>
+  </table>
+  <div class="tax-words"><span class="field-label">Tax Amount (in words) :</span> <b>{{tax_words}}</b></div>
+  <table class="bottom"><tbody><tr>
+    <td style="width:50%"><span class="field-label">Company's PAN :</span> <b>{{company_pan}}</b><br><br><span class="field-label">Declaration</span><br><span class="declaration">We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.</span></td>
+    <td><div class="bank-title">Company's Bank Details</div><div><b>A/c Holder's Name</b> : {{bank_holder}}</div><div><b>Bank Name</b> : {{bank_name}}</div><div><b>A/c No.</b> : {{bank_account}}</div><div><b>Branch &amp; IFS Code</b> : {{bank_branch_ifsc}}</div><div class="sign">for {{company_name}}<br><br><br>Authorised Signatory</div></td>
+  </tr></tbody></table>
+  <div class="foot"><b>SUBJECT TO {{jurisdiction}} JURISDICTION</b><br>This is a Computer Generated Invoice</div>
+</div>`;
+
 /** Data made available to an uploaded Master → Bill Format template. */
 export async function invoiceData(a, state) {
   const b = a.billing || {};
   const co = companyOf(state.settings);
+  const sellerSt = stateOf(co.gstin, co.state);
+  const bank = state.settings?.company || {};
   const vendor = (state.vendors || []).find((v) => v.type === 'Sales' && String(v.name || '').trim().toLowerCase() === String(a.party || '').trim().toLowerCase());
   const buyerGst = a.billingInfo?.gst || vendor?.gst || '';
   const buyerSt = stateOf(buyerGst, vendor?.state);
@@ -77,7 +186,7 @@ export async function invoiceData(a, state) {
   const order = info?.o;
   const unit = unitOf(state.items || [], a.items?.[0]) || 'MT';
   const master = (state.items || []).find((m) => a.items?.some((i) => lineIsItem(i, m)));
-  const hsn = b.hsn || master?.hsn || '';
+  const hsn = b.hsn || master?.hsn || hsnOfName(a.items?.[0]?.desc);
   const originals = Array.isArray(b.lines) && b.lines.length ? b.lines : (a.items || []);
   // The billing user chooses this for every invoice. Older invoices keep the former full-item display.
   const showSize = b.itemDisplay !== 'name';
@@ -95,19 +204,36 @@ export async function invoiceData(a, state) {
   });
   const exWorks = termsOf(a) === 'ex';
   const half = Math.round((Number(b.gstAmt) || 0) * 50) / 100;
+  const gstPct = Number(b.gstPct) || 0;
+  const charge = (label, amount, rate = '', per = '') => ({ label, amount: money(amount), rate, per });
+  const charges = [
+    ...(Number(b.freight) ? [charge('Freight / Transport Charges', b.freight)] : []),
+    ...(Number(b.other) ? [charge('Transit Insurance Charges', b.other)] : []),
+    ...(igst ? [charge('IGST OUTPUT', b.gstAmt, `${gstPct}`, '%')] : [
+      charge(`CGST OUTPUT @ ${gstPct / 2}%`, half, `${gstPct / 2}`, '%'),
+      charge(`SGST OUTPUT @ ${gstPct / 2}%`, Number(b.gstAmt) - half, `${gstPct / 2}`, '%'),
+    ]),
+    charge('Round Off', Number(b.total) - (Number(b.taxable) + Number(b.freight) + Number(b.other) + Number(b.gstAmt))),
+  ];
   return {
     company_name: co.name, company_address: co.address, company_gstin: co.gstin, company_pan: co.pan,
     company_email: co.email || '', company_phone: co.phone || '', logo: (await logoOf(state.settings)) || '',
+    company_state: sellerSt.name, company_state_code: sellerSt.code,
     buyer_name: a.billingInfo?.party || a.party || '', buyer_address: a.billingInfo?.address || vendor?.address || '', buyer_gstin: buyerGst,
     buyer_state: buyerSt.name, buyer_state_code: buyerSt.code, consignee_name: a.billingInfo?.party || a.party || '',
     consignee_address: a.shipTo || order?.shipTo || a.billingInfo?.address || vendor?.address || '',
     invoice_no: b.invoiceNo || '', invoice_date: dmy(b.time), delivery_note: a.no || '', order_no: orderRefText(a) || order?.no || '',
     order_date: dmy(order?.date), customer_ref: order?.custRef || '', eway_bill: b.ewayBill || '', gate_pass_no: a.dispatch?.gatePassNo || '',
     vehicle_no: a.transport?.vehicle || '', transporter: a.transport?.name || '', destination: a.shipTo || order?.shipTo || '',
-    payment_terms: order?.paymentTerms || '', freight_terms: exWorks ? 'EX-Works' : 'FOR',
+    payment_terms: order?.paymentTerms || '', freight_terms: exWorks ? 'EX-Works' : 'FOR', delivery_note_date: dmy(a.dispatch?.time || b.time),
+    lr_no: a.dispatch?.biltyNo || a.gateIn?.biltyNo || a.arrival?.biltyNo || '',
     items: lines, total_qty: Number(b.qty || lines.reduce((sum, line) => sum + Number(line.qty), 0)).toFixed(3),
     taxable: money(b.taxable), freight: money(b.freight), other: money(b.other), cgst: money(half), sgst: money(Number(b.gstAmt) - half),
     igst: money(b.gstAmt), tax_total: money(b.gstAmt), grand_total: money(b.total), amount_words: rupeesInWords(b.total), tax_words: rupeesInWords(b.gstAmt),
+    tax_hsn: hsn, gst_pct: `${gstPct}%`, cgst_pct: `${gstPct / 2}%`, sgst_pct: `${gstPct / 2}%`, igst_pct: `${gstPct}%`, item_unit: unit,
+    charges, bank_holder: bank.bankHolder || '', bank_name: bank.bankName || '', bank_account: bank.bankAccount || '',
+    bank_branch_ifsc: [bank.bankBranch, bank.bankIfsc].filter(Boolean).join(' & '),
+    jurisdiction: /raipur/i.test(co.address) ? 'RAIPUR' : String(co.state || '').toUpperCase(),
     intra_state: !igst, inter_state: igst,
   };
 }
@@ -153,7 +279,7 @@ export async function downloadInvoice(a, state) {
   const order = info?.o;
   const unit = unitOf(state.items, a.items[0]) || 'MT';
   const master = (state.items || []).find((m) => a.items.some((i) => lineIsItem(i, m)));
-  const hsn = b.hsn || master?.hsn || ''; // the HSN typed on the invoice, else the one in Master → Products
+  const hsn = b.hsn || master?.hsn || hsnOfName(a.items?.[0]?.desc); // the HSN typed on the invoice, else the one in Master → Products
 
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
   const w = doc.internal.pageSize.getWidth();

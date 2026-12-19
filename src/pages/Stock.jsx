@@ -9,7 +9,7 @@ import { downloadCsv, parseCsv, readFileText } from '../components/csv.js';
 import { readXlsxRows } from '../components/xlsx.js';
 import { usePaged } from '../components/Pager.jsx';
 import Select from '../components/Select.jsx';
-import { RowActions } from '../components/DataTable.jsx';
+import { RowActions, SeeMoreCell } from '../components/DataTable.jsx';
 import { aiStockSheet } from '../lib/aiScan.js';
 
 // Inventory import format. "Current Stock" = physical stock today; the product's Opening Qty is worked back
@@ -153,7 +153,7 @@ export default function StockPage({ kind = 'purchase' }) {
     // Action = the first column, like every other table (Edit icon); shown / hidden in "Columns", never exported
     ...(canImport ? [['Action', (x) => <RowActions onEdit={() => setEditing(x.id)} />, null]] : []),
     ['SKU', (x) => <b>{x.code}</b>, (x) => x.code],
-    ['Item Name', (x) => <>{x.name}<div className="muted">{headName(x.groupHead) || ''}</div></>, (x) => x.name],
+    ['Item Name', (x) => <><SeeMoreCell value={x.name} /><div className="muted">{headName(x.groupHead) || ''}</div></>, (x) => x.name],
     ['Size', (x) => x.size || '—', (x) => x.size],
     ...(purchase ? [] : [['Type', (x) => x.grade || '—', (x) => x.grade]]),
     ['Unit', (x) => x.uom, (x) => x.uom],
@@ -253,7 +253,12 @@ export default function StockPage({ kind = 'purchase' }) {
           <div className="tbl-scroll"><table className="tbl">
             <thead><tr>{cols.map((c) => <th key={c[0]}>{c[0]}</th>)}</tr></thead>
             <tbody>
-              {shown.map((x) => <tr key={x.id}>{cols.map((c) => <td key={c[0]}>{c[1](x)}</td>)}</tr>)}
+              {shown.map((x) => <tr key={x.id}>{cols.map((c) => {
+                const value = c[1](x);
+                const limit = /^size$/i.test(c[0]) ? 18 : 38;
+                const canExpand = (typeof value === 'string' || typeof value === 'number') && String(value).length > limit;
+                return <td key={c[0]} className={canExpand ? 'clip reveal-cell' : ''}>{canExpand ? <SeeMoreCell value={value} limit={limit} /> : value}</td>;
+              })}</tr>)}
             </tbody>
           </table></div>
         )}

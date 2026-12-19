@@ -43,10 +43,13 @@ export default function DataTable({ rows, columns, empty, rowStyle, mini }) {
       <tbody>
         {shown.map((r, n) => (
           <tr key={r.id ?? n} style={rowStyle?.(r)}>
-            {cols.map(([, cell, cls], i) => {
+            {cols.map(([heading, cell, cls], i) => {
               const value = cell(r);
-              const canExpand = (typeof value === 'string' || typeof value === 'number') && String(value).length > 38;
-              return <td key={i} className={`${cls || ''}${canExpand ? ' reveal-cell' : ''}`}>{canExpand ? <SeeMoreCell value={value} /> : value}</td>;
+              // Size cells are deliberately narrower than most table columns. A
+              // pair of sizes wraps on phones well before the normal 38-char limit.
+              const limit = /^size$/i.test(String(heading)) ? 18 : 38;
+              const canExpand = (typeof value === 'string' || typeof value === 'number') && String(value).length > limit;
+              return <td key={i} className={`${cls || ''}${canExpand ? ' reveal-cell' : ''}`}>{canExpand ? <SeeMoreCell value={value} limit={limit} /> : value}</td>;
             })}
           </tr>
         ))}

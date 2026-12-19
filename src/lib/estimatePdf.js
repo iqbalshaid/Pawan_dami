@@ -3,12 +3,15 @@
 import { companyOf, inWords } from './poPdf.js';
 import { printPdf } from './printPdf.js';
 
+// product name without its size: "MS Pipe 96 X 48" → "MS Pipe" (size and type have their own columns)
+const baseName = (desc) => { const d = String(desc || '').trim(); return d.replace(/\s*[([].*$/, '').replace(/\s+\d.*$/, '').trim() || d; };
+
 const clean = (v) => String(v ?? '').replace(/₹/g, 'Rs. ').replace(/[–—]/g, '-').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[^\x00-\xFF]/g, '');
 const money = (v) => (Number(v) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const qty = (v) => (Number(v) || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 3 });
 const dmy = (value) => {
   const date = new Date(value || Date.now());
-  return Number.isNaN(date.getTime()) ? '' : `${String(date.getDate()).padStart(2, '0')}-${String(date.getMonth() + 1).padStart(2, '0')}-${date.getFullYear()}`;
+  return Number.isNaN(date.getTime()) ? '' : `${String(date.getDate()).padStart(2, '0')}-${String(date.getMonth() + 1).padStart(2, '0')}-${date.getFullYear()} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 };
 
 /** Print the commercial estimate with the same item-wise calculation used in Billing. */
@@ -19,8 +22,9 @@ export async function downloadEstimate(a, state) {
   const co = companyOf(state.settings);
   const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
-  const margin = 28;
-  const grid = { theme: 'grid', styles: { fontSize: 8, cellPadding: 4, lineColor: [70, 70, 70], lineWidth: 0.45, textColor: 20, valign: 'middle' }, margin: { left: margin, right: margin } };
+  const contentW = 676;                          // every table is exactly this wide (compact columns, larger text) and centred on the page
+  const margin = (pageWidth - contentW) / 2;
+  const grid = { theme: 'grid', styles: { fontSize: 10, cellPadding: 3, lineColor: [70, 70, 70], lineWidth: 0.45, textColor: 20, valign: 'middle' }, tableWidth: contentW, margin: { left: margin, right: margin } };
   const savedLines = Array.isArray(b.lines) && b.lines.length ? b.lines : a.items.map((item, index) => ({
     index, desc: item.desc, size: item.size, grade: item.grade, qty: index ? 0 : b.qty, rate: b.rate, finalRate: b.rate, basic: index ? 0 : b.basic,
   }));
@@ -29,22 +33,22 @@ export async function downloadEstimate(a, state) {
   const materialValue = Number(b.basic) || 0;
   const finalRate = totalQty ? materialValue / totalQty : Number(b.rate) || 0;
 
-  doc.setFont(undefined, 'bold'); doc.setFontSize(15);
-  doc.text(clean(co.name), margin, 30);
-  doc.setFontSize(14); doc.text('ESTIMATE', pageWidth - margin, 30, { align: 'right' });
-  doc.setFont(undefined, 'normal'); doc.setFontSize(8);
-  doc.text(clean(co.address), margin, 43);
-  if (co.gstin) doc.text(`GSTIN: ${clean(co.gstin)}`, margin, 55);
-  doc.setLineWidth(0.8); doc.line(margin, 64, pageWidth - margin, 64);
+  doc.setFont(undefined, 'bold'); doc.setFontSize(17);
+  doc.text(clean(co.name), margin, 32);
+  doc.setFontSize(18); doc.text('ESTIMATE', pageWidth / 2, 32, { align: 'center' });
+  doc.setFont(undefined, 'normal'); doc.setFontSize(10);
+  doc.text(clean(co.address), margin, 47);
+  if (co.gstin) doc.text(`GSTIN: ${clean(co.gstin)}`, margin, 60);
+  doc.setLineWidth(0.8); doc.line(margin, 69, pageWidth - margin, 69);
 
   autoTable(doc, {
-    ...grid, startY: 72,
+    ...grid, startY: 78,
     body: [[
-      { content: `Party Name\n${clean(a.party || a.billingInfo?.party || '-')}`, styles: { fontStyle: 'bold', cellWidth: 270 } },
-      { content: `Advice No.\n${clean(a.no || '-')}`, styles: { cellWidth: 140 } },
-      { content: `Vehicle No.\n${clean(a.transport?.vehicle || '-')}`, styles: { cellWidth: 140 } },
-      { content: `Date\n${dmy(b.time)}`, styles: { cellWidth: 120 } },
-      { content: `Estimate Ref.\nEST/${clean(a.no || '-')}`, styles: { cellWidth: 150 } },
+      { content: `Party Name\n${clean(a.party || a.billingInfo?.party || '-')}`, styles: { fontStyle: 'bold', cellWidth: contentW - 430 } },
+      { content: `Advice No.\n${clean(a.no || '-')}`, styles: { cellWidth: 100 } },
+      { content: `Vehicle No.\n${clean(a.transport?.vehicle || '-')}`, styles: { cellWidth: 110 } },
+      { content: `Date & Time\n${dmy(b.time)}`, styles: { cellWidth: 90 } },
+      { content: `Estimate Ref.\nEST/${clean(a.no || '-')}`, styles: { cellWidth: 130 } },
     ]],
   });
 
@@ -55,12 +59,12 @@ export async function downloadEstimate(a, state) {
     const rowFinalRate = detailed ? Number(line.finalRate) || (basicRate + difference + loading) : basicRate;
     const amount = Number(line.basic) || (Number(line.qty) || 0) * rowFinalRate;
     return [
-      String(index + 1), clean(line.desc || 'Goods'), clean([line.size, line.grade].filter(Boolean).join(' ') || '-'),
+      String(index + 1), clean(baseName(line.desc) || 'Goods'), clean(line.size || '-'), clean(line.grade || 'Regular'),
       line.pcs ? String(line.pcs) : '-', qty(line.qty), money(basicRate), money(difference), money(loading), money(rowFinalRate), money(amount),
     ];
   });
   rows.push([
-    { content: 'Total', colSpan: 4, styles: { fontStyle: 'bold', halign: 'right' } },
+    { content: 'Total', colSpan: 5, styles: { fontStyle: 'bold', halign: 'right' } },
     { content: `${qty(totalQty)} MT`, styles: { fontStyle: 'bold', halign: 'right' } }, '',
     { content: money(b.gauge), styles: { fontStyle: 'bold', halign: 'right' } },
     { content: money(b.extra), styles: { fontStyle: 'bold', halign: 'right' } },
@@ -69,10 +73,10 @@ export async function downloadEstimate(a, state) {
   ]);
   autoTable(doc, {
     ...grid, startY: doc.lastAutoTable.finalY,
-    head: [['S. No.', 'Item', 'Size Description', 'Pcs', 'Qty. (MT)', 'Basic Rate', 'Diff.', 'Loading', 'Final Rate', 'Amount']],
+    head: [['S. No.', 'Item', 'Size Description', 'Type', 'Pcs', 'Qty. (MT)', 'Basic Rate', 'Diff.', 'Loading', 'Final Rate', 'Amount']],
     headStyles: { fillColor: [255, 255, 255], textColor: 20, fontStyle: 'bold', halign: 'center' },
     body: rows,
-    columnStyles: { 0: { cellWidth: 34, halign: 'center' }, 1: { cellWidth: 105 }, 2: { cellWidth: 120 }, 3: { cellWidth: 40, halign: 'right' }, 4: { cellWidth: 66, halign: 'right' }, 5: { cellWidth: 70, halign: 'right' }, 6: { cellWidth: 58, halign: 'right' }, 7: { cellWidth: 58, halign: 'right' }, 8: { cellWidth: 72, halign: 'right' }, 9: { cellWidth: 86, halign: 'right' } },
+    columnStyles: { 0: { cellWidth: 36, halign: 'center' }, 1: { cellWidth: 72 }, 2: { cellWidth: 100 }, 3: { cellWidth: 52 }, 4: { cellWidth: 36, halign: 'right' }, 5: { cellWidth: 52, halign: 'right' }, 6: { cellWidth: 66, halign: 'right' }, 7: { cellWidth: 62, halign: 'right' }, 8: { cellWidth: 56, halign: 'right' }, 9: { cellWidth: 66, halign: 'right' }, 10: { cellWidth: contentW - 598, halign: 'right' } },
   });
 
   const summary = [
@@ -91,9 +95,9 @@ export async function downloadEstimate(a, state) {
   autoTable(doc, {
     ...grid, startY: doc.lastAutoTable.finalY,
     body: summaryRows,
-    columnStyles: { 0: { cellWidth: 470 }, 1: { cellWidth: 135, halign: 'right' }, 2: { cellWidth: 135, halign: 'right', fontStyle: 'bold' } },
+    columnStyles: { 0: { cellWidth: 'auto' }, 1: { cellWidth: 'wrap', halign: 'right' }, 2: { cellWidth: 'wrap', halign: 'right', fontStyle: 'bold' } },   // label and amount columns fit their text; the amount-in-words cell takes the rest
   });
-  doc.setFontSize(8); doc.setFont(undefined, 'normal');
+  doc.setFontSize(10); doc.setFont(undefined, 'normal');
   doc.text('This is a commercial estimate and not a tax invoice.', margin, doc.lastAutoTable.finalY + 18);
   doc.setFont(undefined, 'bold'); doc.text(`For ${clean(co.name)}`, pageWidth - margin, doc.lastAutoTable.finalY + 18, { align: 'right' });
   doc.setFont(undefined, 'normal');

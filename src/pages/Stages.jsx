@@ -11,12 +11,13 @@ import Combo from '../components/Combo.jsx';
 import Tabs from '../components/Tabs.jsx';
 import { useListFilter } from '../components/ListFilter.jsx';
 import { AdvanceTag, Badge, SpecialTag, Empty, Modal, PageHead, fileToDataUrl } from '../components/ui.jsx';
-import { baseName, Field, PhotoInput, materialText, kg, loadedTotal, netOf, netText, plannedTotal, wtLabel } from '../components/ui.jsx';
+import { baseName, Field, PhotoInput, materialText, materialNames, materialSizes, kg, loadedTotal, netOf, netText, plannedTotal, wtLabel } from '../components/ui.jsx';
 import History from '../components/History.jsx';
 import { doneBy, fmtDT, fmtDate, inr, nowISO } from '../components/format.js';
 import { useStore } from '../store.jsx';
-import { sizeDiffOf, actOf, afterStage, commonUnit, isMulti, lineIsItem, linesFor, orderInfo, orderRefText, refsOf, unitOf, exitTat, labelsFor, minText, openOrders, termsOf, termsText } from '../data.js';
+import { hsnOfName, sizeDiffOn, actOf, afterStage, commonUnit, isMulti, lineIsItem, linesFor, orderInfo, orderRefText, refsOf, unitOf, exitTat, labelsFor, minText, openOrders, termsOf, termsText } from '../data.js';
 import Select from '../components/Select.jsx';
+import { SeeMoreCell } from '../components/DataTable.jsx';
 
 // Sales truck comes empty and leaves loaded; Purchase truck comes loaded and leaves empty.
 // Either way net material = difference of the two weighments.
@@ -492,7 +493,7 @@ export function ArrivalPage({ sub }) {
         {bar}
         {rows.length === 0 ? <Empty text={tab === 'rejected' ? 'No arrival has been rejected.' : 'No vehicle has arrived yet.'} /> : (
           <table className="tbl">
-            <thead><tr>{tab !== 'rejected' && <th>Action</th>}<th>Arrived</th><th>Truck</th><th>{sub === 'purchase' ? 'Vendor' : 'Party'}</th><th>Order</th><th>Transporter</th><th>Driver</th><th>Mobile</th>{sub === 'purchase' && <th>Bilty / LR</th>}{tab === 'rejected' ? <><th>Rejected</th><th>Reason</th></> : <><th>Advice</th><th>Status</th></>}</tr></thead>
+            <thead><tr>{tab !== 'rejected' && <th>Action</th>}<th>Arrived</th><th>Truck</th><th>{sub === 'purchase' ? 'Vendor' : 'Party'}</th><th>Order</th><th>Transporter</th><th>Driver</th><th>Mobile</th>{sub === 'purchase' && <><th>Bilty / LR</th><th>Material</th><th>Size</th></>}{tab === 'rejected' ? <><th>Rejected</th><th>Reason</th></> : <><th>Advice</th><th>Status</th></>}</tr></thead>
             <tbody>
               {rows.map((a) => (
                 <tr key={a.id}>
@@ -503,6 +504,7 @@ export function ArrivalPage({ sub }) {
                   <td>{orderRefText(a) || '—'}</td>
                   <td>{a.transport.name}</td><td>{a.transport.driver}</td><td>{a.transport.mobile || '—'}</td>
                   {sub === 'purchase' && <td>{a.arrival.biltyNo || '—'}</td>}
+                  {sub === 'purchase' && <><td className="clip reveal-cell"><SeeMoreCell value={materialNames(a) || '—'} /></td><td className="clip reveal-cell"><SeeMoreCell value={materialSizes(a) || '—'} limit={18} /></td></>}
                   {tab === 'rejected' ? (
                     <><td>{fmtDT(a.arrivalRejected.time)}<div className="muted">{a.arrivalRejected.by}</div></td><td>{a.arrivalRejected.reason || '—'}</td></>
                   ) : (
@@ -629,20 +631,20 @@ function WeightForm({ a, sub, done, mode, edit }) {
   const net = !first && w && typeof tare === 'number' ? Math.abs(Number(w) - tare) : null;
   const planned = loadedTotal(a) * 1000; // compare with what was actually loaded (edited at Loading end)
   const valid = manual ? Number(mw) > 0 : !!photo && Number(slip.w) > 0 && !slip.ocr.reading;
-  // Final weighment: more OR less material than the ADVICE says (e.g. advice 20 MT, weighbridge 21 or 19 MT) needs a reason from the weighbridge man,
-  // after he has seen the remark the loading supervisor wrote – asked in a popup before the weighment is saved.
+  // Final weighment: show a discrepancy popup when the weighed quantity differs
+  // from the advice. The reason is useful context, but is never required to save.
   const adviceKg = plannedTotal(a) * 1000;
   const diffKg = !first && net != null && adviceKg > 0 && Math.abs(net - adviceKg) > adviceKg * 0.005 ? Math.round(net - adviceKg) : 0; // + more, − less
   const extraKg = Math.abs(diffKg);
   const less = diffKg < 0;
   const [askExtra, setAskExtra] = useState(false);
   const [extraRemark, setExtraRemark] = useState('');
-  const submit = (extra) => {
+  const submit = (extra = '') => {
     const stamp = { time: r0?.time || nowISO(), by: r0?.by || who, ...(edit ? { editedAt: nowISO(), editedBy: who } : {}) };
     const rec = manual
       ? { weight: Number(mw), photo: '', remark: remark.trim(), method, ...stamp }
       : { weight: Number(slip.w), photo, remark: '', method, ...stamp };
-    if (extra) rec.extra = { kg: extraKg, less, adviceKg, loadingRemark: a.loading?.changeNote || '', remark: extra };
+    if (extraKg > 0) rec.extra = { kg: extraKg, less, adviceKg, loadingRemark: a.loading?.changeNote || '', remark: extra.trim() };
     updateAdvice(a.id, first ? { ...(edit ? {} : { stage: 'TARE_DONE' }), tare: rec } : { ...(edit ? {} : { stage: 'ADJUSTMENT' }), final: rec });
     done();
   };
@@ -685,14 +687,14 @@ function WeightForm({ a, sub, done, mode, edit }) {
         {edit ? 'Save Changes' : 'Save'}
       </button>
       {askExtra && (
-        <Modal title={less ? 'Less material – reason needed' : 'Extra material – reason needed'} onClose={() => setAskExtra(false)}
-          footer={<><button className="btn" onClick={() => setAskExtra(false)}>Cancel</button><button className="btn primary" disabled={!extraRemark.trim()} onClick={() => submit(extraRemark.trim())}>Save Final Weighment</button></>}>
+        <Modal title={less ? 'Less material' : 'Extra material'} onClose={() => setAskExtra(false)}
+          footer={<><button className="btn" onClick={() => setAskExtra(false)}>Cancel</button><button className="btn primary" onClick={() => submit(extraRemark)}>Save Final Weighment</button></>}>
           <div className="alert warn">
             Advice <b>{kg(adviceKg)}</b> · Net weight <b>{kg(net)}</b> · <b>{kg(extraKg)} {less ? 'less' : 'more'}</b> than the advice.
           </div>
           <h4>Remark of {actOf(a).toLowerCase()} {a.loading?.endBy || a.loading?.by ? `(${a.loading.endBy || a.loading.by})` : ''}</h4>
           <div className="kv"><b>{a.loading?.changeNote || 'No remark was written at loading.'}</b></div>
-          <Field label={`Your remark – why was ${less ? 'less' : 'extra'} material ${a.type === 'purchase' ? 'received' : 'loaded'}? *`}>
+          <Field label={`Your remark (optional) – why was ${less ? 'less' : 'extra'} material ${a.type === 'purchase' ? 'received' : 'loaded'}?`}>
             <textarea rows={3} value={extraRemark} onChange={(e) => setExtraRemark(e.target.value)} placeholder={less ? 'Reason for the less weight' : 'Reason for the extra weight'} />
           </Field>
         </Modal>
@@ -859,19 +861,30 @@ function LoadForm({ a, sub, done, edit }) {
   // changing the size picks its first grade, so the row always stays a valid Item Master combination.
   const nm = (v) => String(v || '').trim().toLowerCase();
   const uniq = (l) => [...new Set(l.filter(Boolean))];
-  const namesAll = uniq(master.map((m) => m.name));
-  const sizesOf = (i) => uniq(master.filter((m) => nm(m.name) === nm(i.desc)).map((m) => m.size));
-  const gradesOf = (i) => uniq(master.filter((m) => nm(m.name) === nm(i.desc) && nm(m.size) === nm(i.size)).map((m) => m.grade));
+  // The Item list shows only the product name ("MS Pipe"); the size picks the exact Item Master product behind it.
+  const sameName = (m, v) => nm(baseName(m.name)) === nm(baseName(v));
+  const namesAll = uniq(master.map((m) => baseName(m.name)));
+  // every size of the product; when this Sales / Purchase list has only one, the same product of the other list is offered too
+  const poolOf = (v) => { const own = master.filter((m) => sameName(m, v)); return own.length > 1 ? own : (state.items || []).filter((m) => m.active && sameName(m, v)); };
+  const sizesOf = (i) => uniq(poolOf(i.desc).map((m) => m.size));
+  const gradesOf = (i) => uniq(poolOf(i.desc).filter((m) => nm(m.size) === nm(i.size)).map((m) => m.grade));
   const pick = (x, k, v) => setItems((s) => s.map((it, n) => {
     if (n !== x) return it;
     const r = { ...it, [k]: v };
-    if (k === 'desc') { r.size = sizesOf(r)[0] || ''; r.grade = gradesOf(r)[0] || ''; }
-    if (k === 'size') r.grade = gradesOf(r)[0] || '';
+    if (k === 'desc') {
+      const m = master.find((x) => sameName(x, v));
+      if (m) { r.desc = m.name; r.size = m.size || ''; r.grade = m.grade || ''; } else { r.size = sizesOf(r)[0] || ''; r.grade = gradesOf(r)[0] || ''; }
+    }
+    if (k === 'size') {
+      const m = poolOf(r.desc).find((x) => nm(x.size) === nm(v));
+      if (m) r.desc = m.name;
+      r.grade = gradesOf(r)[0] || '';
+    }
     return r;
   }));
   // one dropdown cell; the row's current value stays listed even if it is not in Item Master
   const Pick = ({ x, k, opts, ph }) => {
-    const v = items[x][k] || '';
+    const v = (k === 'desc' ? baseName(items[x][k]) : items[x][k]) || '';
     const all = v && !opts.some((o) => nm(o) === nm(v)) ? [v, ...opts] : opts;
     return (
       <Select value={all.find((o) => nm(o) === nm(v)) || ''} onChange={(e) => pick(x, k, e.target.value)} style={{ width: '100%' }}>
@@ -890,26 +903,30 @@ function LoadForm({ a, sub, done, edit }) {
       <div className="alert info">1st weight: {wtLabel(a.tare)} · Advice total <b>{plannedTotal(a)} {commonUnit(state.items, a.items)}</b></div>
       {whoField}
       <h4>Items {verb}</h4>
-      <p className="muted">Enter the quantity actually {verb} for each advice item (0 if it was not {verb}). If a different item was {verb}, change its Item / Size in that row. Use "+ Add item" for anything else that was {verb}.</p>
+      <p className="muted">Enter the quantity actually {verb} for each advice item (0 if it was not {verb}). Choose the Size from the list. If a different item was {verb}, use "+ Add item" for it.</p>
       <table className="tbl mini">
-        <thead><tr><th>Item</th><th>Size</th><th>Advice</th><th>{act === 'Loading' ? 'Loaded' : 'Unloaded'} *</th><th /></tr></thead>
+        <thead><tr><th>Item</th><th>Size</th>{a.type !== 'purchase' && <th>Type</th>}<th>Advice</th><th>{act === 'Loading' ? 'Loaded' : 'Unloaded'} *</th><th /></tr></thead>
         <tbody>
           {items.map((i, x) => {
             const diff = i.extra || swapped(i) || Number(i.loadQty) !== Number(i.planQty);
             return (
               <tr key={x}>
                 <td>
-                  {master.length > 0
-                    ? <Pick x={x} k="desc" opts={namesAll} ph="— Select item * —" />
-                    : <input value={i.desc} placeholder="Item *" onChange={(e) => setItem(x, 'desc', e.target.value)} />}
+                  {/* the advice item is fixed – only its size is chosen (every size of that product); an extra row picks its own item */}
+                  {!i.extra && i.desc
+                    ? <b>{baseName(i.desc)}</b>
+                    : master.length > 0
+                      ? <Pick x={x} k="desc" opts={namesAll} ph="— Select item * —" />
+                      : <input value={i.desc} placeholder="Item *" onChange={(e) => setItem(x, 'desc', e.target.value)} />}
                   {swapped(i) && (
                     <div className="muted" style={{ fontSize: 12, marginTop: 3 }}>
-                      Advice: {i.orig.desc} {i.orig.size} {i.orig.grade}{' '}
+                      Advice: {baseName(i.orig.desc)} {i.orig.size} {i.orig.grade}{' '}
                       <button className="btn sm" style={{ padding: '0 6px' }} onClick={() => setItems((s) => s.map((it, n) => (n === x ? { ...it, ...it.orig } : it)))}>Undo</button>
                     </div>
                   )}
                 </td>
                 <td>{master.length > 0 ? <Pick x={x} k="size" opts={sizesOf(i)} ph="— Size —" /> : <input value={i.size} onChange={(e) => setItem(x, 'size', e.target.value)} />}</td>
+                {a.type !== 'purchase' && <td>{i.grade || 'Regular'}</td>}
                 <td>{i.extra ? <span className="badge amber">Extra</span> : <>{i.planQty} {unitOf(state.items, i.orig || i)}{swapped(i) && <span className="badge amber" style={{ marginLeft: 6 }}>Changed</span>}</>}</td>
                 <td className={diff ? 'tone-amber' : ''}>
                   <input type="number" step="0.01" min="0" value={i.loadQty} onChange={(e) => setItem(x, 'loadQty', e.target.value)} style={{ width: 90 }} /> <b>{unitOf(state.items, i)}</b>
@@ -918,7 +935,7 @@ function LoadForm({ a, sub, done, edit }) {
               </tr>
             );
           })}
-          <tr><td colSpan={3}><b>Total</b></td><td>{plannedTotal(a)} {totalUnit}</td><td><b>{Math.round(total * 1000) / 1000} {totalUnit}</b></td><td /></tr>
+          <tr><td colSpan={a.type !== 'purchase' ? 4 : 3}><b>Total</b></td><td>{plannedTotal(a)} {totalUnit}</td><td><b>{Math.round(total * 1000) / 1000} {totalUnit}</b></td><td /></tr>
         </tbody>
       </table>
       <button className="btn sm" onClick={() => setItems((s) => [...s, { desc: '', size: '', grade: '', reqQty: 0, planQty: 0, loadQty: '', extra: true }])}>
@@ -1046,12 +1063,12 @@ function AdviceVsActual({ a }) {
         <div className="sbs-col">
           <div className="sbs-head">Advice (planned){a.no ? <span className="muted"> · {a.no}</span> : null}</div>
           <table className="tbl mini">
-            <thead><tr><th>Item</th><th>Size</th><th>Unit</th><th>Qty</th></tr></thead>
+            <thead><tr><th>Item</th><th>Size</th>{a.type !== 'purchase' && <th>Type</th>}<th>Unit</th><th>Qty</th></tr></thead>
             <tbody>
               {planned.map((i, x) => (
-                <tr key={x}><td>{baseName(i.desc)}</td><td>{i.size}</td><td>{unit(i)}</td><td>{i.planQty}</td></tr>
+                <tr key={x}><td>{baseName(i.desc)}</td><td>{i.size}</td>{a.type !== 'purchase' && <td>{i.grade || 'Regular'}</td>}<td>{unit(i)}</td><td>{i.planQty}</td></tr>
               ))}
-              <tr><td colSpan={3}><b>Total</b></td><td><b>{r3(plannedTotal(a))}</b></td></tr>
+              <tr><td colSpan={a.type !== 'purchase' ? 4 : 3}><b>Total</b></td><td><b>{r3(plannedTotal(a))}</b></td></tr>
             </tbody>
           </table>
         </div>
@@ -1059,14 +1076,14 @@ function AdviceVsActual({ a }) {
           <div className="sbs-head">{done} by supervisor{a.loading?.endBy || a.loading?.by ? <span className="muted"> · {a.loading.endBy || a.loading.by}</span> : null}</div>
           {!a.loading?.end && <div className="alert">{act} not recorded yet.</div>}
           <table className="tbl mini">
-            <thead><tr><th>Item</th><th>Size</th><th>Unit</th><th>Qty</th></tr></thead>
+            <thead><tr><th>Item</th><th>Size</th>{a.type !== 'purchase' && <th>Type</th>}<th>Unit</th><th>Qty</th></tr></thead>
             <tbody>
               {actual.map((i, x) => {
                 const diff = i.extra || qtyOf(i) !== Number(i.planQty || 0);
                 return (
                   <tr key={x}>
                     <td>{baseName(i.desc)}{i.extra && <span className="badge amber" style={{ marginLeft: 6 }}>Extra</span>}</td>
-                    <td>{i.size}</td><td>{unit(i)}</td>
+                    <td>{i.size}</td>{a.type !== 'purchase' && <td>{i.grade || 'Regular'}</td>}<td>{unit(i)}</td>
                     <td className={diff ? 'tone-amber' : ''}>
                       <b>{qtyOf(i)}</b>
                       {diff && !i.extra && <span className="muted"> ({qtyOf(i) - Number(i.planQty || 0) > 0 ? '+' : ''}{r3(qtyOf(i) - Number(i.planQty || 0))})</span>}
@@ -1077,7 +1094,7 @@ function AdviceVsActual({ a }) {
               {planned.filter((i) => qtyOf(i) === 0).map((i, x) => (
                 <tr key={'z' + x}><td>{baseName(i.desc)}</td><td>{i.size}</td><td>{unit(i)}</td><td className="tone-amber"><b>0</b> <span className="muted">(not {done.toLowerCase()})</span></td></tr>
               ))}
-              <tr><td colSpan={3}><b>Total</b></td><td className={mismatch ? 'tone-amber' : ''}><b>{loadedTotal(a)}</b></td></tr>
+              <tr><td colSpan={a.type !== 'purchase' ? 4 : 3}><b>Total</b></td><td className={mismatch ? 'tone-amber' : ''}><b>{loadedTotal(a)}</b></td></tr>
             </tbody>
           </table>
         </div>
@@ -1099,30 +1116,30 @@ function InvoiceAdjustedQuantity({ a }) {
         <div className="sbs-col">
           <div className="sbs-head"><b>Advice: {a.no}</b><span className="muted"> · {a.type === 'purchase' ? 'Purchase' : 'Sales'} · Planned quantity</span></div>
           <table className="tbl mini">
-            <thead><tr><th>Item</th><th>Size</th><th>Unit</th><th>Qty</th></tr></thead>
+            <thead><tr><th>Item</th><th>Size</th>{a.type !== 'purchase' && <th>Type</th>}<th>Unit</th><th>Qty</th></tr></thead>
             <tbody>
               {a.items.map((item, index) => (
                 <tr key={index}>
-                  <td>{baseName(item.desc)}</td><td>{[item.size, item.grade].filter(Boolean).join(' ') || '—'}</td>
+                  <td>{baseName(item.desc)}</td><td>{item.size || '—'}</td>{a.type !== 'purchase' && <td>{item.grade || 'Regular'}</td>}
                   <td>{unitOf(state.items, item) || 'MT'}</td><td><b>{item.planQty ?? item.qty ?? 0}</b></td>
                 </tr>
               ))}
-              <tr><td colSpan={3}><b>Total advice quantity</b></td><td><b>{plannedTotal(a)}</b></td></tr>
+              <tr><td colSpan={a.type !== 'purchase' ? 4 : 3}><b>Total advice quantity</b></td><td><b>{plannedTotal(a)}</b></td></tr>
             </tbody>
           </table>
         </div>
         <div className="sbs-col">
           <div className="sbs-head">Invoice Quantity Adjustment<span className="muted"> · Quantity used for invoice{r.by ? ` · ${r.by}` : ''}</span></div>
           <table className="tbl mini">
-            <thead><tr><th>Item</th><th>Size</th><th>Unit</th><th>Qty</th></tr></thead>
+            <thead><tr><th>Item</th><th>Size</th>{a.type !== 'purchase' && <th>Type</th>}<th>Unit</th><th>Qty</th></tr></thead>
             <tbody>
               {lines.map((line, index) => (
                 <tr key={line.index ?? index}>
-                  <td>{baseName(line.desc)}</td><td>{[line.size, line.grade].filter(Boolean).join(' ') || '—'}</td>
+                  <td>{baseName(line.desc)}</td><td>{line.size || '—'}</td>{a.type !== 'purchase' && <td>{line.grade || 'Regular'}</td>}
                   <td>{unitOf(state.items, line) || 'MT'}</td><td><b>{line.qty}</b></td>
                 </tr>
               ))}
-              <tr><td colSpan={3}><b>Total invoice quantity</b></td><td><b>{r.qty}</b></td></tr>
+              <tr><td colSpan={a.type !== 'purchase' ? 4 : 3}><b>Total invoice quantity</b></td><td><b>{r.qty}</b></td></tr>
             </tbody>
           </table>
         </div>
@@ -1167,17 +1184,18 @@ function InvoiceQuantityAdjustmentForm({ a, sub, done, edit }) {
       <h4>{purchase ? 'Supplier Invoice Quantity' : 'Loaded Quantity for Invoice'}</h4>
       <p className="muted">Edit the Qty of each material exactly like Loading / Unloading. This changes only the invoice quantity, not the saved physical {purchase ? 'unloading' : 'loading'} record.</p>
       <table className="tbl mini">
-        <thead><tr><th>Item</th><th>Size</th><th>Loaded Qty *</th><th>Unit</th></tr></thead>
+        <thead><tr><th>Item</th><th>Size</th>{!purchase && <th>Type</th>}<th>Loaded Qty *</th><th>Unit</th></tr></thead>
         <tbody>
           {lines.map((line) => (
             <tr key={line.index}>
               <td>{baseName(line.desc)}</td>
-              <td>{[line.size, line.grade].filter(Boolean).join(' ') || '—'}</td>
+              <td>{line.size || '—'}</td>
+              {!purchase && <td>{line.grade || 'Regular'}</td>}
               <td><input type="number" min="0" step="0.001" value={line.qty} onChange={(e) => setQty(line.index, e.target.value)} style={{ width: 110 }} /></td>
               <td>{unitOf(state.items, line) || 'MT'}</td>
             </tr>
           ))}
-          <tr><td colSpan={2}><b>Total</b></td><td><b>{finalQty}</b></td><td>MT</td></tr>
+          <tr><td colSpan={purchase ? 2 : 3}><b>Total</b></td><td><b>{finalQty}</b></td><td>MT</td></tr>
         </tbody>
       </table>
       {!valid && <div className="alert warn">Final invoice quantity must be greater than zero.</div>}
@@ -1253,7 +1271,7 @@ function BillingForm({ a, sub, done, edit }) {
   // HSN code: what is on the invoice already, else the one saved in Master → Products for this material (it can be typed / changed here)
   const masterHsn = ((state.items || []).find((m) => m.hsn && a.items.some((i) => lineIsItem(i, m)))
     || (state.items || []).find((m) => m.hsn && a.items.some((i) => String(i.desc || '').trim().toLowerCase() === String(m.name || '').trim().toLowerCase())))?.hsn || '';
-  const [hsn, setHsn] = useState(old?.hsn || masterHsn);
+  const [hsn, setHsn] = useState(old?.hsn || masterHsn || hsnOfName(a.items?.[0]?.desc));
   // The invoice follows the paper bill: every material has its own basic rate, difference,
   // loading and final rate. Quantity comes from Invoice Quantity Adjustment when available.
   const [priceLines, setPriceLines] = useState(() => {
@@ -1273,7 +1291,14 @@ function BillingForm({ a, sub, done, edit }) {
         index, orderRef: line.orderRef || item.orderRef || a.orderRef || '', desc: line.desc || item.desc || '', size: line.size || item.size || '', grade: line.grade || item.grade || '',
         pcs: String(saved?.pcs ?? line.pcs ?? item.pcs ?? ''),
         qty: String(qty), rate: String(saved?.rate ?? item.rate ?? a.rate ?? ''),
-        diff: String((saved?.diff ?? (old ? Number(old.gauge || 0) / totalQty : (sizeDiffOf(state.settings, line.size || item.size) ?? 0))) || ''), diffType: saved?.diffType || 'Old',
+        // Difference of the size as it was on the party's order date (Master → Size Difference): an order placed before a rate change keeps the older rate
+        ...(() => {
+          if (saved?.diff != null || old) return { diff: String((saved?.diff ?? Number(old?.gauge || 0) / totalQty) || ''), diffType: saved?.diffType || '' };
+          const ref = line.orderRef || item.orderRef || a.orderRef || '';
+          const od = String(orderInfo(state.orders, state.advices, { type: a.type, orderRef: ref })?.o?.date || a.date || nowISO()).slice(0, 10);
+          const hit = sizeDiffOn(state.settings, line.size || item.size, od);
+          return { diff: String(hit?.rate || ''), diffType: hit?.type || '' };
+        })(),
         loading: saved?.loading != null ? String(saved.loading || '') : (old ? String((Number(old.extra || 0) / totalQty) || '') : '385'), // new invoice: Loading starts at 385 ₹/MT (editable)
       };
     });
@@ -1284,13 +1309,7 @@ function BillingForm({ a, sub, done, edit }) {
     }
     return initial;
   });
-  // choosing Old / New refills that item's Difference from Master → Size Difference (the user can still type another value)
-  const setPriceLine = (index, key, value, refill) => setPriceLines((all) => all.map((line, i) => {
-    if (i !== index) return line;
-    const next = { ...line, [key]: value };
-    if (refill) { const d = sizeDiffOf(state.settings, line.size, value); if (d != null) next.diff = String(d || ''); }
-    return next;
-  }));
+  const setPriceLine = (index, key, value) => setPriceLines((all) => all.map((line, i) => (i === index ? { ...line, [key]: value } : line)));
   const [verified, setVerified] = useState(a.docVerify ? a.docVerify.verified || 'Yes' : ''); // '' | 'Yes' | 'No'
   const [verificationRemark, setVerificationRemark] = useState(a.docVerify?.remark || '');
   const [f, setF] = useState(old ? {
@@ -1300,7 +1319,12 @@ function BillingForm({ a, sub, done, edit }) {
     freight: exWorks ? '' : String(a.freight || ''), other: '',
     gstPct: '18', itemDisplay: 'name', invoiceNo: nextInvoiceNo(), ewayBill: '', remark: '',
   });
-  const n = (k) => Number(f[k]) || 0;
+  // Insurance is charged in whole rupees: ₹583.25 becomes ₹583 and ₹583.67 becomes ₹584.
+  // Keep this here as well as in the input so a value saved without leaving the field is still correct.
+  const n = (k) => {
+    const value = Number(f[k]) || 0;
+    return k === 'other' ? Math.round(value) : value;
+  };
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const calculatedLines = priceLines.map((line) => {
     const qty = Number(line.qty) || 0;
@@ -1311,6 +1335,12 @@ function BillingForm({ a, sub, done, edit }) {
     return { ...line, qty, rate, diff, loading, finalRate, amount: qty * finalRate };
   });
   const linesQty = calculatedLines.reduce((sum, line) => sum + line.qty, 0);
+  // Insurance starts at ₹25 per MT of the invoice quantity, rounded to the nearest whole rupee.
+  // Once the user types a value it stays as typed (and is rounded when they leave the field).
+  const [insTouched, setInsTouched] = useState(false);
+  useEffect(() => {
+    if (!old && !insTouched) setF((s) => ({ ...s, other: linesQty > 0 ? String(Math.round(25 * linesQty)) : '' }));
+  }, [linesQty]); // eslint-disable-line react-hooks/exhaustive-deps
   const basic = calculatedLines.reduce((sum, line) => sum + line.amount, 0);
   const gauge = calculatedLines.reduce((sum, line) => sum + line.qty * line.diff, 0);
   const extra = calculatedLines.reduce((sum, line) => sum + line.qty * line.loading, 0);
@@ -1336,25 +1366,25 @@ function BillingForm({ a, sub, done, edit }) {
       <p className="muted" style={{ margin: '0 0 6px' }}>Final rate = Basic Rate + Difference + Loading. Item quantity is taken from Invoice Quantity Adjustment.</p>
       <div className="tbl-scroll">
       <table className="tbl mini invoice-price">
-        <thead><tr><th>S. No.</th><th>Item</th><th>Size Description</th><th>Pcs</th><th>Qty (MT) *</th><th>Basic Rate (₹/MT) *</th><th>Difference (₹/MT)</th><th>Diff. Type</th><th>Loading (₹/MT)</th><th>Final Rate (₹/MT)</th><th>Amount (₹)</th></tr></thead>
+        <thead><tr><th>S. No.</th><th>Item</th><th>Size Description</th>{a.type !== 'purchase' && <th>Type</th>}<th>Pcs</th><th>Qty (MT) *</th><th>Basic Rate (₹/MT) *</th><th>Difference (₹/MT)</th><th>Loading (₹/MT)</th><th>Final Rate (₹/MT)</th><th>Amount (₹)</th></tr></thead>
         <tbody>
           {priceLines.map((line, index) => {
             const calc = calculatedLines[index];
             return <tr key={line.index ?? index}>
               <td>{index + 1}</td>
               <td>{baseName(line.desc) || '—'}</td>
-              <td>{[line.size, line.grade].filter(Boolean).join(' ') || '—'}</td>
+              <td>{line.size || '—'}</td>
+              {a.type !== 'purchase' && <td>{line.grade || 'Regular'}</td>}
               <td><input type="number" min="0" step="1" value={line.pcs} onChange={(e) => setPriceLine(index, 'pcs', e.target.value)} placeholder="—" /></td>
               <td><input type="number" min="0" step="0.001" value={line.qty} onChange={(e) => setPriceLine(index, 'qty', e.target.value)} readOnly={finalAdjustedQty != null} /></td>
               <td><input type="number" min="0" step="0.01" value={line.rate} onChange={(e) => setPriceLine(index, 'rate', e.target.value)} /></td>
               <td><input type="number" step="0.01" value={line.diff} onChange={(e) => setPriceLine(index, 'diff', e.target.value)} placeholder="0" /></td>
-              <td><Select value={line.diffType || 'Old'} onChange={(e) => setPriceLine(index, 'diffType', e.target.value, true)}><option value="Old">Old</option><option value="New">New</option></Select></td>
               <td><input type="number" step="0.01" value={line.loading} onChange={(e) => setPriceLine(index, 'loading', e.target.value)} placeholder="0" /></td>
               <td><b>{inr(calc.finalRate)}</b></td>
               <td><b>{inr(calc.amount)}</b></td>
             </tr>;
           })}
-          <tr className="sum"><td colSpan={4}><b>Total</b></td><td><b>{Math.round(linesQty * 1000) / 1000}</b></td><td /><td><b>{inr(gauge)}</b></td><td><b>{inr(extra)}</b></td><td><b>{inr(averageRate)}</b></td><td><b>{inr(basic)}</b></td></tr>
+          <tr className="sum"><td colSpan={a.type !== 'purchase' ? 5 : 4}><b>Total</b></td><td><b>{Math.round(linesQty * 1000) / 1000}</b></td><td /><td><b>{inr(gauge)}</b></td><td><b>{inr(extra)}</b></td><td><b>{inr(averageRate)}</b></td><td><b>{inr(basic)}</b></td></tr>
         </tbody>
       </table>
       </div>
@@ -1363,7 +1393,7 @@ function BillingForm({ a, sub, done, edit }) {
         <Field label="Freight / transport charges (₹)" hint={exWorks ? 'Ex-Works – freight is paid by the party, not added to invoice' : 'FOR – freight is added to invoice'}>
           <input type="number" value={exWorks ? '' : f.freight} onChange={set('freight')} placeholder="0" disabled={exWorks} />
         </Field>
-        <Field label="Insurance (₹)"><input type="number" value={f.other} onChange={set('other')} placeholder="0" /></Field>
+        <Field label="Insurance (₹)"><input type="number" value={f.other} onChange={(e) => { setInsTouched(true); set('other')(e); }} onBlur={(e) => { if (e.target.value !== '') setF((s) => ({ ...s, other: String(Math.round(Number(e.target.value) || 0)) })); }} placeholder="0" /> <small className="muted">₹25 per MT × {Math.round(linesQty * 1000) / 1000} MT</small></Field>
         <Field label="Item description on bill *" span={2} hint="Choose how every item line should print on this invoice.">
           <div style={{ display: 'flex', gap: 22, flexWrap: 'wrap' }}>
             <label className="special-chk"><input type="radio" name="itemDisplay" checked={f.itemDisplay === 'full'} onChange={() => setF({ ...f, itemDisplay: 'full' })} /> <b>Full item with size</b> <span className="muted">(MS Strip 29-28 × 2.0)</span></label>
@@ -1387,7 +1417,7 @@ function BillingForm({ a, sub, done, edit }) {
       <h4>Tax Invoice & E-Way Bill</h4>
       <div className="form-grid">
         <Field label="Final Tax Invoice No. *" hint="Generated automatically"><input value={f.invoiceNo} readOnly /></Field>
-        <Field label="HSN / SAC Code *" hint={masterHsn && !old?.hsn ? 'Taken from Master → Products – change it if needed' : 'Printed on the tax invoice'}><input value={hsn} onChange={(e) => setHsn(e.target.value.replace(/[^0-9]/g, '').slice(0, 8))} inputMode="numeric" placeholder="e.g. 72111950" /></Field>
+        <Field label="HSN / SAC Code *" hint={!old?.hsn ? 'Filled from the material – change it if needed' : 'Printed on the tax invoice'}><input value={hsn} onChange={(e) => setHsn(e.target.value.replace(/[^0-9]/g, '').slice(0, 8))} inputMode="numeric" placeholder="e.g. 72111950" /></Field>
         <Field label="E-Way Bill No. *"><input value={f.ewayBill} onChange={set('ewayBill')} /></Field>
         <Field label="Remark" span={2}><input value={f.remark} onChange={set('remark')} /></Field>
       </div>
@@ -1410,7 +1440,7 @@ function BillingForm({ a, sub, done, edit }) {
         const time = nowISO();
         const savedLines = calculatedLines.map((line) => ({
           index: line.index, orderRef: line.orderRef, desc: line.desc, size: line.size, grade: line.grade, pcs: Number(line.pcs) || 0,
-          qty: line.qty, rate: line.rate, diff: line.diff, diffType: line.diffType || 'Old', loading: line.loading, finalRate: line.finalRate, basic: line.amount,
+          qty: line.qty, rate: line.rate, diff: line.diff, diffType: line.diffType || '', loading: line.loading, finalRate: line.finalRate, basic: line.amount,
         }));
         const billing = {
           qty: Math.round(linesQty * 1000) / 1000, rate: Math.round(averageRate * 100) / 100, basic, gauge, lines: savedLines,
@@ -1935,7 +1965,7 @@ function GatePassTable({ a, gatePassNo, issued }) {
           ['Gate Pass No.', gatePassNo ? <b>{gatePassNo}</b> : ''],
           issued?.time && ['Issued', doneBy(issued.time, issued.by)],
           ['Advice', a.no], ['Party', a.party], ['Vehicle No.', a.transport.vehicle], ['Transporter', a.transport.name],
-          ['Material', materialText(a)], ['Net Weight', netText(a)],
+          ['Material', materialText(a)], a.type !== 'purchase' && ['Type', [...new Set((a.items || []).map((i) => i.grade || 'Regular'))].join(', ')], ['Net Weight', netText(a)],
           ['Invoice No.', a.billing?.invoiceNo], ['E-Way Bill', a.billing?.ewayBill],
           ['Invoice Value', a.billing?.total != null ? inr(a.billing.total) : ''],
         ].filter(Boolean).map(([k, v]) => <tr key={k}><th>{k}</th><td>{v || '—'}</td></tr>)}

@@ -81,7 +81,7 @@ export function InventoryPage({ sub }) {
         {bar}
         {tab === 'pending' ? (arrived.length === 0 ? <Empty text="No arrived vehicle is waiting for an advice. Record the arrival in Vehicle Arrival first." /> : (
           <div className="tbl-scroll"><table className="tbl">
-            <thead><tr><th>Action</th><th>Arrived</th><th>Truck</th><th>{sub === 'purchase' ? 'Vendor' : 'Party'}</th><th>Transporter</th><th>Order</th>{sub === 'purchase' && <th>Bilty / LR</th>}{sub === 'purchase' && <th>Material (from bill)</th>}<th>Rate (₹/MT)</th>{hasTat && <th>TAT</th>}</tr></thead>
+            <thead><tr><th>Action</th><th>Arrived</th><th>Truck</th><th>{sub === 'purchase' ? 'Vendor' : 'Party'}</th><th>Transporter</th><th>Order</th>{sub === 'purchase' && <th>Bilty / LR</th>}{sub === 'purchase' && <><th>Material (from bill)</th><th>Size</th></>}<th>Rate (₹/MT)</th>{hasTat && <th>TAT</th>}</tr></thead>
             <tbody>
               {shown.map((a) => (
                 <tr key={a.id}>
@@ -92,6 +92,7 @@ export function InventoryPage({ sub }) {
                   <td>{orderRefText(a) || '—'}</td>
                   {sub === 'purchase' && <td>{a.arrival.biltyNo || '—'}</td>}
                   {sub === 'purchase' && <td className="clip reveal-cell"><SeeMoreCell value={materialNames(a) || '—'} /></td>}
+                  {sub === 'purchase' && <td className="clip reveal-cell"><SeeMoreCell value={materialSizes(a) || '—'} limit={18} /></td>}
                   <td>{rateText(rateOfAdvice(a, state))}</td>
                   {hasTat && <td>{tatOf(a)?.late ? <span className="badge red">{tatStatusText(tatOf(a), fmtWeekDT)}</span> : tatStatusText(tatOf(a), fmtWeekDT)}</td>}
                 </tr>
@@ -110,7 +111,7 @@ export function InventoryPage({ sub }) {
                   </td>
                   <td><b>{a.no}</b><div className="muted">{fmtDT(a.date)}</div>{adviceMaker(a) && <div className="muted">{adviceMaker(a)}</div>}</td>
                   <td>{a.party}<SpecialTag on={a.special} remark={a.specialRemark} /><AdvanceTag on={/advance/i.test(a.payTerms || '')} /></td>
-                  <td className="clip reveal-cell"><SeeMoreCell value={materialNames(a)} /></td><td className="clip reveal-cell"><SeeMoreCell value={materialSizes(a)} /></td>
+                  <td className="clip reveal-cell"><SeeMoreCell value={materialNames(a)} /></td><td className="clip reveal-cell"><SeeMoreCell value={materialSizes(a)} limit={18} /></td>
                   <td>{rateText(rateOfAdvice(a, state))}</td>
                   <td>{plannedTotal(a)}</td>
                   <td><span className="truck sm">{a.transport.vehicle}</span></td>
@@ -461,8 +462,8 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
             {pickedOrder.o.custRef && <div className="kv"><span>Customer PO / Ref</span><b>{pickedOrder.o.custRef}</b></div>}
           </div>
           <table className="tbl mini">
-            <thead><tr><th>Item</th>{buy && <th>Size</th>}<th>Ordered</th><th>Left to plan</th></tr></thead>
-            <tbody>{pickedOrder.items.map((i, x) => <tr key={x}><td>{baseName(i.desc)}</td>{buy && <td>{i.size}</td>}<td>{i.qty}</td><td><b>{i.left}</b></td></tr>)}</tbody>
+            <thead><tr><th>Item</th>{buy ? <th>Size</th> : <th>Type</th>}<th>Ordered</th><th>Left to plan</th></tr></thead>
+            <tbody>{pickedOrder.items.map((i, x) => <tr key={x}><td>{baseName(i.desc)}</td>{buy ? <td>{i.size}</td> : <td>{i.grade || "Regular"}</td>}<td>{i.qty}</td><td><b>{i.left}</b></td></tr>)}</tbody>
           </table>
         </>
       )}
