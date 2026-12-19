@@ -299,7 +299,7 @@ export function AdviceSummary({ a, compact, hideItems, minimal, rate, orderBox, 
           {a.items.map((i, x) => (
             <tr key={x}>
               {multi && <td>{i.orderRef || a.orderRef}</td>}
-              <td>{i.desc}{i.extra && <span className="badge amber" style={{ marginLeft: 6 }}>Extra</span>}</td><td>{i.size}</td><td>{u(i)}</td><td>{i.reqQty}</td><td>{i.planQty}</td>
+              <td>{baseName(i.desc)}{i.extra && <span className="badge amber" style={{ marginLeft: 6 }}>Extra</span>}</td><td>{i.size}</td><td>{u(i)}</td><td>{i.reqQty}</td><td>{i.planQty}</td>
               {hasLoadQty(a) && <td className={Number(i.loadQty) !== Number(i.planQty) ? 'tone-amber' : ''}><b>{i.loadQty ?? i.planQty}</b></td>}
               {rate && <td>{rateText(i.rate || advRate)}</td>}
             </tr>

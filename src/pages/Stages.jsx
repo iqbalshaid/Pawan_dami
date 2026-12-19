@@ -11,11 +11,11 @@ import Combo from '../components/Combo.jsx';
 import Tabs from '../components/Tabs.jsx';
 import { useListFilter } from '../components/ListFilter.jsx';
 import { AdvanceTag, Badge, SpecialTag, Empty, Modal, PageHead, fileToDataUrl } from '../components/ui.jsx';
-import { Field, PhotoInput, materialText, kg, loadedTotal, netOf, netText, plannedTotal, wtLabel } from '../components/ui.jsx';
+import { baseName, Field, PhotoInput, materialText, kg, loadedTotal, netOf, netText, plannedTotal, wtLabel } from '../components/ui.jsx';
 import History from '../components/History.jsx';
 import { doneBy, fmtDT, fmtDate, inr, nowISO } from '../components/format.js';
 import { useStore } from '../store.jsx';
-import { actOf, afterStage, commonUnit, isMulti, lineIsItem, linesFor, orderInfo, orderRefText, refsOf, unitOf, exitTat, labelsFor, minText, openOrders, termsOf, termsText } from '../data.js';
+import { sizeDiffOf, actOf, afterStage, commonUnit, isMulti, lineIsItem, linesFor, orderInfo, orderRefText, refsOf, unitOf, exitTat, labelsFor, minText, openOrders, termsOf, termsText } from '../data.js';
 import Select from '../components/Select.jsx';
 
 // Sales truck comes empty and leaves loaded; Purchase truck comes loaded and leaves empty.
@@ -1049,7 +1049,7 @@ function AdviceVsActual({ a }) {
             <thead><tr><th>Item</th><th>Size</th><th>Unit</th><th>Qty</th></tr></thead>
             <tbody>
               {planned.map((i, x) => (
-                <tr key={x}><td>{i.desc}</td><td>{i.size}</td><td>{unit(i)}</td><td>{i.planQty}</td></tr>
+                <tr key={x}><td>{baseName(i.desc)}</td><td>{i.size}</td><td>{unit(i)}</td><td>{i.planQty}</td></tr>
               ))}
               <tr><td colSpan={3}><b>Total</b></td><td><b>{r3(plannedTotal(a))}</b></td></tr>
             </tbody>
@@ -1065,7 +1065,7 @@ function AdviceVsActual({ a }) {
                 const diff = i.extra || qtyOf(i) !== Number(i.planQty || 0);
                 return (
                   <tr key={x}>
-                    <td>{i.desc}{i.extra && <span className="badge amber" style={{ marginLeft: 6 }}>Extra</span>}</td>
+                    <td>{baseName(i.desc)}{i.extra && <span className="badge amber" style={{ marginLeft: 6 }}>Extra</span>}</td>
                     <td>{i.size}</td><td>{unit(i)}</td>
                     <td className={diff ? 'tone-amber' : ''}>
                       <b>{qtyOf(i)}</b>
@@ -1075,7 +1075,7 @@ function AdviceVsActual({ a }) {
                 );
               })}
               {planned.filter((i) => qtyOf(i) === 0).map((i, x) => (
-                <tr key={'z' + x}><td>{i.desc}</td><td>{i.size}</td><td>{unit(i)}</td><td className="tone-amber"><b>0</b> <span className="muted">(not {done.toLowerCase()})</span></td></tr>
+                <tr key={'z' + x}><td>{baseName(i.desc)}</td><td>{i.size}</td><td>{unit(i)}</td><td className="tone-amber"><b>0</b> <span className="muted">(not {done.toLowerCase()})</span></td></tr>
               ))}
               <tr><td colSpan={3}><b>Total</b></td><td className={mismatch ? 'tone-amber' : ''}><b>{loadedTotal(a)}</b></td></tr>
             </tbody>
@@ -1103,7 +1103,7 @@ function InvoiceAdjustedQuantity({ a }) {
             <tbody>
               {a.items.map((item, index) => (
                 <tr key={index}>
-                  <td>{item.desc}</td><td>{[item.size, item.grade].filter(Boolean).join(' ') || '—'}</td>
+                  <td>{baseName(item.desc)}</td><td>{[item.size, item.grade].filter(Boolean).join(' ') || '—'}</td>
                   <td>{unitOf(state.items, item) || 'MT'}</td><td><b>{item.planQty ?? item.qty ?? 0}</b></td>
                 </tr>
               ))}
@@ -1118,7 +1118,7 @@ function InvoiceAdjustedQuantity({ a }) {
             <tbody>
               {lines.map((line, index) => (
                 <tr key={line.index ?? index}>
-                  <td>{line.desc}</td><td>{[line.size, line.grade].filter(Boolean).join(' ') || '—'}</td>
+                  <td>{baseName(line.desc)}</td><td>{[line.size, line.grade].filter(Boolean).join(' ') || '—'}</td>
                   <td>{unitOf(state.items, line) || 'MT'}</td><td><b>{line.qty}</b></td>
                 </tr>
               ))}
@@ -1171,7 +1171,7 @@ function InvoiceQuantityAdjustmentForm({ a, sub, done, edit }) {
         <tbody>
           {lines.map((line) => (
             <tr key={line.index}>
-              <td>{line.desc}</td>
+              <td>{baseName(line.desc)}</td>
               <td>{[line.size, line.grade].filter(Boolean).join(' ') || '—'}</td>
               <td><input type="number" min="0" step="0.001" value={line.qty} onChange={(e) => setQty(line.index, e.target.value)} style={{ width: 110 }} /></td>
               <td>{unitOf(state.items, line) || 'MT'}</td>
@@ -1273,8 +1273,8 @@ function BillingForm({ a, sub, done, edit }) {
         index, orderRef: line.orderRef || item.orderRef || a.orderRef || '', desc: line.desc || item.desc || '', size: line.size || item.size || '', grade: line.grade || item.grade || '',
         pcs: String(saved?.pcs ?? line.pcs ?? item.pcs ?? ''),
         qty: String(qty), rate: String(saved?.rate ?? item.rate ?? a.rate ?? ''),
-        diff: String((saved?.diff ?? (Number(old?.gauge || 0) / totalQty)) || ''),
-        loading: String((saved?.loading ?? (Number(old?.extra || 0) / totalQty)) || ''),
+        diff: String((saved?.diff ?? (old ? Number(old.gauge || 0) / totalQty : (sizeDiffOf(state.settings, line.size || item.size) ?? 0))) || ''), diffType: saved?.diffType || 'Old',
+        loading: saved?.loading != null ? String(saved.loading || '') : (old ? String((Number(old.extra || 0) / totalQty) || '') : '385'), // new invoice: Loading starts at 385 ₹/MT (editable)
       };
     });
     // Older invoices had only one final quantity. Keep that quantity intact when opening them for editing.
@@ -1284,15 +1284,21 @@ function BillingForm({ a, sub, done, edit }) {
     }
     return initial;
   });
-  const setPriceLine = (index, key, value) => setPriceLines((all) => all.map((line, i) => (i === index ? { ...line, [key]: value } : line)));
+  // choosing Old / New refills that item's Difference from Master → Size Difference (the user can still type another value)
+  const setPriceLine = (index, key, value, refill) => setPriceLines((all) => all.map((line, i) => {
+    if (i !== index) return line;
+    const next = { ...line, [key]: value };
+    if (refill) { const d = sizeDiffOf(state.settings, line.size, value); if (d != null) next.diff = String(d || ''); }
+    return next;
+  }));
   const [verified, setVerified] = useState(a.docVerify ? a.docVerify.verified || 'Yes' : ''); // '' | 'Yes' | 'No'
   const [verificationRemark, setVerificationRemark] = useState(a.docVerify?.remark || '');
   const [f, setF] = useState(old ? {
-    freight: exWorks ? '' : String(old.freight || ''), other: String(old.other || ''), gstPct: String(old.gstPct ?? '18'), itemDisplay: old.itemDisplay || 'full',
+    freight: exWorks ? '' : String(old.freight || ''), other: String(old.other || ''), gstPct: String(old.gstPct ?? '18'), itemDisplay: old.itemDisplay || 'name',
     invoiceNo: old.invoiceNo || '', ewayBill: old.ewayBill || '', remark: old.remark || '',
   } : {
     freight: exWorks ? '' : String(a.freight || ''), other: '',
-    gstPct: '18', itemDisplay: 'full', invoiceNo: nextInvoiceNo(), ewayBill: '', remark: '',
+    gstPct: '18', itemDisplay: 'name', invoiceNo: nextInvoiceNo(), ewayBill: '', remark: '',
   });
   const n = (k) => Number(f[k]) || 0;
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
@@ -1330,18 +1336,19 @@ function BillingForm({ a, sub, done, edit }) {
       <p className="muted" style={{ margin: '0 0 6px' }}>Final rate = Basic Rate + Difference + Loading. Item quantity is taken from Invoice Quantity Adjustment.</p>
       <div className="tbl-scroll">
       <table className="tbl mini invoice-price">
-        <thead><tr><th>S. No.</th><th>Item</th><th>Size Description</th><th>Pcs</th><th>Qty (MT) *</th><th>Basic Rate (₹/MT) *</th><th>Difference (₹/MT)</th><th>Loading (₹/MT)</th><th>Final Rate (₹/MT)</th><th>Amount (₹)</th></tr></thead>
+        <thead><tr><th>S. No.</th><th>Item</th><th>Size Description</th><th>Pcs</th><th>Qty (MT) *</th><th>Basic Rate (₹/MT) *</th><th>Difference (₹/MT)</th><th>Diff. Type</th><th>Loading (₹/MT)</th><th>Final Rate (₹/MT)</th><th>Amount (₹)</th></tr></thead>
         <tbody>
           {priceLines.map((line, index) => {
             const calc = calculatedLines[index];
             return <tr key={line.index ?? index}>
               <td>{index + 1}</td>
-              <td>{line.desc || '—'}</td>
+              <td>{baseName(line.desc) || '—'}</td>
               <td>{[line.size, line.grade].filter(Boolean).join(' ') || '—'}</td>
               <td><input type="number" min="0" step="1" value={line.pcs} onChange={(e) => setPriceLine(index, 'pcs', e.target.value)} placeholder="—" /></td>
               <td><input type="number" min="0" step="0.001" value={line.qty} onChange={(e) => setPriceLine(index, 'qty', e.target.value)} readOnly={finalAdjustedQty != null} /></td>
               <td><input type="number" min="0" step="0.01" value={line.rate} onChange={(e) => setPriceLine(index, 'rate', e.target.value)} /></td>
               <td><input type="number" step="0.01" value={line.diff} onChange={(e) => setPriceLine(index, 'diff', e.target.value)} placeholder="0" /></td>
+              <td><Select value={line.diffType || 'Old'} onChange={(e) => setPriceLine(index, 'diffType', e.target.value, true)}><option value="Old">Old</option><option value="New">New</option></Select></td>
               <td><input type="number" step="0.01" value={line.loading} onChange={(e) => setPriceLine(index, 'loading', e.target.value)} placeholder="0" /></td>
               <td><b>{inr(calc.finalRate)}</b></td>
               <td><b>{inr(calc.amount)}</b></td>
@@ -1356,7 +1363,7 @@ function BillingForm({ a, sub, done, edit }) {
         <Field label="Freight / transport charges (₹)" hint={exWorks ? 'Ex-Works – freight is paid by the party, not added to invoice' : 'FOR – freight is added to invoice'}>
           <input type="number" value={exWorks ? '' : f.freight} onChange={set('freight')} placeholder="0" disabled={exWorks} />
         </Field>
-        <Field label="Other approved adjustments (₹)"><input type="number" value={f.other} onChange={set('other')} placeholder="0" /></Field>
+        <Field label="Insurance (₹)"><input type="number" value={f.other} onChange={set('other')} placeholder="0" /></Field>
         <Field label="Item description on bill *" span={2} hint="Choose how every item line should print on this invoice.">
           <div style={{ display: 'flex', gap: 22, flexWrap: 'wrap' }}>
             <label className="special-chk"><input type="radio" name="itemDisplay" checked={f.itemDisplay === 'full'} onChange={() => setF({ ...f, itemDisplay: 'full' })} /> <b>Full item with size</b> <span className="muted">(MS Strip 29-28 × 2.0)</span></label>
@@ -1370,7 +1377,7 @@ function BillingForm({ a, sub, done, edit }) {
           <tr><td>Difference included in final rates</td><td>{inr(gauge)}</td></tr>
           <tr><td>Loading included in final rates</td><td>{inr(extra)}</td></tr>
           <tr><td>Freight {exWorks && <span className="muted">(Ex-Works – not added)</span>}</td><td>{inr(freightAmt)}</td></tr>
-          <tr><td>Other adjustments</td><td>{inr(n('other'))}</td></tr>
+          <tr><td>Insurance</td><td>{inr(n('other'))}</td></tr>
           <tr className="sum"><td>Taxable value</td><td>{inr(taxable)}</td></tr>
           <tr><td>GST <input className="pct" type="number" value={f.gstPct} onChange={set('gstPct')} /> %</td><td>{inr(gstAmt)}</td></tr>
           <tr className="grand"><td>Invoice total</td><td>{inr(total)}</td></tr>
@@ -1403,7 +1410,7 @@ function BillingForm({ a, sub, done, edit }) {
         const time = nowISO();
         const savedLines = calculatedLines.map((line) => ({
           index: line.index, orderRef: line.orderRef, desc: line.desc, size: line.size, grade: line.grade, pcs: Number(line.pcs) || 0,
-          qty: line.qty, rate: line.rate, diff: line.diff, loading: line.loading, finalRate: line.finalRate, basic: line.amount,
+          qty: line.qty, rate: line.rate, diff: line.diff, diffType: line.diffType || 'Old', loading: line.loading, finalRate: line.finalRate, basic: line.amount,
         }));
         const billing = {
           qty: Math.round(linesQty * 1000) / 1000, rate: Math.round(averageRate * 100) / 100, basic, gauge, lines: savedLines,
@@ -1445,7 +1452,7 @@ function BillingHistory({ a }) {
         ...(b.lines?.length ? b.lines.map((l, index) => [
           `${l.desc || l.orderRef || `Item ${index + 1}`} ${l.size || ''}`.trim(),
           l.finalRate != null
-            ? `${l.pcs ? `${l.pcs} Pcs · ` : ''}${l.qty} MT × (${inr(l.rate)} + ${inr(l.diff)} + ${inr(l.loading)}) = ${inr(l.finalRate)} / MT · ${inr(l.basic)}`
+            ? `${l.pcs ? `${l.pcs} Pcs · ` : ''}${l.qty} MT × (${inr(l.rate)} + ${inr(l.diff)}${l.diffType ? ` [${l.diffType}]` : ''} + ${inr(l.loading)}) = ${inr(l.finalRate)} / MT · ${inr(l.basic)}`
             : `${l.qty} × ${inr(l.rate)} = ${inr(l.basic)}`,
         ]) : [['Qty × Rate', `${b.qty} × ${inr(b.rate)}`]]),
         ['Material Value', inr(b.basic)],

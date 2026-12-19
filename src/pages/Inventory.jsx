@@ -4,7 +4,7 @@ import Ico from '../components/Icon.jsx';
 import { useStore } from '../store.jsx';
 import { actOf, isMulti, labelsFor, lineIsItem, minText, orderInfo, orderInfos, orderRefText, pendingFrom, sourcesFor, stepTat, tatRuleFor, tatStatusText, termsText } from '../data.js';
 import { PrintSlipButton } from '../components/PrintSlipButton.jsx';
-import { AdvanceTag, AdviceSummary, Badge, adviceMaker, SpecialTag, Empty, Field, Modal, OrderBox, PageHead, biltyOf, biltyPending, fmtDT, materialNames, materialSizes, plannedTotal, rateOfAdvice, rateText, statusText } from '../components/ui.jsx';
+import { AdvanceTag, AdviceSummary, Badge, adviceMaker, baseName, SpecialTag, Empty, Field, Modal, OrderBox, PageHead, biltyOf, biltyPending, fmtDT, materialNames, materialSizes, plannedTotal, rateOfAdvice, rateText, statusText } from '../components/ui.jsx';
 import { ExportButtons } from '../components/DataIO.jsx';
 import ModalFooter from '../components/ModalFooter.jsx';
 import Tabs from '../components/Tabs.jsx';
@@ -148,7 +148,7 @@ export function InventoryPage({ sub }) {
           ) : (
             <table className="tbl mini">
               <thead><tr><th>Product</th><th>Size</th><th>Ordered</th><th>Left to plan</th><th>Rate (₹/MT)</th></tr></thead>
-              <tbody>{peek.items.map((i, n) => <tr key={n}><td>{i.desc}</td><td>{i.size}</td><td>{i.qty}</td><td>{i.left}</td><td>{rateText(i.rate)}</td></tr>)}</tbody>
+              <tbody>{peek.items.map((i, n) => <tr key={n}><td>{baseName(i.desc)}</td><td>{i.size}</td><td>{i.qty}</td><td>{i.left}</td><td>{rateText(i.rate)}</td></tr>)}</tbody>
             </table>
           )}
           {can(sub, 'inventory', 'create') && <div style={{ marginTop: 12 }}><button className="btn primary" onClick={() => { setActing(peek); setPeek(null); }}><Ico name="action" />Action</button></div>}
@@ -462,7 +462,7 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
           </div>
           <table className="tbl mini">
             <thead><tr><th>Item</th>{buy && <th>Size</th>}<th>Ordered</th><th>Left to plan</th></tr></thead>
-            <tbody>{pickedOrder.items.map((i, x) => <tr key={x}><td>{i.desc}</td>{buy && <td>{i.size}</td>}<td>{i.qty}</td><td><b>{i.left}</b></td></tr>)}</tbody>
+            <tbody>{pickedOrder.items.map((i, x) => <tr key={x}><td>{baseName(i.desc)}</td>{buy && <td>{i.size}</td>}<td>{i.qty}</td><td><b>{i.left}</b></td></tr>)}</tbody>
           </table>
         </>
       )}

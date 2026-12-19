@@ -78,7 +78,7 @@ export async function downloadEstimate(a, state) {
   const summary = [
     ['Material Value', money(materialValue)],
     ['Freight / Transport Charges', money(b.freight)],
-    ['Other Adjustments', money(b.other)],
+    ['Insurance', money(b.other)],
     ['Taxable Value', money(b.taxable)],
     [`GST @ ${Number(b.gstPct) || 0}%`, money(b.gstAmt)],
     ['Grand Total', money(b.total)],

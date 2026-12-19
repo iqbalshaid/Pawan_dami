@@ -626,7 +626,7 @@ function SalesOrderView({ o, onClose, approve, hidePay }) {
           <thead><tr><th>Item</th><th>Size</th><th>Unit</th><th>Qty</th><th>Rate (₹/MT)</th></tr></thead>
           <tbody>
             {o.items.map((i, x) => (
-              <tr key={x}><td>{i.desc}</td><td>{i.size}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{i.qty}</td><td>{Number(i.rate) > 0 ? Number(i.rate).toLocaleString('en-IN') : '—'}</td></tr>
+              <tr key={x}><td>{baseName(i.desc)}</td><td>{i.size}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{i.qty}</td><td>{Number(i.rate) > 0 ? Number(i.rate).toLocaleString('en-IN') : '—'}</td></tr>
             ))}
             <tr><td colSpan={3}><b>Total</b></td><td><b>{qtyOf(o)}</b></td><td /></tr>
           </tbody>
@@ -666,7 +666,7 @@ function SalesOrderView({ o, onClose, approve, hidePay }) {
             <thead><tr><th>Advice</th><th>Product</th><th>Size</th><th>Type</th><th>Planned</th></tr></thead>
             <tbody>
               {p.advices.flatMap((a) => a.items.filter((i) => i.desc).map((i, x) => (
-                <tr key={a.id + x}><td>{a.no}</td><td>{i.desc}</td><td>{i.size || '—'}</td><td>{i.grade || '—'}</td><td>{i.planQty || '—'}</td></tr>
+                <tr key={a.id + x}><td>{a.no}</td><td>{baseName(i.desc)}</td><td>{i.size || '—'}</td><td>{i.grade || '—'}</td><td>{i.planQty || '—'}</td></tr>
               )))}
             </tbody>
           </table>
@@ -845,7 +845,7 @@ function PoDetail({ o, verify, onClose, title }) {
       <table className="tbl mini">
         <thead><tr><th>Item</th><th>Unit</th><th>Qty</th><th>Rate (₹/MT)</th></tr></thead>
         <tbody>
-          {o.items.map((i, x) => <tr key={x}><td>{i.desc}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{i.qty}</td><td>{Number(i.rate) > 0 ? Number(i.rate).toLocaleString('en-IN') : '—'}</td></tr>)}
+          {o.items.map((i, x) => <tr key={x}><td>{baseName(i.desc)}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{i.qty}</td><td>{Number(i.rate) > 0 ? Number(i.rate).toLocaleString('en-IN') : '—'}</td></tr>)}
           <tr><td colSpan={2}><b>Total</b></td><td><b>{qtyOf(o)}</b></td><td /></tr>
         </tbody>
       </table>
@@ -958,7 +958,7 @@ function OrderDetail({ o, onClose, verify }) {
       <h4>Items</h4>
       <table className="tbl mini">
         <thead><tr><th>Item</th><th>Unit</th><th>Qty</th><th>Rate (₹/MT)</th></tr></thead>
-        <tbody>{o.items.map((i, x) => <tr key={x}><td>{i.desc}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{i.qty}</td><td>{Number(i.rate) > 0 ? Number(i.rate).toLocaleString('en-IN') : '—'}</td></tr>)}</tbody>
+        <tbody>{o.items.map((i, x) => <tr key={x}><td>{baseName(i.desc)}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{i.qty}</td><td>{Number(i.rate) > 0 ? Number(i.rate).toLocaleString('en-IN') : '—'}</td></tr>)}</tbody>
       </table>
       {verify && <RemarkField o={o} remark={remark} setRemark={setRemark} />}
     </Modal>
@@ -1060,7 +1060,7 @@ function CreatePoQueue() {
           <PartyCard name={partyOf(sel)} type={vtype} style={{ marginBottom: 10 }} />
           <table className="tbl mini">
             <thead><tr><th>Item</th><th>Unit</th><th>Qty</th></tr></thead>
-            <tbody>{sel.items.map((i, x) => <tr key={x}><td>{i.desc}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{i.qty}</td></tr>)}</tbody>
+            <tbody>{sel.items.map((i, x) => <tr key={x}><td>{baseName(i.desc)}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{i.qty}</td></tr>)}</tbody>
           </table>
         </Modal>
       )}
@@ -1248,7 +1248,7 @@ function PoForm({ o, onClose, onSave, onPreview }) {
           <tbody>
             {f.items.map((i, x) => (
               <tr key={x}>
-                <td>{x + 1}</td><td><b>{i.desc}</b></td>
+                <td>{x + 1}</td><td><b>{baseName(i.desc)}</b></td>
                 <td><input type="number" min="0" style={{ width: 90 }} value={i.qty} onChange={(e) => setItem(x, 'qty', e.target.value)} /></td>
                 <td>{i.uom || unitOf(state.items, i) || '—'}</td>
                 <td><input type="number" min="0" style={{ width: 110 }} value={i.rate} onChange={(e) => setItem(x, 'rate', e.target.value)} /></td>
@@ -1653,7 +1653,7 @@ function IndentView({ o, act, onClose }) {
       <h4>Items</h4>
       <table className="tbl mini">
         <thead><tr><th>Item</th><th>Size</th><th>Unit</th><th>Qty</th><th>Factory Stock</th></tr></thead>
-        <tbody>{o.items.map((i, x) => <tr key={x}><td>{i.desc}</td><td>{i.size}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{i.qty}{i.indentQty != null && <span className="muted"> (indent {i.indentQty})</span>}</td><td>{i.factoryStock ?? '—'}</td></tr>)}</tbody>
+        <tbody>{o.items.map((i, x) => <tr key={x}><td>{baseName(i.desc)}</td><td>{i.size}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{i.qty}{i.indentQty != null && <span className="muted"> (indent {i.indentQty})</span>}</td><td>{i.factoryStock ?? '—'}</td></tr>)}</tbody>
       </table>
 
       {o.approval && (

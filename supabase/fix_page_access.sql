@@ -319,3 +319,17 @@ AS $function$
       || case when d ? 'po' then jsonb_build_object('po', (d -> 'po') - 'rate') else '{}'::jsonb end
     else d end
 $function$;
+
+
+-- ── Master → Size Difference: users with that menu may save it (it lives in the app settings, like TAT / Company Shifts) ──
+CREATE OR REPLACE FUNCTION public.set_settings(p_value jsonb)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+begin
+  if not (public.has_menu('tat') or public.has_menu('sizeDiff')) then raise exception 'No permission to change settings'; end if;
+  insert into public.app_settings (key, value) values ('settings', p_value)
+  on conflict (key) do update set value = excluded.value, updated_at = now();
+end $function$;

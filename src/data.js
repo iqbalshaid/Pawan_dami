@@ -53,10 +53,19 @@ export const MENU_PAGES = [
   { key: 'billFormat', label: 'Bill Format', group: 'Master', path: '/master/bill-format', icon: 'pdf' },
   { key: 'uom', label: 'UOM', group: 'Master', path: '/master/uom', icon: 'uom' },
   { key: 'departments', label: 'Departments', group: 'Master', path: '/master/departments', icon: 'departments' },
+  { key: 'sizeDiff', label: 'Size Difference', group: 'Master', path: '/master/size-diff', icon: 'tat' },
   { key: 'shifts', label: 'Company Shifts', group: 'Master', path: '/master/shifts', icon: 'shifts' },
   { key: 'tat', label: 'TAT Settings', group: 'Master', path: '/master/tat', icon: 'tat' },
   { key: 'aiScan', label: 'AI Photo Scan', group: 'Master', path: '/master/ai-scan', icon: 'products' },
 ];
+/** Master → Size Difference: the ₹/MT difference of a size (e.g. 60X40X2.80), matched ignoring spaces, case and x / × / *. */
+export const sizeKeyOf = (s) => String(s || '').toUpperCase().replace(/[×*]/g, 'X').replace(/[^A-Z0-9.X]/g, '');
+// type 'Old' / 'New' = the rate sheet before / after the latest change; null when the size is not in the master
+export const sizeDiffOf = (settings, size, type = 'Old') => {
+  const k = sizeKeyOf(size);
+  const row = k ? (settings?.sizeDiff || []).find((r) => sizeKeyOf(r.size) === k) : null;
+  return row ? Number(type === 'New' ? row.new : row.old) || 0 : null;
+};
 /** Is sidebar page `key` open to user `u`? */
 export const menuAllowed = (u, key) => {
   if (isAdminUser(u)) return true;

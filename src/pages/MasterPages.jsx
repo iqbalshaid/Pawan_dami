@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import Ico from '../components/Icon.jsx';
 import { useStore } from '../store.jsx';
-import { PARTY_LABEL, blankUom, blankVendor, impactOf, vendorErrors } from '../data.js';
+import { PARTY_LABEL, sizeKeyOf, blankUom, blankVendor, impactOf, vendorErrors } from '../data.js';
 import { Field, Modal, PageHead } from '../components/ui.jsx';
 import { STATES, DISTRICTS } from '../lib/indiaDistricts.js';
 import DataTable, { actionsColumn, SeeMoreCell } from '../components/DataTable.jsx';
@@ -18,6 +18,7 @@ import Select from '../components/Select.jsx';
 import { DESIGN_DEFAULT, SAMPLE_PO, poHtml, poPdfBlob } from '../lib/poPdf.js';
 import { SAMPLE_INVOICE, invoiceHtml } from '../lib/invoicePdf.js';
 import { aiInvoiceTemplate, aiPoTemplate } from '../lib/aiScan.js';
+import { OLD_RATES, OLD_DATES, groupOfSize, inchOf } from '../lib/sizeDiffHistory.js';
 import TermsEditor, { cleanTerms } from '../components/TermsEditor.jsx';
 
 const dash = (v) => v || '—';
@@ -427,6 +428,129 @@ export function ShiftsPage() {
       </div>
       {edit && <ShiftModal shift={edit === 'new' ? null : list.find((s) => s.id === edit)} list={list} onClose={() => setEdit(null)} onSave={save} />}
     </>
+  );
+}
+
+/* ═══════════ Size Difference: size → ₹/MT difference, auto-filled on the invoice (kept in the app settings) ═══════════ */
+// the date each rate came into force (a row keeps its own once edited)
+const OLD_DATE = '2026-04-01';
+const NEW_DATE = '2026-12-10';
+const dmy = (d) => (d ? d.split('-').reverse().join('-') : '—');
+
+const sizeKeyOfRaw = (s) => String(s).toUpperCase().replace(/[×*]/g, 'X').replace(/\s/g, '');
+
+export function SizeDiffPage() {
+  const { state, saveSettings } = useStore();
+  const [edit, setEdit] = useState(null);
+  const all = state.settings?.sizeDiff || [];
+  const [q, setQ] = useState('');
+  const [grp, setGrp] = useState('');
+  const groupOf = (r) => groupOfSize(r.size);   // 48ODX1.40 → 48OD, 60X40X2.80 → 60X40
+  const groups = [...new Set(all.map(groupOf))];
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const inRange = (d) => (!from || d >= from) && (!to || d <= to);
+  const oldOn = (r) => r.oldDate || OLD_DATE;
+  const newOn = (r) => r.newDate || NEW_DATE;
+  // every rate of a size by date: the 2023 sheet rates, the saved history, then Old and New
+  const timeline = (r) => {
+    const m = {};
+    const legacy = OLD_RATES[sizeKeyOfRaw(r.size)];
+    if (legacy) OLD_DATES.forEach((d, i) => { if (legacy[i] != null) m[d] = legacy[i]; });
+    (r.hist || []).forEach((x) => { m[x.date] = x.rate; });
+    if (r.old != null) m[oldOn(r)] = Number(r.old) || 0;
+    if (r.new != null) m[newOn(r)] = Number(r.new) || 0;
+    return m;
+  };
+  const dates = [...new Set(all.flatMap((r) => Object.keys(timeline(r))))].sort().reverse().filter(inRange);
+  const slash = (d) => d.split('-').reverse().join('/');
+  // with a date filter only the rates that came into force inside that period are listed
+  const list = all.filter((r) => (!grp || groupOf(r) === grp) && sizeKeyOf(r.size).includes(sizeKeyOf(q)) && ((!from && !to) || Object.keys(timeline(r)).some(inRange)));
+  const [showHist, setShowHist] = useState(null);
+  const [sheet, setSheet] = useState(false);
+  // Changing the New rate moves the current New rate to Old (with its date) and the rate before that into the history;
+  // the new rate starts today.
+  const save = (data, old) => {
+    let next = data;
+    if (old && Number(data.new) !== Number(old.new || 0) && Number(data.old) === Number(old.old || 0)) {
+      const t = new Date(); const today = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+      next = { ...data, old: Number(old.new) || 0, oldDate: newOn(old), newDate: today, hist: [...(old.hist || []), { date: oldOn(old), rate: Number(old.old) || 0 }] };
+    }
+    saveSettings({ sizeDiff: old ? all.map((r) => (r.id === old.id ? { ...r, ...next } : r)) : [...all, { id: `sd${Date.now()}`, ...next }] });
+  };
+  const remove = (r) => { if (confirm(`Delete the difference of ${r.size}?`)) saveSettings({ sizeDiff: all.filter((x) => x.id !== r.id) }); };
+  return (
+    <>
+      <PageHead
+        title="Master · Size Difference" sub="Difference (₹/MT) of each size – Old and New rate sheet. Invoice & Document Verification fills it from the item's size and the chosen Diff. Type; the user can still change it there."
+        right={<><button className={`btn${sheet ? ' primary' : ''}`} onClick={() => setSheet((v) => !v)}>{sheet ? 'Back to list' : 'Rate Sheet'}</button><button className="btn primary" onClick={() => setEdit('new')}><Ico name="add" />Add Size</button></>}
+      />
+      <div className="card">
+        <div className="toolbar" style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+          <input style={{ maxWidth: 260 }} placeholder="Search size…" value={q} onChange={(e) => setQ(e.target.value)} />
+          <Select style={{ maxWidth: 200 }} value={grp} onChange={(e) => setGrp(e.target.value)}>
+            <option value="">All sizes</option>
+            {groups.map((g) => <option key={g} value={g}>{g}</option>)}
+          </Select>
+          <label className="muted" style={{ alignSelf: 'center' }}>From</label>
+          <input type="date" style={{ maxWidth: 160 }} value={from} onChange={(e) => setFrom(e.target.value)} />
+          <label className="muted" style={{ alignSelf: 'center' }}>To</label>
+          <input type="date" style={{ maxWidth: 160 }} value={to} onChange={(e) => setTo(e.target.value)} />
+          {(from || to) && <button className="btn" onClick={() => { setFrom(''); setTo(''); }}>Clear dates</button>}
+          <span className="muted" style={{ alignSelf: 'center' }}>{list.length} of {all.length}</span>
+        </div>
+        <DataTable
+          rows={list} empty="No sizes found."
+          columns={sheet ? [
+            ['S.No.', (r) => all.indexOf(r) + 1],
+            ['Inch', (r) => <b>{inchOf(r.size)}</b>],
+            ['Size', (r) => <b>{r.size}</b>],
+            ...dates.map((d) => [<span key={d}>{slash(d)}<div className="muted">Rate Diff.</div></span>, (r) => { const v = timeline(r)[d]; return v == null ? <span className="muted">—</span> : Number(v).toLocaleString('en-IN'); }]),
+            actionsColumn((r) => setEdit(r.id), remove),
+          ] : [
+            ['Size', (r) => <button type="button" title="Rate history" onClick={() => setShowHist(r.id)} style={{ background: 'none', border: 0, padding: 0, font: 'inherit', fontWeight: 700, cursor: 'pointer', color: 'inherit', textDecoration: 'underline dotted' }}>{r.size}</button>],
+            ['Old (₹/MT)', (r) => ((from || to) && !inRange(oldOn(r)) ? <span className="muted">—</span> : <>{Number(r.old || 0).toLocaleString('en-IN')}<div className="muted">from {dmy(oldOn(r))}</div></>)],
+            ['New (₹/MT)', (r) => ((from || to) && !inRange(newOn(r)) ? <span className="muted">—</span> : <>{Number(r.new || 0).toLocaleString('en-IN')}<div className="muted">from {dmy(newOn(r))}</div></>)],
+            actionsColumn((r) => setEdit(r.id), remove),
+          ]}
+        />
+      </div>
+      {showHist && (() => {
+        const r = all.find((x) => x.id === showHist);
+        if (!r) return null;
+        const tl = timeline(r);
+        const rows = Object.keys(tl).sort().reverse().map((date) => ({ date, rate: tl[date] }));
+        return (
+          <Modal title={`Rate history – ${r.size}`} onClose={() => setShowHist(null)}>
+            <table className="tbl mini">
+              <thead><tr><th>From date</th><th>To</th><th>Difference (₹/MT)</th></tr></thead>
+              <tbody>{rows.map((x, i) => <tr key={i}><td><b>{dmy(x.date)}</b></td><td>{i === 0 ? <span className="muted">now</span> : dmy(rows[i - 1].date)}</td><td>{Number(x.rate || 0).toLocaleString('en-IN')}{i === 0 && <span className="badge green" style={{ marginLeft: 8 }}>Current</span>}</td></tr>)}</tbody>
+            </table>
+          </Modal>
+        );
+      })()}
+      {edit && <SizeDiffModal row={edit === 'new' ? null : all.find((r) => r.id === edit)} list={all} onClose={() => setEdit(null)} onSave={save} />}
+    </>
+  );
+}
+
+export function SizeDiffModal({ row, list, onClose, onSave }) {
+  const [f, setF] = useState({ size: row?.size || '', old: row?.old != null ? String(row.old) : '', new: row?.new != null ? String(row.new) : '', oldDate: row?.oldDate || OLD_DATE, newDate: row?.newDate || NEW_DATE });
+  const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
+  const dup = list.some((r) => r.id !== row?.id && sizeKeyOf(r.size) === sizeKeyOf(f.size));
+  const { input } = formFields(f, set, { size: dup ? 'Already exists' : '' });
+  const save = () => { onSave({ size: f.size.trim(), old: Number(f.old) || 0, new: Number(f.new) || 0, oldDate: f.oldDate, newDate: f.newDate }, row); onClose(); };
+  return (
+    <Modal title={row ? `Edit Size – ${row.size}` : 'Add Size'} onClose={onClose}
+      footer={<ModalFooter onClose={onClose} onSave={save} disabled={!f.size.trim() || (f.old === '' && f.new === '') || dup} />}>
+      <div className="form-grid">
+        {input('Size *', 'size', { autoFocus: true, placeholder: '60X40X2.80' }, 2)}
+        {input('Old Difference (₹/MT)', 'old', { type: 'number', step: '0.01' })}
+        {input('Old applies from', 'oldDate', { type: 'date' })}
+        {input('New Difference (₹/MT)', 'new', { type: 'number', step: '0.01' })}
+        {input('New applies from', 'newDate', { type: 'date' })}
+      </div>
+    </Modal>
   );
 }
 

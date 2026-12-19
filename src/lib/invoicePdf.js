@@ -89,7 +89,7 @@ export async function invoiceData(a, state) {
     const product = plainProduct(line.desc) || 'Goods';
     const size = lineSize(line);
     return {
-      sn: index + 1, product, size: showSize ? size : '', description: itemText(line, showSize), hsn,
+      sn: index + 1, product, diff_type: raw.diffType || '', size: showSize ? size : '', description: itemText(line, showSize), hsn,
       qty: qty.toFixed(3), unit: line.uom || unit, rate: money(rate), amount: money(amount),
     };
   });
@@ -225,19 +225,23 @@ export async function downloadInvoice(a, state) {
     charge('Additional Charges', b.extra);
   }
   charge('Freight / Transport Charges', b.freight);
-  charge('Other Adjustments', b.other);
+  charge('Insurance', b.other);
   const gst = Number(b.gstPct) || 0;
   const half = Math.round((Number(b.gstAmt) || 0) * 50) / 100; // CGST = SGST = half of the GST
   if (igst) charge('Output IGST', b.gstAmt, gst);
   else { charge('Output CGST', half, gst / 2); charge('Output SGST', Number(b.gstAmt) - half, gst / 2); }
   rows.push([{ content: '', styles: { minCellHeight: 70 } }, '', '', '', '', '', '']);
   rows.push(['', { content: 'Total', styles: { halign: 'right', fontStyle: 'bold' } }, '', { content: `${qty.toFixed(3)} ${unit}`, styles: { halign: 'right', fontStyle: 'bold' } }, '', '', { content: `Rs. ${money(b.total)}`, styles: { halign: 'right', fontStyle: 'bold' } }]);
+  // Diff. Type (Old / New) of each item, chosen in the billing form – an extra column after the description
+  const showDT = itemWiseRate && lineRows.length > 0 && (b.lines || []).some((l) => l.diffType);
+  if (showDT) rows.forEach((r, i) => r.splice(2, 0, i < lineRows.length ? { content: b.lines[i].diffType || 'Old', styles: { halign: 'center' } } : ''));
+  const dt = showDT ? 1 : 0;
   autoTable(doc, {
     ...grid, startY: doc.lastAutoTable.finalY,
-    head: [['Sl\nNo.', 'Description of Goods', 'HSN/SAC', 'Quantity', itemWiseRate ? 'Final Rate' : 'Rate', 'per', 'Amount']],
+    head: [['Sl\nNo.', 'Description of Goods', ...(showDT ? ['Diff.\nType'] : []), 'HSN/SAC', 'Quantity', itemWiseRate ? 'Final Rate' : 'Rate', 'per', 'Amount']],
     headStyles: { fillColor: [255, 255, 255], textColor: 20, fontStyle: 'normal', halign: 'center' },
     body: rows,
-    columnStyles: { 0: { cellWidth: 28 }, 2: { cellWidth: 56 }, 3: { cellWidth: 82 }, 4: { cellWidth: 56 }, 5: { cellWidth: 32, halign: 'center' }, 6: { cellWidth: 78 } },
+    columnStyles: { 0: { cellWidth: 28 }, ...(showDT ? { 2: { cellWidth: 36 } } : {}), [2 + dt]: { cellWidth: 56 }, [3 + dt]: { cellWidth: 82 }, [4 + dt]: { cellWidth: 56 }, [5 + dt]: { cellWidth: 32, halign: 'center' }, [6 + dt]: { cellWidth: 78 } },
     didParseCell: (d) => { if (d.section === 'body' && d.row.index < rows.length - 1 && d.row.index > 0) d.cell.styles.lineWidth = { left: 0.5, right: 0.5, top: 0, bottom: 0 }; },
   });
 
