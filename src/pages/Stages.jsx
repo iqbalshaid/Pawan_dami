@@ -284,7 +284,7 @@ function GateInHistory({ a }) {
 const blankArrival = { orderRef: '', party: '', transporter: '', vehicle: '', driver: '', mobile: '', biltyNo: '', biltyPhoto: '', billNo: '', billPhoto: '', billAmount: '' };
 
 function ArrivalForm({ sub, advice, onClose }) {
-  const { state, createAdvice, updateAdvice, user } = useStore();
+  const { state, createAdvice, updateAdvice, requestVendor, user } = useStore();
   const buy = sub === 'purchase';
   const blankBillItem = () => ({ desc: buy ? 'MS Strips' : '', size: '', qty: '', rate: '' });
   const arr0 = advice?.arrival; // edit: the arrival as recorded (possible until the Loading / Unloading Advice is made)
@@ -378,6 +378,7 @@ function ArrivalForm({ sub, advice, onClose }) {
         ...(buy ? { items: advItems, rate: advItems[0]?.rate || '', billAmount: Number(f.billAmount) > 0 ? Number(f.billAmount) : 0 } : {}),
         arrival: { ...arr0, biltyNo: f.biltyNo.trim().toUpperCase(), biltyPhoto: manualBilty ? '' : f.biltyPhoto, billNo: f.billNo.trim(), billPhoto: manualBill ? '' : f.billPhoto, editedAt: nowISO(), editedBy: user.name },
       });
+      requestVendor('Transport', f.transporter);
       onClose();
       return;
     }
@@ -390,6 +391,7 @@ function ArrivalForm({ sub, advice, onClose }) {
       payTerms: [...new Set(partyOrders.map((x) => (buy ? (x.advance ? x.payText || 'Advance Payment' : '') : x.payText)).filter(Boolean))].join(' / '), special: partyOrders.some((x) => x.special), specialRemark: partyOrders.find((x) => x.special)?.specialRemark || '',
       arrival: { time: nowISO(), by: user.name, biltyNo: f.biltyNo.trim().toUpperCase(), biltyPhoto: manualBilty ? '' : f.biltyPhoto, billNo: f.billNo.trim(), billPhoto: manualBill ? '' : f.billPhoto },
     });
+    requestVendor('Transport', f.transporter);
     onClose();
   };
   return (

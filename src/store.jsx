@@ -15,7 +15,9 @@ import { supabase } from './lib/supabase.js';
  */
 
 export const COLLECTIONS = ['advices', 'orders', 'items', 'uoms', 'vendors', 'paymentTerms', 'groupHeads', 'departments'];
-const PAGE_KEYS = [...COLLECTIONS, 'stockAdvices', 'userDir'];
+// `vendorRequests` is not a normal master collection: a typed, unknown party is
+// kept as a small pending request until the owner accepts or dismisses it.
+const PAGE_KEYS = [...COLLECTIONS, 'vendorRequests', 'stockAdvices', 'userDir'];
 // Badge numbers the database does not give, worked out from a page's own data (no extra request when that page is open).
 const extraFrom = (page, data, prev = {}) => {
   const out = { purchase: { ...(prev?.purchase || {}) }, sales: { ...(prev?.sales || {}) } };
@@ -139,7 +141,13 @@ export function StoreProvider({ children }) {
     const n = pageReq.current.n + 1;
     pageReq.current = { key, page: pageName, sub, n };
     if (!quiet) setPage({ key, ready: false });
+    // Pending vendor names are deliberately a separate owner-only call.  This
+    // keeps them out of every normal Sales / Purchase page response.
+    const vendorRequestLoad = pageName === 'dashboard'
+      ? supabase.rpc('pending_vendor_requests')
+      : null;
     let { data, error } = await supabase.rpc('page_data', { p_page: pageName, p_sub: sub });
+    const vendorRequestResult = vendorRequestLoad ? await vendorRequestLoad : null;
     const legacy = legacyPage(pageName, sub);
     if (legacy && (error || !data?.pageV2) && pageReq.current.n === n) {
       // database not updated yet: ask for the old page; keep the first answer if only that one worked
@@ -150,6 +158,7 @@ export function StoreProvider({ children }) {
     if (error) setSyncError(`Could not load this page: ${error.message}`);
     else {
       const pageData = cleanPageSizes(data.advices ? { ...data, advices: data.advices.map(normalizeAdvice) } : data);
+      if (pageName === 'dashboard') pageData.vendorRequests = vendorRequestResult?.error ? [] : (vendorRequestResult?.data || []);
       setState((s) => ({
         ...s, ...EMPTY_PAGE(),
         ...Object.fromEntries(PAGE_KEYS.filter((k) => pageData[k] !== undefined).map((k) => [k, pageData[k]])),
@@ -358,6 +367,19 @@ export function StoreProvider({ children }) {
       },
       updateOrder: (id, patch) => merge('orders', id, patch),
       updateAdvice: (id, patch) => merge('advices', id, patch),
+      /** Queue an unknown Sales / Purchase / Transport name for the owner. The
+       * current document is still saved, so work never stops for a new party. */
+      requestVendor: async (type, name) => {
+        const clean = String(name || '').trim();
+        if (!clean || (state.vendors || []).some((v) => v.type === type && String(v.name || '').trim().toLowerCase() === clean.toLowerCase())) return null;
+        return write(supabase.rpc('create_vendor_request', { p_type: type, p_name: clean }));
+      },
+      /** Owner dashboard: add the requested name to Master → Vendors, or dismiss it. */
+      reviewVendorRequest: async (id, approve) => {
+        const res = await write(supabase.rpc('review_vendor_request', { p_id: id, p_approve: approve }));
+        if (res) setState((s) => ({ ...s, vendorRequests: (s.vendorRequests || []).filter((r) => r.id !== id) }));
+        return res;
+      },
       // Masters (key = 'items' | 'uoms' | 'vendors' | 'paymentTerms' | 'groupHeads' | 'departments').
       addRows: async (key, rows) => {
         for (const r of rows) await insert(key, { ...r, id: newId(key.slice(0, 2)) });

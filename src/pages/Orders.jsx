@@ -679,7 +679,7 @@ function SalesOrderView({ o, onClose, approve, hidePay }) {
 
 /** `order` given = edit that order (allowed while pending / rejected; saving sends it back for approval). */
 function SalesOrderForm({ onClose, order }) {
-  const { createOrder, updateOrder, user, state } = useStore();
+  const { createOrder, updateOrder, requestVendor, user, state } = useStore();
   // a new line starts with MS PIPE (when it is in Master → Products); the size and type are chosen later, on the Loading Advice
   const msPipe = (state.items || []).find((x) => x.active && x.use === 'sales' && String(x.name).toLowerCase().split(' ').join('') === 'mspipe');
   const newLine = () => ({ ...orderLine, desc: msPipe?.name || '' });
@@ -716,6 +716,7 @@ function SalesOrderForm({ onClose, order }) {
     };
     if (order) updateOrder(order.id, { ...data, editedBy: user.name, editedAt: new Date().toISOString() });
     else createOrder('sales', { ...data, by: user.name, status: 'approved', verified: null }); // no approval step – the owner verifies it afterwards
+    requestVendor('Sales', data.party);
     onClose();
   };
   const I = (label, value, onChange, props = {}, span = 1) => (
@@ -872,7 +873,7 @@ function PoDetail({ o, verify, onClose, title }) {
 }
 
 function PurchaseOrderForm({ onClose }) {
-  const { state, createOrder, user } = useStore();
+  const { state, createOrder, requestVendor, user } = useStore();
   const [f, setF] = useState({ date: today(), vendor: '', freightTerms: 'for', advance: false, advanceAmt: '', items: [{ ...emptyLine, uom: 'MT' }] });
   const valid = f.date && f.vendor.trim() && f.items.every((i) => i.desc && Number(i.qty) > 0 && Number(i.rate) > 0) && (!f.advance || Number(f.advanceAmt) > 0);
   const save = () => {
@@ -882,6 +883,7 @@ function PurchaseOrderForm({ onClose }) {
       vendor: f.vendor.trim(), freightTerms: f.freightTerms,
       payTerms: f.advance ? 'advance' : '', advanceAmt: f.advance ? Number(f.advanceAmt) || 0 : '', paymentTerms: f.advance ? payTermsText({ payTerms: 'advance', advanceAmt: f.advanceAmt }) : '',
     });
+    requestVendor('Purchase', f.vendor);
     onClose();
   };
   return (
@@ -1090,7 +1092,7 @@ const Sec = ({ icon, title, sub: s, right, children }) => (
  * onSave(patch) – patch = { items, po } plus the order fields it changes.
  */
 function PoForm({ o, onClose, onSave, onPreview }) {
-  const { state, user } = useStore();
+  const { state, requestVendor, user } = useStore();
   const who = 'Supplier';
   const vtype = 'Purchase';
   const vendors = (state.vendors || []).filter((v) => v.type === vtype);
@@ -1201,7 +1203,7 @@ function PoForm({ o, onClose, onSave, onPreview }) {
         <button className="btn" onClick={() => setF(init())} title="Fill everything again from the order"><Ico name="sync" />Reset</button>
         <span style={{ flex: 1 }} />
         <button className="btn" disabled={!valid} onClick={() => onPreview({ ...o, ...patch() })}><Ico name="print" />Preview</button>
-        <button className="btn primary" disabled={!valid} onClick={() => { onSave(patch()); onClose(); }}><Ico name="action" />Save PO</button>
+        <button className="btn primary" disabled={!valid} onClick={() => { const next = patch(); onSave(next); requestVendor('Purchase', next.po.supplier); onClose(); }}><Ico name="action" />Save PO</button>
       </>}>
       {o.po?.sentAt && (
         <div className="alert info">This PO was already created on {fmtDT(o.po.sentAt)}. Saving changes the PO <b>and the order</b>.</div>
@@ -1467,7 +1469,7 @@ const VENDOR_TYPES_PO = ['Regular', 'Three Party'];
  * so this indent carries just the decided items (and its approved qty is what the PO is made for).
  */
 function IndentReview({ o, onClose }) {
-  const { state, updateOrder, createOrders, user } = useStore();
+  const { state, updateOrder, createOrders, requestVendor, user } = useStore();
   const products = (state.items || []).filter((x) => x.use === 'purchase');
   const [rows, setRows] = useState(() => o.items.map((i) => ({ on: true, approvedQty: String(i.qty ?? '') })));
   const [decision, setDecision] = useState('approve');
@@ -1495,6 +1497,7 @@ function IndentReview({ o, onClose }) {
       status, items: decided,
       approval: { by: user.name, time: nowISO(), remark: remark.trim(), ...(approve ? { vendor: vendor.trim(), vendorType } : {}) },
     });
+    if (approve) requestVendor('Purchase', vendor);
     // unticked items stay Pending as their own indent
     if (left.length) {
       const { id, no, approval, ...rest } = o;
@@ -1616,7 +1619,7 @@ function PoTracking({ o }) {
 
 /** `act` = 'indentapproval' (approve / reject) | 'po' (create PO) | null (read-only). */
 function IndentView({ o, act, onClose }) {
-  const { state, updateOrder, user } = useStore();
+  const { state, updateOrder, requestVendor, user } = useStore();
   const approving = act === 'indentapproval' && o.status === 'pending';
   const makingPo = act === 'po' && o.status === 'approved';
   const [remark, setRemark] = useState('');
@@ -1626,9 +1629,10 @@ function IndentView({ o, act, onClose }) {
   const decide = () => {
     const status = decision === 'approve' ? 'approved' : 'rejected';
     updateOrder(o.id, { status, approval: { by: user.name, time: nowISO(), remark, ...(status === 'approved' ? { vendor } : {}) } });
+    if (status === 'approved') requestVendor('Purchase', vendor);
     onClose();
   };
-  const savePo = () => { updateOrder(o.id, { status: 'po', po: { ...po, rate: Number(po.rate) || 0, by: user.name, time: nowISO() } }); onClose(); };
+  const savePo = () => { updateOrder(o.id, { status: 'po', po: { ...po, rate: Number(po.rate) || 0, by: user.name, time: nowISO() } }); requestVendor('Purchase', po.supplier); onClose(); };
   // PO opens with the vendor chosen at approval
   React.useEffect(() => { if (makingPo && o.approval?.vendor) setPo((p) => (p.supplier ? p : { ...p, supplier: o.approval.vendor })); }, [makingPo, o.approval?.vendor]);
   const VendorCard = ({ name }) => <PartyCard name={name} type="Purchase" style={{ marginBottom: 10 }} />;

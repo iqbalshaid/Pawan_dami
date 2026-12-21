@@ -2,10 +2,12 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useStore } from '../store.jsx';
 import { isAdminUser } from '../components/auth.js';
+import Ico from '../components/Icon.jsx';
 import { inr } from '../components/format.js';
 import { STAGES, SUBSYSTEMS, actOf, linesFor, minText, moduleAt, orderStatus, refsOf, slugOf, stageLabel, stagesFor, stepTat } from '../data.js';
 import { AdviceSummary, Empty, Modal, baseName, fmtDT, loadedTotal, plannedTotal } from '../components/ui.jsx';
 import Select from '../components/Select.jsx';
+import { usePaged } from '../components/Pager.jsx';
 
 const INSIDE = ['GATED_IN', 'TARE_DONE', 'LOADED', 'ADJUSTMENT', 'FINAL_DONE', 'BILLED', 'DOC_OK', 'GATEPASS', 'CLEARED'];
 const COLORS = { wait: '#94a3b8', inside: '#f59e0b', done: '#16a34a' };
@@ -130,8 +132,29 @@ function Pipeline({ sub, list, can, canSee }) {
   );
 }
 
+/** The dashboard popup can contain many historical differences. Keep its
+ * table compact and paged, while clicking a row still opens that truck. */
+function DifferenceTable({ rows, onOpen }) {
+  const { shown, pager } = usePaged(rows);
+  return (
+    <>
+      <div className="tbl-scroll"><table className="tbl">
+        <thead><tr><th>Truck</th><th>Party</th><th>Difference</th></tr></thead>
+        <tbody>{shown.map((a) => (
+          <tr key={a.id} style={{ cursor: 'pointer' }} onClick={() => onOpen(a)}>
+            <td><span className="truck sm">{a.transport?.vehicle}</span></td>
+            <td>{a.party || '—'}</td>
+            <td><span className={`badge ${a.final.extra.less ? 'amber' : 'red'}`}>{a.final.extra.less ? '−' : '+'}{num(a.final.extra.kg)} kg</span></td>
+          </tr>
+        ))}</tbody>
+      </table></div>
+      {pager}
+    </>
+  );
+}
+
 export default function Dashboard() {
-  const { state, user, can } = useStore();
+  const { state, user, can, reviewVendorRequest } = useStore();
   const [period, setPeriod] = useState('live');
   const [cFrom, setCFrom] = useState('');
   const [cTo, setCTo] = useState('');
@@ -139,6 +162,7 @@ export default function Dashboard() {
   const [matTab, setMatTab] = useState('sales');
   const [viewId, setViewId] = useState(null); // truck opened from a list
   const [detail, setDetail] = useState(null); // { title, body }
+  const [reviewingVendorId, setReviewingVendorId] = useState('');
 
   // The dashboard only shows what this user has access to: a truck is visible if they can open the page that handles it
   // at its current stage (released trucks → Gate-Out page), or they can see that subsystem's Advice list.
@@ -285,10 +309,7 @@ export default function Dashboard() {
     truckCol, partyCol, ['Waiting at', ({ a }) => (a.arrival && !a.adviceDone ? 'Advice' : stageLabel(a.stage, a.type))],
     ['Late by', ({ t }) => <span className="badge red">{t.lateMin ? minText(t.lateMin) : 'Late'}</span>],
   ]);
-  const diffBody = () => truckTable(diffs.map((a) => ({ a })), [
-    truckCol, partyCol, ['Difference', ({ a }) => <span className={`badge ${a.final.extra.less ? 'amber' : 'red'}`}>{a.final.extra.less ? '−' : '+'}{num(a.final.extra.kg)} kg</span>],
-    ['Reason', ({ a }) => a.final.extra.remark || '—'],
-  ]);
+  const diffBody = () => <DifferenceTable rows={diffs} onOpen={(a) => { setDetail(null); setViewId(a.id); }} />;
   const listBody = (list) => truckTable(list.map((a) => ({ a })), [truckCol, partyCol, ['Arrived', ({ a }) => (a.arrival ? fmtDT(a.arrival.time) : '—')]]);
   const attention = [
     { label: 'Trucks late (TAT)', n: late.length, bad: true, open: () => setDetail({ title: 'Late trucks (TAT)', body: lateBody() }) },
@@ -343,6 +364,11 @@ export default function Dashboard() {
   const maxMat = Math.max(1, ...topMat.map((x) => x.qty));
 
   const viewing = viewId && state.advices.find((a) => a.id === viewId);
+  const vendorRequests = isAdminUser(user) ? (state.vendorRequests || []) : [];
+  const reviewVendor = async (r, approve) => {
+    setReviewingVendorId(r.id);
+    try { await reviewVendorRequest(r.id, approve); } finally { setReviewingVendorId(''); }
+  };
   const hour = new Date().getHours();
   const greet = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
 
@@ -511,6 +537,27 @@ export default function Dashboard() {
           <div className="card dx-card dx-span2"><div className="card-title"><h3>Payments</h3></div><Empty text={isAdminUser(user) ? 'Run supabase/fix_page_access.sql once in the Supabase SQL Editor to see payments here.' : 'Visible to the owner (Admin) only.'} /></div>
         )}
         </div>
+
+      {isAdminUser(user) && (
+        <div className="card dx-card">
+          <div className="card-title"><h3>New vendor requests</h3><span className="muted">Sales, Purchase and Transport names typed during work</span></div>
+          {vendorRequests.length === 0 ? <Empty text="No new vendor requests." /> : (
+            <div className="tbl-scroll"><table className="tbl mini">
+              <thead><tr><th>Type</th><th>Vendor name</th><th>Requested by</th><th>Requested</th><th>Action</th></tr></thead>
+              <tbody>{vendorRequests.map((r) => (
+                <tr key={r.id}>
+                  <td><span className={`badge ${r.type === 'Sales' ? 'blue' : r.type === 'Purchase' ? 'amber' : 'gray'}`}>{r.type}</span></td>
+                  <td><b>{r.name}</b></td><td>{r.by || '—'}</td><td>{r.time ? fmtDT(r.time) : '—'}</td>
+                  <td className="acts">
+                    <button className="btn sm primary" title={`Add ${r.name} to Master → Vendors`} disabled={reviewingVendorId === r.id} onClick={() => reviewVendor(r, true)}><Ico name="add" />Add</button>{' '}
+                    <button className="btn sm danger" title="Dismiss this vendor request" disabled={reviewingVendorId === r.id} onClick={() => reviewVendor(r, false)}><Ico name="reject" />Dismiss</button>
+                  </td>
+                </tr>
+              ))}</tbody>
+            </table></div>
+          )}
+        </div>
+      )}
 
       {/* row 5: pipelines */}
       <div className="dx-pipes">
