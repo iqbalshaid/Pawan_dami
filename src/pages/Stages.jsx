@@ -1407,9 +1407,16 @@ function BillingForm({ a, sub, done, edit, mode = 'invoice' }) {
   const taxable = basic + freightAmt + n('other');
   const gstAmt = (taxable * n('gstPct')) / 100;
   const total = taxable + gstAmt;
+  const previousPayments = paymentsOf(a.salesPay);
+  const receivedEarlier = sumPaid(previousPayments);
+  const paymentDue = Math.max(0, Math.round((total - receivedEarlier) * 100) / 100);
+  const [payment, setPayment] = useState({ choice: 'unpaid', amount: '', date: new Date().toISOString().slice(0, 10), mode: PAY_MODES[0], ref: '', remark: '' });
+  const updatePayment = (key, value) => setPayment((p) => ({ ...p, [key]: value }));
+  const paymentNow = payment.choice === 'full' ? paymentDue : payment.choice === 'part' ? Number(payment.amount) || 0 : 0;
+  const paymentOk = payment.choice === 'unpaid' || (payment.date && paymentNow > 0 && (payment.choice === 'full' || paymentNow < paymentDue));
   const ok = estimateMode
     ? qtyRateOk
-    : f.invoiceNo.trim() && hsn.trim() && f.ewayBill.trim() && qtyRateOk && verified && (verified === 'Yes' || verificationRemark.trim());
+    : f.invoiceNo.trim() && hsn.trim() && f.ewayBill.trim() && qtyRateOk && verified && (verified === 'Yes' || verificationRemark.trim()) && paymentOk;
 
   return (
     <>
@@ -1495,6 +1502,30 @@ function BillingForm({ a, sub, done, edit, mode = 'invoice' }) {
             <Field label="Reason (documents not verified) *"><input value={verificationRemark} onChange={(e) => setVerificationRemark(e.target.value)} /></Field>
           )}
         </div>
+
+        <h4>Payment received with this bill</h4>
+        <div className="alert info">Invoice total <b>{inr(total)}</b> Â· Received earlier {inr(receivedEarlier)} Â· Balance <b>{inr(paymentDue)}</b></div>
+        {paymentDue <= 0 ? <div className="alert ok">âœ” This bill is already fully paid.</div> : <div className="form-grid">
+          <Field label="Payment status *">
+            <Select value={payment.choice} onChange={(e) => updatePayment('choice', e.target.value)}>
+              <option value="unpaid">Unpaid – record payment later</option>
+              <option value="part">Part payment</option>
+              <option value="full">Full balance ({inr(paymentDue)})</option>
+            </Select>
+          </Field>
+          {payment.choice === 'part' && (
+            <Field label="Amount received now (â‚¹) *" hint={paymentNow >= paymentDue ? 'Choose Full balance when the entire amount is received' : undefined}>
+              <input type="number" min="0" step="0.01" value={payment.amount} onChange={(e) => updatePayment('amount', e.target.value)} />
+            </Field>
+          )}
+          {payment.choice !== 'unpaid' && <>
+            <Field label="Payment date *"><input type="date" value={payment.date} onChange={(e) => updatePayment('date', e.target.value)} /></Field>
+            <Field label="Payment mode"><Select value={payment.mode} onChange={(e) => updatePayment('mode', e.target.value)}>{PAY_MODES.map((x) => <option key={x}>{x}</option>)}</Select></Field>
+            <Field label="Reference / UTR / cheque no."><input value={payment.ref} onChange={(e) => updatePayment('ref', e.target.value)} /></Field>
+            <Field label="Payment remark"><input value={payment.remark} onChange={(e) => updatePayment('remark', e.target.value)} /></Field>
+          </>}
+        </div>}
+        {paymentNow > 0 && <div className="alert ok">Received now {inr(paymentNow)} Â· Balance after this <b>{inr(Math.max(paymentDue - paymentNow, 0))}</b></div>}
       </>}
 
       <button className="btn primary" disabled={!ok} onClick={() => {
@@ -1516,12 +1547,20 @@ function BillingForm({ a, sub, done, edit, mode = 'invoice' }) {
           verified, remark: verified === 'No' ? verificationRemark.trim() : '', time: a.docVerify?.time || time, by: a.docVerify?.by || who,
           ...(a.docVerify ? { editedBy: who, editedAt: time } : {}),
         };
+        const payments = paymentNow > 0
+          ? [...previousPayments, { amount: paymentNow, date: payment.date, mode: payment.mode, ref: payment.ref.trim(), remark: payment.remark.trim(), by: who, time }]
+          : previousPayments;
+        const received = sumPaid(payments);
+        const salesPay = {
+          payments, received, balance: Math.max(0, Math.round((total - received) * 100) / 100),
+          status: received >= total ? 'Paid' : received > 0 ? 'Part paid' : 'Unpaid',
+        };
         const newRate = Number(savedLines[0]?.rate) || Number(a.rate) || 0;
         const rateOfRef = (ref) => Number(savedLines.find((line) => line.orderRef === ref)?.rate) || newRate;
         const pricedItems = a.items.map((item, index) => ({ ...item, rate: Number(savedLines.find((line) => Number(line.index) === index)?.rate) || rateOfRef(item.orderRef || a.orderRef) }));
         updateAdvice(a.id, estimateMode
           ? { estimate: calculation, rate: newRate, items: pricedItems }
-          : { ...(edit ? {} : { stage: 'GATEPASS' }), billing, docVerify, rate: newRate, items: pricedItems });
+          : { ...(edit ? {} : { stage: 'GATEPASS' }), billing, docVerify, salesPay, rate: newRate, items: pricedItems });
         // Apply the basic rate back to each single-product order for consistent pricing across screens.
         if (!estimateMode) {
           [...new Set(savedLines.map((line) => line.orderRef).filter(Boolean))].forEach((ref) => {
@@ -2219,7 +2258,7 @@ function InvoiceDownload({ a }) {
 /** Print the commercial estimate, which is separate from the statutory tax invoice. */
 function EstimateDownload({ a }) {
   const { state } = useStore();
-  if (!a.billing && !a.accounts?.estimate) return null;
+  if (!a.estimate && !a.billing && !a.accounts?.estimate) return null;
   const go = async () => { try { await downloadEstimate(a, state); } catch (e) { window.alert(`Could not print the estimate: ${e?.message || e}`); } };
   return <button type="button" className="btn sm" onClick={go}><Ico name="print" />Print Estimate</button>;
 }
