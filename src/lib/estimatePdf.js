@@ -16,9 +16,9 @@ const dmy = (value) => {
 
 /** Print the commercial estimate with the same item-wise calculation used in Billing. */
 export async function downloadEstimate(a, state) {
-  // Sales keeps the calculation on `billing`; Purchase keeps it with the
-  // supplier-account record. Both use the identical commercial estimate layout.
-  const b = a.billing || a.accounts?.estimate;
+  // Sales estimates are saved before the final tax bill; older Sales records
+  // keep the same calculation on `billing`. Purchase keeps it on Accounts.
+  const b = a.estimate || a.billing || a.accounts?.estimate;
   if (!b) throw new Error('Save the item-wise calculation first, then print the estimate.');
   const [{ jsPDF }, { autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
   const co = companyOf(state.settings);

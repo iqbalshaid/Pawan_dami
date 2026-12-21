@@ -1301,9 +1301,10 @@ export function InvoiceQuantityAdjustmentPage({ sub }) {
 
 /* ═══════════ 7. Invoice & Document Verification ═══════════ */
 
-function BillingForm({ a, sub, done, edit }) {
+function BillingForm({ a, sub, done, edit, mode = 'invoice' }) {
   const { updateAdvice, updateOrder, state } = useStore();
   const [who, whoField] = useIncharge(sub, 'billing');
+  const estimateMode = mode === 'estimate';
   // Next invoice number: INV/<financial year>/<running no.>, e.g. INV/26-27/0001 (April–March year)
   const nextInvoiceNo = () => {
     const d = new Date(), y = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
@@ -1313,13 +1314,17 @@ function BillingForm({ a, sub, done, edit }) {
   };
   const net = netOf(a);
   const exWorks = termsOf(a) === 'ex'; // Ex-Works: freight is paid by the party – not added to invoice
-  const old = a.billing || null;
+  // Estimate is the commercial calculation saved first.  The tax invoice is only
+  // created from the Final Bill tab after that estimate has been reviewed.
+  const savedInvoice = a.billing || null;
+  const savedEstimate = a.estimate || null;
+  const old = estimateMode ? savedEstimate : (savedInvoice || savedEstimate);
   const adjustmentQty = Number(a.invoiceAdjustment?.qty);
   const finalAdjustedQty = Number.isFinite(adjustmentQty) && adjustmentQty > 0 ? Math.round(adjustmentQty * 1000) / 1000 : null;
   // HSN code: what is on the invoice already, else the one saved in Master → Products for this material (it can be typed / changed here)
   const masterHsn = ((state.items || []).find((m) => m.hsn && a.items.some((i) => lineIsItem(i, m)))
     || (state.items || []).find((m) => m.hsn && a.items.some((i) => String(i.desc || '').trim().toLowerCase() === String(m.name || '').trim().toLowerCase())))?.hsn || '';
-  const [hsn, setHsn] = useState(old?.hsn || masterHsn || hsnOfName(a.items?.[0]?.desc));
+  const [hsn, setHsn] = useState(savedInvoice?.hsn || masterHsn || hsnOfName(a.items?.[0]?.desc));
   // The invoice follows the paper bill: every material has its own basic rate, difference,
   // loading and final rate. Quantity comes from Invoice Quantity Adjustment when available.
   const [priceLines, setPriceLines] = useState(() => {
@@ -1366,7 +1371,7 @@ function BillingForm({ a, sub, done, edit }) {
   const [verificationRemark, setVerificationRemark] = useState(a.docVerify?.remark || '');
   const [f, setF] = useState(old ? {
     freight: exWorks ? '' : String(old.freight || ''), other: String(old.other || ''), gstPct: String(old.gstPct ?? '18'), itemDisplay: old.itemDisplay || 'name',
-    invoiceNo: old.invoiceNo || '', ewayBill: old.ewayBill || '', remark: old.remark || '',
+    invoiceNo: savedInvoice?.invoiceNo || nextInvoiceNo(), ewayBill: savedInvoice?.ewayBill || '', remark: savedInvoice?.remark || '',
   } : {
     freight: exWorks ? '' : String(a.freight || ''), other: '',
     gstPct: '18', itemDisplay: 'name', invoiceNo: nextInvoiceNo(), ewayBill: '', remark: '',
@@ -1402,7 +1407,9 @@ function BillingForm({ a, sub, done, edit }) {
   const taxable = basic + freightAmt + n('other');
   const gstAmt = (taxable * n('gstPct')) / 100;
   const total = taxable + gstAmt;
-  const ok = f.invoiceNo.trim() && hsn.trim() && f.ewayBill.trim() && qtyRateOk && verified && (verified === 'Yes' || verificationRemark.trim());
+  const ok = estimateMode
+    ? qtyRateOk
+    : f.invoiceNo.trim() && hsn.trim() && f.ewayBill.trim() && qtyRateOk && verified && (verified === 'Yes' || verificationRemark.trim());
 
   return (
     <>
@@ -1414,7 +1421,7 @@ function BillingForm({ a, sub, done, edit }) {
       <InvoiceAdjustedQuantity a={a} />
       {whoField}
 
-      <h4>Item-wise Invoice Calculation</h4>
+      <h4>Item-wise {estimateMode ? 'Estimate' : 'Invoice'} Calculation</h4>
       <p className="muted" style={{ margin: '0 0 6px' }}>Final rate = Basic Rate + Difference + Loading. Item quantity is taken from Invoice Quantity Adjustment.</p>
       <div className="tbl-scroll">
       <table className="tbl mini invoice-price">
@@ -1462,31 +1469,33 @@ function BillingForm({ a, sub, done, edit }) {
           <tr><td>Insurance</td><td>{inr(n('other'))}</td></tr>
           <tr className="sum"><td>Taxable value</td><td>{inr(taxable)}</td></tr>
           <tr><td>GST <input className="pct" type="number" value={f.gstPct} onChange={set('gstPct')} /> %</td><td>{inr(gstAmt)}</td></tr>
-          <tr className="grand"><td>Invoice total</td><td>{inr(total)}</td></tr>
+          <tr className="grand"><td>{estimateMode ? 'Estimate total' : 'Invoice total'}</td><td>{inr(total)}</td></tr>
         </tbody>
       </table>
 
-      <h4>Tax Invoice & E-Way Bill</h4>
-      <div className="form-grid">
-        <Field label="Final Tax Invoice No. *" hint="Generated automatically"><input value={f.invoiceNo} readOnly /></Field>
-        <Field label="HSN / SAC Code *" hint={!old?.hsn ? 'Filled from the material – change it if needed' : 'Printed on the tax invoice'}><input value={hsn} onChange={(e) => setHsn(e.target.value.replace(/[^0-9]/g, '').slice(0, 8))} inputMode="numeric" placeholder="e.g. 72111950" /></Field>
-        <Field label="E-Way Bill No. *"><input value={f.ewayBill} onChange={set('ewayBill')} /></Field>
-        <Field label="Remarks (optional)" span={2}><input value={f.remark} onChange={set('remark')} placeholder="Print on the invoice only when entered" /></Field>
-      </div>
+      {!estimateMode && <>
+        <h4>Tax Invoice & E-Way Bill</h4>
+        <div className="form-grid">
+          <Field label="Final Tax Invoice No. *" hint="Generated automatically"><input value={f.invoiceNo} readOnly /></Field>
+          <Field label="HSN / SAC Code *" hint={!savedInvoice?.hsn ? 'Filled from the material – change it if needed' : 'Printed on the tax invoice'}><input value={hsn} onChange={(e) => setHsn(e.target.value.replace(/[^0-9]/g, '').slice(0, 8))} inputMode="numeric" placeholder="e.g. 72111950" /></Field>
+          <Field label="E-Way Bill No. *"><input value={f.ewayBill} onChange={set('ewayBill')} /></Field>
+          <Field label="Remarks (optional)" span={2}><input value={f.remark} onChange={set('remark')} placeholder="Print on the invoice only when entered" /></Field>
+        </div>
 
-      <h4>Document Verification</h4>
-      <div className="form-grid">
-        <Field label="Documents verified? *">
-          <Select value={verified} onChange={(e) => setVerified(e.target.value)}>
-            <option value="">— Select —</option>
-            <option value="Yes">Yes</option>
-            <option value="No">No</option>
-          </Select>
-        </Field>
-        {verified === 'No' && (
-          <Field label="Reason (documents not verified) *"><input value={verificationRemark} onChange={(e) => setVerificationRemark(e.target.value)} /></Field>
-        )}
-      </div>
+        <h4>Document Verification</h4>
+        <div className="form-grid">
+          <Field label="Documents verified? *">
+            <Select value={verified} onChange={(e) => setVerified(e.target.value)}>
+              <option value="">— Select —</option>
+              <option value="Yes">Yes</option>
+              <option value="No">No</option>
+            </Select>
+          </Field>
+          {verified === 'No' && (
+            <Field label="Reason (documents not verified) *"><input value={verificationRemark} onChange={(e) => setVerificationRemark(e.target.value)} /></Field>
+          )}
+        </div>
+      </>}
 
       <button className="btn primary" disabled={!ok} onClick={() => {
         const time = nowISO();
@@ -1494,32 +1503,36 @@ function BillingForm({ a, sub, done, edit }) {
           index: line.index, orderRef: line.orderRef, desc: line.desc, size: line.size, grade: line.grade, pcs: Number(line.pcs) || 0,
           qty: line.qty, rate: line.rate, diff: line.diff, diffType: line.diffType || '', loading: line.loading, finalRate: line.finalRate, basic: line.amount,
         }));
-        const billing = {
+        const calculation = {
           qty: Math.round(linesQty * 1000) / 1000, rate: Math.round(averageRate * 100) / 100, basic, gauge, lines: savedLines,
           extra, freight: freightAmt, terms: termsOf(a), other: n('other'), itemDisplay: f.itemDisplay,
           taxable, gstPct: n('gstPct'), gstAmt, total,
-          invoiceNo: f.invoiceNo.trim(), hsn: hsn.trim(), ewayBill: f.ewayBill.trim(), remark: f.remark.trim(),
-          time: old?.time || time, by: old?.by || who, ...(old ? { editedBy: who, editedAt: time } : {}),
+          time: (estimateMode ? savedEstimate : savedInvoice)?.time || time,
+          by: (estimateMode ? savedEstimate : savedInvoice)?.by || who,
+          ...((estimateMode ? savedEstimate : savedInvoice) ? { editedBy: who, editedAt: time } : {}),
         };
+        const billing = { ...calculation, invoiceNo: f.invoiceNo.trim(), hsn: hsn.trim(), ewayBill: f.ewayBill.trim(), remark: f.remark.trim() };
         const docVerify = {
           verified, remark: verified === 'No' ? verificationRemark.trim() : '', time: a.docVerify?.time || time, by: a.docVerify?.by || who,
           ...(a.docVerify ? { editedBy: who, editedAt: time } : {}),
         };
         const newRate = Number(savedLines[0]?.rate) || Number(a.rate) || 0;
         const rateOfRef = (ref) => Number(savedLines.find((line) => line.orderRef === ref)?.rate) || newRate;
-        updateAdvice(a.id, {
-          ...(edit ? {} : { stage: 'GATEPASS' }), billing, docVerify, rate: newRate,
-          items: a.items.map((item, index) => ({ ...item, rate: Number(savedLines.find((line) => Number(line.index) === index)?.rate) || rateOfRef(item.orderRef || a.orderRef) })),
-        });
+        const pricedItems = a.items.map((item, index) => ({ ...item, rate: Number(savedLines.find((line) => Number(line.index) === index)?.rate) || rateOfRef(item.orderRef || a.orderRef) }));
+        updateAdvice(a.id, estimateMode
+          ? { estimate: calculation, rate: newRate, items: pricedItems }
+          : { ...(edit ? {} : { stage: 'GATEPASS' }), billing, docVerify, rate: newRate, items: pricedItems });
         // Apply the basic rate back to each single-product order for consistent pricing across screens.
-        [...new Set(savedLines.map((line) => line.orderRef).filter(Boolean))].forEach((ref) => {
-          const ord = orderInfo(state.orders, state.advices, { type: a.type, orderRef: ref })?.o;
-          const rt = rateOfRef(ref);
-          if (ord && ord.items.length === 1 && Number(ord.items[0].rate) !== rt) updateOrder(ord.id, { items: [{ ...ord.items[0], rate: rt }] });
-        });
+        if (!estimateMode) {
+          [...new Set(savedLines.map((line) => line.orderRef).filter(Boolean))].forEach((ref) => {
+            const ord = orderInfo(state.orders, state.advices, { type: a.type, orderRef: ref })?.o;
+            const rt = rateOfRef(ref);
+            if (ord && ord.items.length === 1 && Number(ord.items[0].rate) !== rt) updateOrder(ord.id, { items: [{ ...ord.items[0], rate: rt }] });
+          });
+        }
         done();
       }}>
-        {edit ? 'Save Changes' : 'Save Invoice'}
+        {edit ? 'Save Changes' : estimateMode ? 'Save Estimate' : 'Save Final Bill'}
       </button>
     </>
   );
@@ -1644,18 +1657,20 @@ export function SalesPaymentHistory({ a }) {
 export function BillingPage({ sub }) {
   const invoiced = afterStage('FINAL_DONE');
   const has = (a) => !!a.billing && invTotal(a) > 0;
+  const estimateReady = (a) => !!a.estimate && !a.billing;
   // only the amount still to be received
   const payCol = [{ label: 'Unpaid Payment', value: (a) => inr(invTotal(a) - sumPaid(paymentsOf(a.salesPay))) }];
   return (
     <>
       <VendorRequests source="sales" title="New sales vendor requests" subtitle="Users with Invoice & Document Verification action access can add or dismiss requests." />
       <StagePage
-      sub={sub} module="billing" title="Invoice & Document Verification" subtitle="Prepare the tax invoice and verify the documents after final weighment. Record customer payments (full or in parts) against the invoice."
+      sub={sub} module="billing" title="Invoice & Document Verification" subtitle="Prepare an estimate first, then make the final tax bill and verify its documents. Record customer payments (full or in parts) against the final invoice."
       tabs={[
-        { key: 'b', label: 'Invoice & Verification Pending', stages: ['FINAL_DONE'], title: 'Invoice & Document Verification', Form: BillingForm },
-        { key: 'due', label: 'Unpaid / Part Paid', stages: invoiced, filter: (a) => has(a) && salesPayStatus(a) !== 'Paid', title: 'Payment Received', Form: SalesPaymentForm, cols: payCol, rowW: 320, rowActions: (a) => <><EstimateDownload a={a} /><InvoiceDownload a={a} /></> },
-        { key: 'paid', label: 'Paid', stages: invoiced, filter: (a) => has(a) && salesPayStatus(a) === 'Paid', title: 'Payments', Form: SalesPaymentHistory, readOnly: true, rowW: 320, rowActions: (a) => <><EstimateDownload a={a} /><InvoiceDownload a={a} /></> },
-        { key: 'history', label: 'History', stages: invoiced, title: 'Invoice & Document Verification History', Form: BillingHistory, readOnly: true, Edit: BillingForm, editable: (a) => a.stage === 'GATEPASS', rowW: 320, rowActions: (a) => <><EstimateDownload a={a} /><InvoiceDownload a={a} /></> },
+        { key: 'b', label: 'Invoice & Verification Pending', stages: ['FINAL_DONE'], filter: (a) => !a.estimate && !a.billing, title: 'Create Estimate', Form: (p) => <BillingForm {...p} mode="estimate" /> },
+        { key: 'final', label: 'Final Bill', stages: ['FINAL_DONE'], filter: estimateReady, title: 'Final Bill', Form: BillingForm, rowW: 160, rowActions: (a) => <EstimateDownload a={a} /> },
+        { key: 'due', label: 'Unpaid / Part Paid', stages: invoiced, filter: (a) => has(a) && salesPayStatus(a) !== 'Paid', title: 'Payment Received', Form: SalesPaymentForm, cols: payCol, rowW: 160, rowActions: (a) => <InvoiceDownload a={a} /> },
+        { key: 'paid', label: 'Paid', stages: invoiced, filter: (a) => has(a) && salesPayStatus(a) === 'Paid', title: 'Payments', Form: SalesPaymentHistory, readOnly: true, rowW: 160, rowActions: (a) => <InvoiceDownload a={a} /> },
+        { key: 'history', label: 'History', stages: invoiced, title: 'Invoice & Document Verification History', Form: BillingHistory, readOnly: true, Edit: BillingForm, editable: (a) => a.stage === 'GATEPASS', rowW: 160, rowActions: (a) => <InvoiceDownload a={a} /> },
       ]}
       />
     </>
