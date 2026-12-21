@@ -7,7 +7,7 @@ The app stores all its data and logins in Supabase. Until the keys are in `.env`
 Supabase Dashboard → **SQL Editor** → paste all of [`supabase/schema.sql`](supabase/schema.sql) → **Run**.
 You can run it again safely.
 
-Then run [`supabase/vendor_requests.sql`](supabase/vendor_requests.sql). It enables the new-vendor queue: an unknown Sales, Purchase or Transport name can be used immediately and is shown to the owner on the Dashboard for Add / Dismiss.
+Then run [`supabase/vendor_requests.sql`](supabase/vendor_requests.sql). It enables the new-vendor queue: an unknown Sales, Purchase or Transport name can be used immediately. Sales requests (including Sales transporters) are shown only to the owner in Sales → Invoice & Document Verification; Purchase requests (including Purchase transporters) are shown only in Purchase → Accounts & Finance for Add / Dismiss.
 
 It creates:
 

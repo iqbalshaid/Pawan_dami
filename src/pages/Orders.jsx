@@ -716,7 +716,7 @@ function SalesOrderForm({ onClose, order }) {
     };
     if (order) updateOrder(order.id, { ...data, editedBy: user.name, editedAt: new Date().toISOString() });
     else createOrder('sales', { ...data, by: user.name, status: 'approved', verified: null }); // no approval step – the owner verifies it afterwards
-    requestVendor('Sales', data.party);
+    requestVendor('Sales', data.party, 'sales');
     onClose();
   };
   const I = (label, value, onChange, props = {}, span = 1) => (
@@ -883,7 +883,7 @@ function PurchaseOrderForm({ onClose }) {
       vendor: f.vendor.trim(), freightTerms: f.freightTerms,
       payTerms: f.advance ? 'advance' : '', advanceAmt: f.advance ? Number(f.advanceAmt) || 0 : '', paymentTerms: f.advance ? payTermsText({ payTerms: 'advance', advanceAmt: f.advanceAmt }) : '',
     });
-    requestVendor('Purchase', f.vendor);
+    requestVendor('Purchase', f.vendor, 'purchase');
     onClose();
   };
   return (
@@ -1203,7 +1203,7 @@ function PoForm({ o, onClose, onSave, onPreview }) {
         <button className="btn" onClick={() => setF(init())} title="Fill everything again from the order"><Ico name="sync" />Reset</button>
         <span style={{ flex: 1 }} />
         <button className="btn" disabled={!valid} onClick={() => onPreview({ ...o, ...patch() })}><Ico name="print" />Preview</button>
-        <button className="btn primary" disabled={!valid} onClick={() => { const next = patch(); onSave(next); requestVendor('Purchase', next.po.supplier); onClose(); }}><Ico name="action" />Save PO</button>
+        <button className="btn primary" disabled={!valid} onClick={() => { const next = patch(); onSave(next); requestVendor('Purchase', next.po.supplier, 'purchase'); onClose(); }}><Ico name="action" />Save PO</button>
       </>}>
       {o.po?.sentAt && (
         <div className="alert info">This PO was already created on {fmtDT(o.po.sentAt)}. Saving changes the PO <b>and the order</b>.</div>
@@ -1497,7 +1497,7 @@ function IndentReview({ o, onClose }) {
       status, items: decided,
       approval: { by: user.name, time: nowISO(), remark: remark.trim(), ...(approve ? { vendor: vendor.trim(), vendorType } : {}) },
     });
-    if (approve) requestVendor('Purchase', vendor);
+    if (approve) requestVendor('Purchase', vendor, 'purchase');
     // unticked items stay Pending as their own indent
     if (left.length) {
       const { id, no, approval, ...rest } = o;
@@ -1629,10 +1629,10 @@ function IndentView({ o, act, onClose }) {
   const decide = () => {
     const status = decision === 'approve' ? 'approved' : 'rejected';
     updateOrder(o.id, { status, approval: { by: user.name, time: nowISO(), remark, ...(status === 'approved' ? { vendor } : {}) } });
-    if (status === 'approved') requestVendor('Purchase', vendor);
+    if (status === 'approved') requestVendor('Purchase', vendor, 'purchase');
     onClose();
   };
-  const savePo = () => { updateOrder(o.id, { status: 'po', po: { ...po, rate: Number(po.rate) || 0, by: user.name, time: nowISO() } }); requestVendor('Purchase', po.supplier); onClose(); };
+  const savePo = () => { updateOrder(o.id, { status: 'po', po: { ...po, rate: Number(po.rate) || 0, by: user.name, time: nowISO() } }); requestVendor('Purchase', po.supplier, 'purchase'); onClose(); };
   // PO opens with the vendor chosen at approval
   React.useEffect(() => { if (makingPo && o.approval?.vendor) setPo((p) => (p.supplier ? p : { ...p, supplier: o.approval.vendor })); }, [makingPo, o.approval?.vendor]);
   const VendorCard = ({ name }) => <PartyCard name={name} type="Purchase" style={{ marginBottom: 10 }} />;

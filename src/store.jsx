@@ -141,9 +141,9 @@ export function StoreProvider({ children }) {
     const n = pageReq.current.n + 1;
     pageReq.current = { key, page: pageName, sub, n };
     if (!quiet) setPage({ key, ready: false });
-    // Pending vendor names are deliberately a separate owner-only call.  This
-    // keeps them out of every normal Sales / Purchase page response.
-    const vendorRequestLoad = pageName === 'dashboard'
+    // Pending vendor names are deliberately a separate owner-only call. They
+    // are reviewed from Sales Billing and Purchase Accounts, never Dashboard.
+    const vendorRequestLoad = ['billing', 'accounts'].includes(pageName)
       ? supabase.rpc('pending_vendor_requests')
       : null;
     let { data, error } = await supabase.rpc('page_data', { p_page: pageName, p_sub: sub });
@@ -158,7 +158,7 @@ export function StoreProvider({ children }) {
     if (error) setSyncError(`Could not load this page: ${error.message}`);
     else {
       const pageData = cleanPageSizes(data.advices ? { ...data, advices: data.advices.map(normalizeAdvice) } : data);
-      if (pageName === 'dashboard') pageData.vendorRequests = vendorRequestResult?.error ? [] : (vendorRequestResult?.data || []);
+      if (vendorRequestLoad) pageData.vendorRequests = vendorRequestResult?.error ? [] : (vendorRequestResult?.data || []);
       setState((s) => ({
         ...s, ...EMPTY_PAGE(),
         ...Object.fromEntries(PAGE_KEYS.filter((k) => pageData[k] !== undefined).map((k) => [k, pageData[k]])),
@@ -369,12 +369,13 @@ export function StoreProvider({ children }) {
       updateAdvice: (id, patch) => merge('advices', id, patch),
       /** Queue an unknown Sales / Purchase / Transport name for the owner. The
        * current document is still saved, so work never stops for a new party. */
-      requestVendor: async (type, name) => {
+      requestVendor: async (type, name, source) => {
         const clean = String(name || '').trim();
         if (!clean || (state.vendors || []).some((v) => v.type === type && String(v.name || '').trim().toLowerCase() === clean.toLowerCase())) return null;
-        return write(supabase.rpc('create_vendor_request', { p_type: type, p_name: clean }));
+        const route = source === 'sales' || source === 'purchase' ? source : type === 'Sales' ? 'sales' : 'purchase';
+        return write(supabase.rpc('create_vendor_request', { p_type: type, p_name: clean, p_source: route }));
       },
-      /** Owner dashboard: add the requested name to Master → Vendors, or dismiss it. */
+      /** Owner review: add the requested name to Master → Vendors, or dismiss it. */
       reviewVendorRequest: async (id, approve) => {
         const res = await write(supabase.rpc('review_vendor_request', { p_id: id, p_approve: approve }));
         if (res) setState((s) => ({ ...s, vendorRequests: (s.vendorRequests || []).filter((r) => r.id !== id) }));

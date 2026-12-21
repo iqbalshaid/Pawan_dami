@@ -19,6 +19,7 @@ import { hsnOfName, sizeDiffOn, actOf, afterStage, commonUnit, isMulti, lineIsIt
 import { PURCHASE_SIZE_DIFF_SEED, purchaseChargesFor, purchaseSizeDiffOn } from '../lib/purchaseRateMaster.js';
 import Select from '../components/Select.jsx';
 import { SeeMoreCell } from '../components/DataTable.jsx';
+import VendorRequests from '../components/VendorRequests.jsx';
 
 // Sales truck comes empty and leaves loaded; Purchase truck comes loaded and leaves empty.
 // Either way net material = difference of the two weighments.
@@ -384,8 +385,8 @@ function ArrivalForm({ sub, advice, onClose }) {
         ...(buy ? { items: advItems, rate: advItems[0]?.rate || '', billAmount: Number(f.billAmount) > 0 ? Number(f.billAmount) : 0 } : {}),
         arrival: { ...arr0, biltyNo: f.biltyNo.trim().toUpperCase(), biltyPhoto: manualBilty ? '' : f.biltyPhoto, billNo: f.billNo.trim(), billPhoto: manualBill ? '' : f.billPhoto, editedAt: nowISO(), editedBy: user.name },
       });
-      requestVendor(partyType, f.party);
-      requestVendor('Transport', f.transporter);
+      requestVendor(partyType, f.party, sub);
+      requestVendor('Transport', f.transporter, sub);
       onClose();
       return;
     }
@@ -398,8 +399,8 @@ function ArrivalForm({ sub, advice, onClose }) {
       payTerms: [...new Set(partyOrders.map((x) => (buy ? (x.advance ? x.payText || 'Advance Payment' : '') : x.payText)).filter(Boolean))].join(' / '), special: partyOrders.some((x) => x.special), specialRemark: partyOrders.find((x) => x.special)?.specialRemark || '',
       arrival: { time: nowISO(), by: user.name, biltyNo: f.biltyNo.trim().toUpperCase(), biltyPhoto: manualBilty ? '' : f.biltyPhoto, billNo: f.billNo.trim(), billPhoto: manualBill ? '' : f.billPhoto },
     });
-    requestVendor(partyType, f.party);
-    requestVendor('Transport', f.transporter);
+    requestVendor(partyType, f.party, sub);
+    requestVendor('Transport', f.transporter, sub);
     onClose();
   };
   return (
@@ -1640,7 +1641,9 @@ export function BillingPage({ sub }) {
   // only the amount still to be received
   const payCol = [{ label: 'Unpaid Payment', value: (a) => inr(invTotal(a) - sumPaid(paymentsOf(a.salesPay))) }];
   return (
-    <StagePage
+    <>
+      <VendorRequests source="sales" title="New sales vendor requests" subtitle="Only the owner can see who requested a new vendor and add or dismiss it." />
+      <StagePage
       sub={sub} module="billing" title="Invoice & Document Verification" subtitle="Prepare the tax invoice and verify the documents after final weighment. Record customer payments (full or in parts) against the invoice."
       tabs={[
         { key: 'b', label: 'Invoice & Verification Pending', stages: ['FINAL_DONE'], title: 'Invoice & Document Verification', Form: BillingForm },
@@ -1648,7 +1651,8 @@ export function BillingPage({ sub }) {
         { key: 'paid', label: 'Paid', stages: invoiced, filter: (a) => has(a) && salesPayStatus(a) === 'Paid', title: 'Payments', Form: SalesPaymentHistory, readOnly: true, rowW: 320, rowActions: (a) => <><EstimateDownload a={a} /><InvoiceDownload a={a} /></> },
         { key: 'history', label: 'History', stages: invoiced, title: 'Invoice & Document Verification History', Form: BillingHistory, readOnly: true, Edit: BillingForm, editable: (a) => a.stage === 'GATEPASS', rowW: 320, rowActions: (a) => <><EstimateDownload a={a} /><InvoiceDownload a={a} /></> },
       ]}
-    />
+      />
+    </>
   );
 }
 
@@ -2011,14 +2015,17 @@ export function AccountsPage({ sub }) {
   // in the list before the user opens the bill-payment action.
   const paymentTermsCol = { label: 'Payment Terms', value: (a) => a.payTerms || '—' };
   return (
-    <StagePage
+    <>
+      <VendorRequests source="purchase" title="New purchase & transport vendor requests" subtitle="Only the owner can see who requested a new vendor and add or dismiss it." />
+      <StagePage
       sub={sub} module="accounts" title="Accounts & Finance" subtitle="Enter the supplier bill and record full or part payments after the GRN."
       tabs={[
         // bill not entered yet, or entered but not paid – both wait here until the payment is marked Paid
         { key: 'p', label: 'Unpaid / Part Paid', stages: ['CLEARED', 'OUT'], filter: (a) => has(a) && purchasePayStatus(a.accounts) !== 'Paid', title: 'Supplier Bill & Payment', Form: AccountsForm, cols: [paymentTermsCol] },
         { key: 'history', label: 'Paid History', stages: ['CLEARED', 'OUT'], filter: (a) => has(a) && purchasePayStatus(a.accounts) === 'Paid', title: 'Accounts History', Form: AccountsHistory, readOnly: true, Edit: AccountsForm, editable: (a) => !!a.accounts, rowW: 130, rowActions: (a) => <EstimateDownload a={a} />, cols: [paymentTermsCol] },
       ]}
-    />
+      />
+    </>
   );
 }
 

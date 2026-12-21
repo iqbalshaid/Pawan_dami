@@ -2,9 +2,10 @@
 --
 -- Run this once in Supabase SQL Editor.  A user can keep working after typing
 -- an unknown Sales / Purchase / Transport name; the owner reviews the name on
--- the Dashboard and either adds it to Master → Vendors or dismisses it.
+-- Sales → Invoice & Document Verification or Purchase → Accounts & Finance,
+-- where the owner either adds it to Master → Vendors or dismisses it.
 
-CREATE OR REPLACE FUNCTION public.create_vendor_request(p_type text, p_name text)
+CREATE OR REPLACE FUNCTION public.create_vendor_request(p_type text, p_name text, p_source text)
 RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -12,6 +13,7 @@ SET search_path TO 'public'
 AS $function$
 DECLARE
   v_name text := btrim(coalesce(p_name, ''));
+  v_source text := lower(btrim(coalesce(p_source, '')));
   v_id text;
   v_data jsonb;
   v_by text;
@@ -21,6 +23,9 @@ BEGIN
   END IF;
   IF p_type IS NULL OR p_type NOT IN ('Sales', 'Purchase', 'Transport') THEN
     RAISE EXCEPTION 'Unknown vendor type';
+  END IF;
+  IF v_source NOT IN ('sales', 'purchase') THEN
+    RAISE EXCEPTION 'Unknown vendor request source';
   END IF;
   IF char_length(v_name) < 2 OR char_length(v_name) > 100 THEN
     RAISE EXCEPTION 'Vendor name must be 2–100 characters';
@@ -36,12 +41,13 @@ BEGIN
     RETURN jsonb_build_object('status', 'exists');
   END IF;
 
-  -- Reuse an open request instead of making duplicate dashboard rows.
+  -- Reuse an open request instead of making duplicate review rows.
   SELECT id, data INTO v_id, v_data
   FROM public.app_records
   WHERE collection = 'vendorRequests'
     AND data ->> 'status' = 'pending'
     AND data ->> 'type' = p_type
+    AND coalesce(data ->> 'source', case data ->> 'type' when 'Sales' then 'sales' when 'Purchase' then 'purchase' else '' end) = v_source
     AND lower(btrim(coalesce(data ->> 'name', ''))) = lower(v_name)
   ORDER BY updated_at DESC
   LIMIT 1;
@@ -53,6 +59,7 @@ BEGIN
   v_id := 'vr-' || substr(md5(clock_timestamp()::text || random()::text || auth.uid()::text), 1, 20);
   v_data := jsonb_build_object(
     'type', p_type,
+    'source', v_source,
     'name', v_name,
     'status', 'pending',
     'by', coalesce(v_by, ''),
@@ -72,8 +79,8 @@ SECURITY DEFINER
 SET search_path TO 'public'
 AS $function$
 BEGIN
-  IF NOT public.is_admin() THEN
-    RAISE EXCEPTION 'Only an admin can review vendor requests';
+  IF public.my_role() IS DISTINCT FROM 'superadmin' THEN
+    RAISE EXCEPTION 'Only the owner can review vendor requests';
   END IF;
   RETURN coalesce((
     SELECT jsonb_agg(r.data || jsonb_build_object('id', r.id) ORDER BY r.data ->> 'time', r.updated_at)
@@ -105,8 +112,8 @@ DECLARE
   v_vendor_id text;
   v_status text := CASE WHEN p_approve THEN 'approved' ELSE 'dismissed' END;
 BEGIN
-  IF NOT public.is_admin() THEN
-    RAISE EXCEPTION 'Only an admin can review vendor requests';
+  IF public.my_role() IS DISTINCT FROM 'superadmin' THEN
+    RAISE EXCEPTION 'Only the owner can review vendor requests';
   END IF;
 
   SELECT * INTO v_request
