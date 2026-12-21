@@ -1,9 +1,10 @@
 -- New vendor request queue
 --
 -- Run this once in Supabase SQL Editor.  A user can keep working after typing
--- an unknown Sales / Purchase / Transport name; the owner reviews the name on
+-- an unknown Sales / Purchase / Transport name; the authorized Billing / Accounts
+-- user reviews the name on
 -- Sales → Invoice & Document Verification or Purchase → Accounts & Finance,
--- where the owner either adds it to Master → Vendors or dismisses it.
+-- where that user either adds it to Master → Vendors or dismisses it.
 
 CREATE OR REPLACE FUNCTION public.create_vendor_request(p_type text, p_name text, p_source text)
 RETURNS jsonb
@@ -71,21 +72,31 @@ END;
 $function$;
 
 
-CREATE OR REPLACE FUNCTION public.pending_vendor_requests()
+CREATE OR REPLACE FUNCTION public.pending_vendor_requests(p_source text)
 RETURNS jsonb
 LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
 SET search_path TO 'public'
 AS $function$
+DECLARE
+  v_source text := lower(btrim(coalesce(p_source, '')));
 BEGIN
-  IF public.my_role() IS DISTINCT FROM 'superadmin' THEN
-    RAISE EXCEPTION 'Only the owner can review vendor requests';
+  IF v_source NOT IN ('sales', 'purchase') THEN
+    RAISE EXCEPTION 'Unknown vendor request source';
+  END IF;
+  IF (v_source = 'sales' AND NOT public.can_do('sales.billing', 'action'))
+     OR (v_source = 'purchase' AND NOT public.can_do('purchase.accounts', 'action')) THEN
+    RAISE EXCEPTION 'No permission to review vendor requests';
   END IF;
   RETURN coalesce((
     SELECT jsonb_agg(r.data || jsonb_build_object('id', r.id) ORDER BY r.data ->> 'time', r.updated_at)
     FROM public.app_records r
     WHERE r.collection = 'vendorRequests' AND r.data ->> 'status' = 'pending'
+      AND (
+        coalesce(r.data ->> 'source', case r.data ->> 'type' when 'Sales' then 'sales' when 'Purchase' then 'purchase' else '' end) = v_source
+        OR (r.data ->> 'type' = 'Transport' AND coalesce(r.data ->> 'source', '') = '')
+      )
       -- A manager may have added it directly in Master → Vendors meanwhile.
       AND NOT EXISTS (
         SELECT 1 FROM public.app_records v
@@ -107,15 +118,12 @@ AS $function$
 DECLARE
   v_request public.app_records%ROWTYPE;
   v_type text;
+  v_source text;
   v_name text;
   v_by text;
   v_vendor_id text;
   v_status text := CASE WHEN p_approve THEN 'approved' ELSE 'dismissed' END;
 BEGIN
-  IF public.my_role() IS DISTINCT FROM 'superadmin' THEN
-    RAISE EXCEPTION 'Only the owner can review vendor requests';
-  END IF;
-
   SELECT * INTO v_request
   FROM public.app_records
   WHERE collection = 'vendorRequests' AND id = p_id
@@ -128,6 +136,12 @@ BEGIN
   END IF;
 
   v_type := v_request.data ->> 'type';
+  v_source := coalesce(v_request.data ->> 'source', case v_type when 'Sales' then 'sales' when 'Purchase' then 'purchase' else '' end);
+  IF (v_source = 'sales' AND NOT public.can_do('sales.billing', 'action'))
+     OR (v_source = 'purchase' AND NOT public.can_do('purchase.accounts', 'action'))
+     OR (v_source = '' AND NOT (public.can_do('sales.billing', 'action') OR public.can_do('purchase.accounts', 'action'))) THEN
+    RAISE EXCEPTION 'No permission to review this vendor request';
+  END IF;
   v_name := btrim(coalesce(v_request.data ->> 'name', ''));
   SELECT data ->> 'name' INTO v_by FROM public.profiles WHERE id = auth.uid();
 

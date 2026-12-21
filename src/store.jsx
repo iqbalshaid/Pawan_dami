@@ -141,10 +141,11 @@ export function StoreProvider({ children }) {
     const n = pageReq.current.n + 1;
     pageReq.current = { key, page: pageName, sub, n };
     if (!quiet) setPage({ key, ready: false });
-    // Pending vendor names are deliberately a separate owner-only call. They
-    // are reviewed from Sales Billing and Purchase Accounts, never Dashboard.
-    const vendorRequestLoad = ['billing', 'accounts'].includes(pageName)
-      ? supabase.rpc('pending_vendor_requests')
+    // Pending vendor names are a separate page-authorized call. Sales Billing
+    // sees Sales requests; Purchase Accounts sees Purchase/Transport requests.
+    const vendorRequestSource = pageName === 'billing' ? 'sales' : pageName === 'accounts' ? 'purchase' : null;
+    const vendorRequestLoad = vendorRequestSource
+      ? supabase.rpc('pending_vendor_requests', { p_source: vendorRequestSource })
       : null;
     let { data, error } = await supabase.rpc('page_data', { p_page: pageName, p_sub: sub });
     const vendorRequestResult = vendorRequestLoad ? await vendorRequestLoad : null;

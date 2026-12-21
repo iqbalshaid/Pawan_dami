@@ -1,23 +1,23 @@
 import React, { useState } from 'react';
 import { useStore } from '../store.jsx';
-import { isSuperAdmin } from './auth.js';
 import Ico from './Icon.jsx';
 import { fmtDT } from './format.js';
 import { Empty } from './ui.jsx';
 
 /**
- * Owner-only queue for names typed during work before they exist in
+ * Page-authorized queue for names typed during work before they exist in
  * Master -> Vendors. Each page passes the workflow it is responsible for.
  */
 export default function VendorRequests({ source, title, subtitle }) {
-  const { state, user, reviewVendorRequest } = useStore();
+  const { state, can, reviewVendorRequest } = useStore();
   const [reviewingId, setReviewingId] = useState('');
-  if (!isSuperAdmin(user)) return null;
+  const module = source === 'sales' ? 'billing' : 'accounts';
+  if (!can(source, module, 'action')) return null;
 
   const rows = (state.vendorRequests || []).filter((r) => {
     // Sales/Purchase requests from before routing did not carry `source`.
     // Old transporter rows cannot be classified safely, so keep them available
-    // to the owner from either page until they are resolved. New ones are exact.
+    // to an authorized user from either page until they are resolved. New ones are exact.
     const requestSource = r.source || (r.type === 'Sales' ? 'sales' : r.type === 'Purchase' ? 'purchase' : '');
     return requestSource === source || (r.type === 'Transport' && !r.source);
   });

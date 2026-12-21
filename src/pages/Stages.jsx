@@ -1642,7 +1642,7 @@ export function BillingPage({ sub }) {
   const payCol = [{ label: 'Unpaid Payment', value: (a) => inr(invTotal(a) - sumPaid(paymentsOf(a.salesPay))) }];
   return (
     <>
-      <VendorRequests source="sales" title="New sales vendor requests" subtitle="Only the owner can see who requested a new vendor and add or dismiss it." />
+      <VendorRequests source="sales" title="New sales vendor requests" subtitle="Users with Invoice & Document Verification action access can add or dismiss requests." />
       <StagePage
       sub={sub} module="billing" title="Invoice & Document Verification" subtitle="Prepare the tax invoice and verify the documents after final weighment. Record customer payments (full or in parts) against the invoice."
       tabs={[
@@ -2016,7 +2016,7 @@ export function AccountsPage({ sub }) {
   const paymentTermsCol = { label: 'Payment Terms', value: (a) => a.payTerms || '—' };
   return (
     <>
-      <VendorRequests source="purchase" title="New purchase & transport vendor requests" subtitle="Only the owner can see who requested a new vendor and add or dismiss it." />
+      <VendorRequests source="purchase" title="New purchase & transport vendor requests" subtitle="Users with Accounts & Finance action access can add or dismiss requests." />
       <StagePage
       sub={sub} module="accounts" title="Accounts & Finance" subtitle="Enter the supplier bill and record full or part payments after the GRN."
       tabs={[
