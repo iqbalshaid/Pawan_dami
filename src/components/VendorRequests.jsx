@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { useStore } from '../store.jsx';
 import Ico from './Icon.jsx';
 import { fmtDT } from './format.js';
-import { Empty } from './ui.jsx';
 
 /**
  * Page-authorized queue for names typed during work before they exist in
@@ -21,6 +20,9 @@ export default function VendorRequests({ source, title, subtitle }) {
     const requestSource = r.source || (r.type === 'Sales' ? 'sales' : r.type === 'Purchase' ? 'purchase' : '');
     return requestSource === source || (r.type === 'Transport' && !r.source);
   });
+  // Keep the verification/accounts page focused on its actual work. The
+  // request card is useful only while there is at least one name to review.
+  if (!rows.length) return null;
   const review = async (row, approve) => {
     setReviewingId(row.id);
     try { await reviewVendorRequest(row.id, approve); } finally { setReviewingId(''); }
@@ -29,8 +31,7 @@ export default function VendorRequests({ source, title, subtitle }) {
   return (
     <div className="card" style={{ marginBottom: 16 }}>
       <div className="card-title"><h3>{title}</h3><span className="muted">{subtitle}</span></div>
-      {rows.length === 0 ? <Empty text="No new vendor requests." /> : (
-        <div className="tbl-scroll"><table className="tbl mini">
+      <div className="tbl-scroll"><table className="tbl mini">
           <thead><tr><th>Type</th><th>Vendor name</th><th>Requested by</th><th>Requested</th><th>Action</th></tr></thead>
           <tbody>{rows.map((r) => (
             <tr key={r.id}>
@@ -42,8 +43,7 @@ export default function VendorRequests({ source, title, subtitle }) {
               </td>
             </tr>
           ))}</tbody>
-        </table></div>
-      )}
+      </table></div>
     </div>
   );
 }
