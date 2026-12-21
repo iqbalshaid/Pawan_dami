@@ -1442,8 +1442,8 @@ function BillingForm({ a, sub, done, edit }) {
         <Field label="Insurance (₹)"><input type="number" value={f.other} onChange={(e) => { setInsTouched(true); set('other')(e); }} onBlur={(e) => { if (e.target.value !== '') setF((s) => ({ ...s, other: String(Math.round(Number(e.target.value) || 0)) })); }} placeholder="0" /> <small className="muted">₹25 per MT × {Math.round(linesQty * 1000) / 1000} MT</small></Field>
         <Field label="Item description on bill *" span={2} hint="Choose how every item line should print on this invoice.">
           <div style={{ display: 'flex', gap: 22, flexWrap: 'wrap' }}>
-            <label className="special-chk"><input type="radio" name="itemDisplay" checked={f.itemDisplay === 'full'} onChange={() => setF({ ...f, itemDisplay: 'full' })} /> <b>Full item with size</b> <span className="muted">(MS Strip 29-28 × 2.0)</span></label>
-            <label className="special-chk"><input type="radio" name="itemDisplay" checked={f.itemDisplay === 'name'} onChange={() => setF({ ...f, itemDisplay: 'name' })} /> <b>Product name only</b> <span className="muted">(MS Strip)</span></label>
+            <label className="special-chk"><input type="radio" name="itemDisplay" checked={f.itemDisplay === 'full'} onChange={() => setF({ ...f, itemDisplay: 'full' })} /> <b>Full item with size</b> <span className="muted">(MS Pipe 20 × 20 × 2.00)</span></label>
+            <label className="special-chk"><input type="radio" name="itemDisplay" checked={f.itemDisplay === 'name'} onChange={() => setF({ ...f, itemDisplay: 'name' })} /> <b>Product name only</b> <span className="muted">(MS Pipe)</span></label>
           </div>
         </Field>
       </div>
@@ -1465,7 +1465,7 @@ function BillingForm({ a, sub, done, edit }) {
         <Field label="Final Tax Invoice No. *" hint="Generated automatically"><input value={f.invoiceNo} readOnly /></Field>
         <Field label="HSN / SAC Code *" hint={!old?.hsn ? 'Filled from the material – change it if needed' : 'Printed on the tax invoice'}><input value={hsn} onChange={(e) => setHsn(e.target.value.replace(/[^0-9]/g, '').slice(0, 8))} inputMode="numeric" placeholder="e.g. 72111950" /></Field>
         <Field label="E-Way Bill No. *"><input value={f.ewayBill} onChange={set('ewayBill')} /></Field>
-        <Field label="Remark" span={2}><input value={f.remark} onChange={set('remark')} /></Field>
+        <Field label="Remarks (optional)" span={2}><input value={f.remark} onChange={set('remark')} placeholder="Print on the invoice only when entered" /></Field>
       </div>
 
       <h4>Document Verification</h4>

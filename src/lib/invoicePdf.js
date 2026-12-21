@@ -49,7 +49,7 @@ export const rupeesInWords = (amount) => {
   return `INR ${r}${paise ? ` and ${below100(paise)} Paise` : ''} Only`;
 };
 
-// A product may have been entered in an older master as "MS Strip 20-23 x 2.20".
+// A product may have been entered in an older master as "MS Pipe 20 x 20 x 2.00".
 // On a multi-line bill we print its plain product name; a one-item bill keeps its size.
 const DIMENSION_AT_END = /\s+(\d+(?:\.\d+)?(?:\s*[-x*×]\s*\d+(?:\.\d+)?)+)\s*(?:mm)?$/i;
 const plainProduct = (desc) => String(desc || '').trim().replace(DIMENSION_AT_END, '').trim();
@@ -71,6 +71,9 @@ const sourceLine = (a, line) => {
  * merged sections and large goods area stay consistent on every print.
  * It is also offered in Master -> Bill Format as a one-click starting format.
  */
+export const TALLY_INVOICE_FORMAT_FILE = 'Standard Tally-style tax invoice';
+export const isTallyInvoiceFormat = (format) => format?.kind === 'tally' || format?.file === TALLY_INVOICE_FORMAT_FILE;
+
 export const TALLY_INVOICE_TEMPLATE = String.raw`<style>
   * { box-sizing: border-box; }
   .tax-invoice { width:794px; min-height:1123px; margin:0; padding:22px 28px; color:#111; background:#fff; font-family:Arial,Helvetica,sans-serif; font-size:11px; line-height:1.18; }
@@ -166,8 +169,8 @@ export const TALLY_INVOICE_TEMPLATE = String.raw`<style>
   </table>
   <div class="tax-words"><span class="field-label">Tax Amount (in words) :</span> <b>{{tax_words}}</b></div>
   <table class="bottom"><tbody><tr>
-    <td style="width:50%"><span class="field-label">Company's PAN :</span> <b>{{company_pan}}</b><br><br><span class="field-label">Declaration</span><br><span class="declaration">We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.</span></td>
-    <td><div class="bank-title">Company's Bank Details</div><div><b>A/c Holder's Name</b> : {{bank_holder}}</div><div><b>Bank Name</b> : {{bank_name}}</div><div><b>A/c No.</b> : {{bank_account}}</div><div><b>Branch &amp; IFS Code</b> : {{bank_branch_ifsc}}</div><div class="sign">for {{company_name}}<br><br><br>Authorised Signatory</div></td>
+    <td style="width:50%">{{#remark}}<span class="field-label">Remarks :</span> <b>{{remark}}</b><br><br>{{/remark}}<span class="field-label">Declaration</span><br><span class="declaration">We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.</span></td>
+    <td><div class="bank-title">Company's Bank Details</div><div><b>Bank Name</b> : {{bank_name}}</div><div><b>A/c No.</b> : {{bank_account}}</div><div><b>Branch &amp; IFS Code</b> : {{bank_branch_ifsc}}</div><div class="sign">for {{company_name}}<br><br><br>Authorised Signatory</div></td>
   </tr></tbody></table>
   <div class="foot"><b>SUBJECT TO {{jurisdiction}} JURISDICTION</b><br>This is a Computer Generated Invoice</div>
 </div>`;
@@ -222,7 +225,7 @@ export async function invoiceData(a, state) {
     buyer_name: a.billingInfo?.party || a.party || '', buyer_address: a.billingInfo?.address || vendor?.address || '', buyer_gstin: buyerGst,
     buyer_state: buyerSt.name, buyer_state_code: buyerSt.code, consignee_name: a.billingInfo?.party || a.party || '',
     consignee_address: a.shipTo || order?.shipTo || a.billingInfo?.address || vendor?.address || '',
-    invoice_no: b.invoiceNo || '', invoice_date: dmy(b.time), delivery_note: a.no || '', order_no: orderRefText(a) || order?.no || '',
+    invoice_no: b.invoiceNo || '', invoice_date: dmy(b.time), delivery_note: a.no || '', order_no: orderRefText(a) || order?.no || '', remark: b.remark || '',
     order_date: dmy(order?.date), customer_ref: order?.custRef || '', eway_bill: b.ewayBill || '', gate_pass_no: a.dispatch?.gatePassNo || '',
     vehicle_no: a.transport?.vehicle || '', transporter: a.transport?.name || '', destination: a.shipTo || order?.shipTo || '',
     payment_terms: order?.paymentTerms || '', freight_terms: exWorks ? 'EX-Works' : 'FOR', delivery_note_date: dmy(a.dispatch?.time || b.time),
@@ -238,7 +241,12 @@ export async function invoiceData(a, state) {
   };
 }
 
-export const invoiceFormatOf = (settings) => (settings?.invoiceFormat?.html ? settings.invoiceFormat : null);
+export const invoiceFormatOf = (settings) => {
+  const format = settings?.invoiceFormat?.html ? settings.invoiceFormat : null;
+  // Earlier standard Tally templates were saved as a copy of the HTML. Keep
+  // those invoices on the latest maintained layout without touching uploads.
+  return format && isTallyInvoiceFormat(format) ? { ...format, html: TALLY_INVOICE_TEMPLATE } : format;
+};
 export async function invoiceHtml(a, state, html) {
   return safeDoc(fillTemplate(html, await invoiceData(a, state)));
 }
@@ -249,8 +257,8 @@ export const SAMPLE_INVOICE = {
   billingInfo: { party: 'Sample Customer Pvt. Ltd.', address: 'Industrial Area, Raipur, Chhattisgarh', gst: '22AAAAA0000A1Z5' },
   shipTo: 'Industrial Area, Raipur, Chhattisgarh', transport: { vehicle: 'CG 04 AB 1234', name: 'Sample Transport' },
   dispatch: { gatePassNo: 'GP-0001', time: new Date().toISOString() },
-  items: [{ desc: 'MS Strip', size: '20-23 x 2.20', qty: 10, uom: 'MT', rate: 58000 }],
-  billing: { invoiceNo: 'INV/26-27/0001', qty: 10, rate: 58000, taxable: 580000, freight: 0, other: 0, gstPct: 18, gstAmt: 104400, total: 684400, hsn: '72111950', ewayBill: 'EWB-0001', itemDisplay: 'full', time: new Date().toISOString(), lines: [{ desc: 'MS Strip', size: '20-23 x 2.20', qty: 10, rate: 58000, finalRate: 58000, basic: 580000 }] },
+  items: [{ desc: 'MS Pipe', size: '20 x 20 x 2.00', qty: 10, uom: 'MT', rate: 58000 }],
+  billing: { invoiceNo: 'INV/26-27/0001', qty: 10, rate: 58000, taxable: 580000, freight: 0, other: 0, gstPct: 18, gstAmt: 104400, total: 684400, hsn: '730630', ewayBill: 'EWB-0001', itemDisplay: 'full', time: new Date().toISOString(), lines: [{ desc: 'MS Pipe', size: '20 x 20 x 2.00', qty: 10, rate: 58000, finalRate: 58000, basic: 580000 }] },
 };
 
 /**
@@ -398,15 +406,15 @@ export async function downloadInvoice(a, state) {
     body: [[{ content: `Tax Amount (in words) : ${rupeesInWords(b.gstAmt)}`, styles: { fontStyle: 'bold' } }]],
   });
 
-  // ── PAN, declaration, bank, signature ──
+  // ── Remarks, declaration, bank, signature ──
   const bankLines = [
-    bank.bankHolder && `A/c Holder's Name : ${t(bank.bankHolder)}`, bank.bankName && `Bank Name : ${t(bank.bankName)}`,
+    bank.bankName && `Bank Name : ${t(bank.bankName)}`,
     bank.bankAccount && `A/c No. : ${t(bank.bankAccount)}`, (bank.bankBranch || bank.bankIfsc) && `Branch & IFS Code : ${t([bank.bankBranch, bank.bankIfsc].filter(Boolean).join(' & '))}`,
   ].filter(Boolean);
   autoTable(doc, {
     ...grid, startY: doc.lastAutoTable.finalY,
     body: [[
-      { content: `${co.pan ? `Company's PAN : ${t(co.pan)}\n` : ''}Declaration\nWe declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.\nAny kind of quality complaint will not be considered after the vehicle is unloaded.` },
+      { content: `${b.remark ? `Remarks : ${t(b.remark)}\n` : ''}Declaration\nWe declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.\nAny kind of quality complaint will not be considered after the vehicle is unloaded.` },
       { content: `${bankLines.length ? "Company's Bank Details\n" + bankLines.join('\n') + '\n\n' : '\n'}for ${t(co.name)}\n\n\n\nAuthorised Signatory`, styles: { halign: 'right' } },
     ]],
     columnStyles: { 0: { cellWidth: 270 } },

@@ -393,13 +393,13 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
   return (
     <Modal title={finish ? `Create ${L.advice} – ${advice.transport.vehicle}` : advice ? `Edit ${L.advice} – ${advice.no}` : `Create ${manual ? 'Manual ' : ''}${L.advice}${source ? ` – ${source.ref}` : ''}`} wide onClose={onClose}
       footer={rejecting
-        ? <><button className="btn" onClick={() => setRejecting(false)}>Back</button><button className="btn danger" disabled={!rejectReason.trim()} onClick={rejectArrival}>Reject Arrival</button></>
+        ? <><button className="btn" onClick={() => setRejecting(false)}>Back</button><button className="btn danger" onClick={rejectArrival}>Reject Arrival</button></>
         : <>{finish && <button className="btn danger" style={{ marginRight: 'auto' }} onClick={() => setRejecting(true)}>Reject Arrival</button>}<ModalFooter onClose={onClose} onSave={save} disabled={!valid} label={advice && !finish ? 'Save Changes' : 'Create Advice'} /></>}>
       {rejecting && (
         <div className="action-box">
           <b>Reject this vehicle's arrival?</b>
           <p className="muted" style={{ margin: '4px 0 8px' }}>No advice is made, the vehicle does not go to Gate In and it will not come inside. It moves to <b>Vehicle Arrival → Rejected</b>.</p>
-          <Field label="Reason for rejection *"><textarea rows={2} value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} placeholder="e.g. Wrong material / order already completed / vehicle not allowed" autoFocus /></Field>
+          <Field label="Reason for rejection (optional)"><textarea rows={2} value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} placeholder="e.g. Wrong material / order already completed / vehicle not allowed" autoFocus /></Field>
         </div>
       )}
       {!rejecting && late && (

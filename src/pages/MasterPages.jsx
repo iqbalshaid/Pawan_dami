@@ -16,7 +16,7 @@ import { importMessage, importRows } from '../components/importRows.js';
 import useSafeDelete from '../components/useSafeDelete.js';
 import Select from '../components/Select.jsx';
 import { DESIGN_DEFAULT, SAMPLE_PO, poHtml, poPdfBlob } from '../lib/poPdf.js';
-import { SAMPLE_INVOICE, TALLY_INVOICE_TEMPLATE, invoiceHtml } from '../lib/invoicePdf.js';
+import { SAMPLE_INVOICE, TALLY_INVOICE_FORMAT_FILE, TALLY_INVOICE_TEMPLATE, invoiceHtml, isTallyInvoiceFormat } from '../lib/invoicePdf.js';
 import { aiInvoiceTemplate, aiPoTemplate } from '../lib/aiScan.js';
 import { OLD_RATES, OLD_DATES, groupOfSize, inchOf } from '../lib/sizeDiffHistory.js';
 import TermsEditor, { cleanTerms } from '../components/TermsEditor.jsx';
@@ -768,7 +768,7 @@ export function BillFormatPage() {
   const [bank, setBank] = useState(() => ({
     holder: company.bankHolder || '', name: company.bankName || '', account: company.bankAccount || '', branch: company.bankBranch || '', ifsc: company.bankIfsc || '',
   }));
-  const html = draft?.html || cur?.html || '';
+  const html = draft?.html || (isTallyInvoiceFormat(cur) ? TALLY_INVOICE_TEMPLATE : cur?.html) || '';
 
   // Settings arrive after the page first mounts, so also copy saved company
   // details into these fields when the settings refresh.
@@ -803,7 +803,7 @@ export function BillFormatPage() {
     if (!draft) return;
     // Settings are loaded on every page, so retain the original only when it is small enough.
     const source = draft.src && draft.src.length <= 1_000_000 ? draft.src : '';
-    saveSettings({ invoiceFormat: { html: draft.html, file: draft.file, source, time: new Date().toISOString(), by: user.name } });
+    saveSettings({ invoiceFormat: { html: draft.html, file: draft.file, ...(draft.kind ? { kind: draft.kind } : {}), source, time: new Date().toISOString(), by: user.name } });
     setDraft(null);
   };
   const remove = () => confirm('Remove your bill format? New invoices will use the built-in tax invoice format again.') && saveSettings({ invoiceFormat: null });
@@ -811,7 +811,7 @@ export function BillFormatPage() {
   // tiny cells of a traditional Tally invoice from a photographed page.
   const useTallyStyle = () => {
     setErr('');
-    setDraft({ html: TALLY_INVOICE_TEMPLATE, file: 'Standard Tally-style tax invoice' });
+    setDraft({ html: TALLY_INVOICE_TEMPLATE, file: TALLY_INVOICE_FORMAT_FILE, kind: 'tally' });
   };
   const setBankField = (key) => (e) => setBank((s) => ({ ...s, [key]: e.target.value }));
   const bankChanged = bank.holder !== (company.bankHolder || '') || bank.name !== (company.bankName || '') || bank.account !== (company.bankAccount || '')
@@ -862,7 +862,7 @@ export function BillFormatPage() {
           </div>
           <button className="btn primary" style={{ marginTop: 12 }} disabled={!bankChanged} onClick={saveBank}>Save company bank details</button>
         </div>
-        <div className="alert info" style={{ marginTop: 12 }}><b>Item description:</b> while making each invoice, the billing user chooses either <b>Full item with size</b> (e.g. <b>MS Strip 29-28 × 2.0</b>) or <b>Product name only</b> (e.g. <b>MS Strip</b>).</div>
+        <div className="alert info" style={{ marginTop: 12 }}><b>Item description:</b> while making each sales invoice, the billing user chooses either <b>Full item with size</b> (e.g. <b>MS Pipe 20 × 20 × 2.00</b>) or <b>Product name only</b> (e.g. <b>MS Pipe</b>).</div>
         {html && (
           <div style={{ marginTop: 16 }}>
             <div className="card-title"><h3>Sample invoice preview</h3><span className="muted">Your saved bill data will replace these sample values when printing.</span></div>
