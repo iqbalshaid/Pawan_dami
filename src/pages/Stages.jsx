@@ -317,9 +317,15 @@ function ArrivalForm({ sub, advice, onClose }) {
   const pickTransporter = (name) => set('transporter', name);
   // the vehicle comes for an order: only orders not yet fully dispatched (Sales) / received (Purchase) are listed – the party is the order's party
   const orders = openOrders(sub, state.orders || [], state.advices);
-  // the truck is for a PARTY: every party that still has an open order is listed once; the order(s) are picked on the Loading / Unloading Advice
-  // (a truck can take the material of several orders of the party). A party with just one open order is linked to it straight away.
+  // The open-order parties are first so choosing one can link its order. Keep
+  // matching master vendors as suggestions too, but do not require a selection:
+  // a truck can arrive before the vendor has been added to Master.
+  const partyType = buy ? 'Purchase' : 'Sales';
   const parties = [...new Set([...(advice?.party ? [advice.party] : []), ...orders.map((x) => x.party)])];
+  const partyOptions = [...new Set([
+    ...parties,
+    ...(state.vendors || []).filter((v) => v.type === partyType).map((v) => v.name),
+  ].filter(Boolean))];
   const partyOrders = orders.filter((x) => x.party === f.party);
   const info = partyOrders[0];
   const pickParty = (name) => {
@@ -378,6 +384,7 @@ function ArrivalForm({ sub, advice, onClose }) {
         ...(buy ? { items: advItems, rate: advItems[0]?.rate || '', billAmount: Number(f.billAmount) > 0 ? Number(f.billAmount) : 0 } : {}),
         arrival: { ...arr0, biltyNo: f.biltyNo.trim().toUpperCase(), biltyPhoto: manualBilty ? '' : f.biltyPhoto, billNo: f.billNo.trim(), billPhoto: manualBill ? '' : f.billPhoto, editedAt: nowISO(), editedBy: user.name },
       });
+      requestVendor(partyType, f.party);
       requestVendor('Transport', f.transporter);
       onClose();
       return;
@@ -391,6 +398,7 @@ function ArrivalForm({ sub, advice, onClose }) {
       payTerms: [...new Set(partyOrders.map((x) => (buy ? (x.advance ? x.payText || 'Advance Payment' : '') : x.payText)).filter(Boolean))].join(' / '), special: partyOrders.some((x) => x.special), specialRemark: partyOrders.find((x) => x.special)?.specialRemark || '',
       arrival: { time: nowISO(), by: user.name, biltyNo: f.biltyNo.trim().toUpperCase(), biltyPhoto: manualBilty ? '' : f.biltyPhoto, billNo: f.billNo.trim(), billPhoto: manualBill ? '' : f.billPhoto },
     });
+    requestVendor(partyType, f.party);
     requestVendor('Transport', f.transporter);
     onClose();
   };
@@ -399,11 +407,8 @@ function ArrivalForm({ sub, advice, onClose }) {
       footer={<>{missing.length > 0 && <small className="muted" style={{ marginRight: 'auto' }}>Still needed: {missing.join(' · ')}</small>}<button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!ok} onClick={save}>{advice ? 'Save Changes' : 'Save Arrival'}</button></>}>
       <h4>Order</h4>
       <div className="form-grid">
-        <Field label={buy ? 'Vendor *' : 'Party *'} span={2} hint={parties.length ? 'Only parties that still have an order pending (not completely dispatched / received) are listed' : 'No party has a pending order – make the order first (an order that is fully dispatched / received is not listed)'}>
-          <Select value={f.party} onChange={(e) => pickParty(e.target.value)}>
-            <option value="">— Select party —</option>
-            {parties.map((x) => <option key={x} value={x}>{x}{orders.some((o) => o.party === x && o.special) ? '  ★ Special Party' : ''}</option>)}
-          </Select>
+        <Field label={buy ? 'Vendor *' : 'Party *'} span={2} hint="Choose an open-order party, a Master vendor, or type a new name. A new name is sent to the owner for review when saved.">
+          <Combo value={f.party} onChange={pickParty} options={partyOptions} placeholder={buy ? 'Select or enter vendor' : 'Select or enter party'} />
         </Field>
       </div>
       {partyOrders.length > 0 && (
