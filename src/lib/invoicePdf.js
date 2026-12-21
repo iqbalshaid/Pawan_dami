@@ -53,16 +53,38 @@ export const rupeesInWords = (amount) => {
 // On a multi-line bill we print its plain product name; a one-item bill keeps its size.
 const DIMENSION_AT_END = /\s+(\d+(?:\.\d+)?(?:\s*[-x*×]\s*\d+(?:\.\d+)?)+)\s*(?:mm)?$/i;
 const plainProduct = (desc) => String(desc || '').trim().replace(DIMENSION_AT_END, '').trim();
-const lineSize = (line) => [line?.size, line?.grade].filter(Boolean).join(' ').trim()
-  || (DIMENSION_AT_END.exec(String(line?.desc || '').trim())?.[1] || '');
-const itemText = (line, showSize) => {
-  const product = plainProduct(line?.desc) || String(line?.desc || '').trim() || 'Goods';
-  const size = lineSize(line);
-  return showSize && size ? `${product} ${size}` : product;
-};
 const sourceLine = (a, line) => {
   if (line?.desc) return line;
   return linesFor(a, line?.orderRef)[0] || line || {};
+};
+
+// The printed sales invoice deliberately has one commercial goods line. The
+// saved estimate/billing lines still retain every size and rate for audit.
+// Freight, insurance and GST remain separate invoice charges.
+const printedGoods = (a, b, unit, hsn) => {
+  const originals = Array.isArray(b?.lines) && b.lines.length ? b.lines : (a?.items || []);
+  const lineQty = originals.reduce((sum, raw) => {
+    const line = sourceLine(a, raw);
+    return sum + (Number(raw?.qty ?? line?.qty ?? line?.loadQty ?? line?.planQty) || 0);
+  }, 0);
+  const qty = Number(b?.qty) || lineQty;
+  const lineAmount = originals.reduce((sum, raw) => {
+    const line = sourceLine(a, raw);
+    const qtyOnLine = Number(raw?.qty ?? line?.qty ?? line?.loadQty ?? line?.planQty) || 0;
+    const rateOnLine = Number(raw?.finalRate ?? raw?.rate ?? line?.rate ?? 0) || 0;
+    return sum + (Number(raw?.basic) || (qtyOnLine * rateOnLine));
+  }, 0);
+  // Older invoices may not have `basic`; derive the goods amount by removing
+  // separately printed freight and insurance from the taxable value.
+  const materialValue = Number(b?.basic) || lineAmount || Math.max(0, (Number(b?.taxable) || 0) - (Number(b?.freight) || 0) - (Number(b?.other) || 0));
+  const source = sourceLine(a, originals[0]);
+  const product = plainProduct(source?.desc) || 'MS Pipe';
+  return {
+    sn: 1, product, description: product, size: '', hsn,
+    qty, unit: source?.uom || unit || 'MT',
+    rate: qty > 0 ? materialValue / qty : (Number(b?.rate) || 0),
+    amount: materialValue,
+  };
 };
 
 /**
@@ -190,21 +212,11 @@ export async function invoiceData(a, state) {
   const unit = unitOf(state.items || [], a.items?.[0]) || 'MT';
   const master = (state.items || []).find((m) => a.items?.some((i) => lineIsItem(i, m)));
   const hsn = b.hsn || master?.hsn || hsnOfName(a.items?.[0]?.desc);
-  const originals = Array.isArray(b.lines) && b.lines.length ? b.lines : (a.items || []);
-  // The billing user chooses this for every invoice. Older invoices keep the former full-item display.
-  const showSize = b.itemDisplay !== 'name';
-  const lines = originals.map((raw, index) => {
-    const line = sourceLine(a, raw);
-    const qty = Number(raw.qty ?? line.qty ?? b.qty ?? 0);
-    const rate = Number(raw.finalRate ?? raw.rate ?? line.rate ?? b.rate ?? 0);
-    const amount = Number(raw.basic ?? (qty * rate));
-    const product = plainProduct(line.desc) || 'Goods';
-    const size = lineSize(line);
-    return {
-      sn: index + 1, product, diff_type: raw.diffType || '', size: showSize ? size : '', description: itemText(line, showSize), hsn,
-      qty: qty.toFixed(3), unit: line.uom || unit, rate: money(rate), amount: money(amount),
-    };
-  });
+  const goods = printedGoods(a, b, unit, hsn);
+  const lines = [{
+    ...goods,
+    qty: goods.qty.toFixed(3), rate: money(goods.rate), amount: money(goods.amount),
+  }];
   const exWorks = termsOf(a) === 'ex';
   const half = Math.round((Number(b.gstAmt) || 0) * 50) / 100;
   const gstPct = Number(b.gstPct) || 0;
@@ -230,7 +242,7 @@ export async function invoiceData(a, state) {
     vehicle_no: a.transport?.vehicle || '', transporter: a.transport?.name || '', destination: a.shipTo || order?.shipTo || '',
     payment_terms: order?.paymentTerms || '', freight_terms: exWorks ? 'EX-Works' : 'FOR', delivery_note_date: dmy(a.dispatch?.time || b.time),
     lr_no: a.dispatch?.biltyNo || a.gateIn?.biltyNo || a.arrival?.biltyNo || '',
-    items: lines, total_qty: Number(b.qty || lines.reduce((sum, line) => sum + Number(line.qty), 0)).toFixed(3),
+    items: lines, total_qty: goods.qty.toFixed(3),
     taxable: money(b.taxable), freight: money(b.freight), other: money(b.other), cgst: money(half), sgst: money(Number(b.gstAmt) - half),
     igst: money(b.gstAmt), tax_total: money(b.gstAmt), grand_total: money(b.total), amount_words: rupeesInWords(b.total), tax_words: rupeesInWords(b.gstAmt),
     tax_hsn: hsn, gst_pct: `${gstPct}%`, cgst_pct: `${gstPct / 2}%`, sgst_pct: `${gstPct / 2}%`, igst_pct: `${gstPct}%`, item_unit: unit,
@@ -332,32 +344,15 @@ export async function downloadInvoice(a, state) {
   autoTable(doc, { ...grid, startY: 44, body: headBody, columnStyles: { 0: { cellWidth: 235 }, 1: { cellWidth: 160 } } });
 
   // ── goods: item, charges, GST ──
-  const qty = Number(b.qty) || 0;
-  const showSize = b.itemDisplay !== 'name';
-  const desc = a.items.map((i) => t(itemText(i, showSize))).filter(Boolean);
-  const itemWiseRate = (b.lines || []).some((line) => line.finalRate != null);
-  const lineRows = (b.lines || []).map((l, i) => [
-    { content: String(i + 1), styles: { halign: 'center' } },
-    {
-      content: t(itemText(sourceLine(a, l), showSize))
-        + (itemWiseRate ? `${l.pcs ? `\nPcs ${l.pcs}` : ''}\nBasic ${money(l.rate)} + Diff ${money(l.diff)} + Loading ${money(l.loading)}` : ''),
-      styles: { fontStyle: 'bold' },
-    },
-    hsn, { content: `${Number(l.qty).toFixed(3)} ${unit}`, styles: { halign: 'right', fontStyle: 'bold' } },
-    { content: money(itemWiseRate ? l.finalRate : l.rate), styles: { halign: 'right' } }, unit, { content: money(l.basic), styles: { halign: 'right' } },
-  ]);
-  const rows = lineRows.length ? lineRows : [[
+  const goods = printedGoods(a, b, unit, hsn);
+  const qty = goods.qty;
+  const rows = [[
     { content: '1', styles: { halign: 'center' } },
-    { content: `${desc[0] || 'Goods'}${desc.length > 1 ? '\n' + desc.slice(1).join('\n') : ''}`, styles: { fontStyle: 'bold' } },
+    { content: t(goods.description), styles: { fontStyle: 'bold' } },
     hsn, { content: `${qty.toFixed(3)} ${unit}`, styles: { halign: 'right', fontStyle: 'bold' } },
-    { content: money(b.rate), styles: { halign: 'right' } }, unit, { content: money(b.basic), styles: { halign: 'right' } },
+    { content: money(goods.rate), styles: { halign: 'right' } }, unit, { content: money(goods.amount), styles: { halign: 'right' } },
   ]];
   const charge = (label, amt, pct) => Number(amt) && rows.push(['', { content: label, styles: { fontStyle: 'bolditalic', halign: 'right' } }, '', '', pct ? { content: `${pct}`, styles: { halign: 'right' } } : '', pct ? '%' : '', { content: money(amt), styles: { halign: 'right' } }]);
-  // For item-wise invoices, Difference and Loading are already part of each final rate.
-  if (!itemWiseRate) {
-    charge('Gauge / Size Difference', b.gauge);
-    charge('Additional Charges', b.extra);
-  }
   charge('Freight / Transport Charges', b.freight);
   charge('Insurance', b.other);
   const gst = Number(b.gstPct) || 0;
@@ -367,15 +362,12 @@ export async function downloadInvoice(a, state) {
   rows.push([{ content: '', styles: { minCellHeight: 70 } }, '', '', '', '', '', '']);
   rows.push(['', { content: 'Total', styles: { halign: 'right', fontStyle: 'bold' } }, '', { content: `${qty.toFixed(3)} ${unit}`, styles: { halign: 'right', fontStyle: 'bold' } }, '', '', { content: `Rs. ${money(b.total)}`, styles: { halign: 'right', fontStyle: 'bold' } }]);
   // Diff. Type (Old / New) of each item, chosen in the billing form – an extra column after the description
-  const showDT = itemWiseRate && lineRows.length > 0 && (b.lines || []).some((l) => l.diffType);
-  if (showDT) rows.forEach((r, i) => r.splice(2, 0, i < lineRows.length ? { content: b.lines[i].diffType || 'Old', styles: { halign: 'center' } } : ''));
-  const dt = showDT ? 1 : 0;
   autoTable(doc, {
     ...grid, startY: doc.lastAutoTable.finalY,
-    head: [['Sl\nNo.', 'Description of Goods', ...(showDT ? ['Diff.\nType'] : []), 'HSN/SAC', 'Quantity', itemWiseRate ? 'Final Rate' : 'Rate', 'per', 'Amount']],
+    head: [['Sl\nNo.', 'Description of Goods', 'HSN/SAC', 'Quantity', 'Rate', 'per', 'Amount']],
     headStyles: { fillColor: [255, 255, 255], textColor: 20, fontStyle: 'normal', halign: 'center' },
     body: rows,
-    columnStyles: { 0: { cellWidth: 28 }, ...(showDT ? { 2: { cellWidth: 36 } } : {}), [2 + dt]: { cellWidth: 56 }, [3 + dt]: { cellWidth: 82 }, [4 + dt]: { cellWidth: 56 }, [5 + dt]: { cellWidth: 32, halign: 'center' }, [6 + dt]: { cellWidth: 78 } },
+    columnStyles: { 0: { cellWidth: 28 }, 2: { cellWidth: 56 }, 3: { cellWidth: 82 }, 4: { cellWidth: 56 }, 5: { cellWidth: 32, halign: 'center' }, 6: { cellWidth: 78 } },
     didParseCell: (d) => { if (d.section === 'body' && d.row.index < rows.length - 1 && d.row.index > 0) d.cell.styles.lineWidth = { left: 0.5, right: 0.5, top: 0, bottom: 0 }; },
   });
 

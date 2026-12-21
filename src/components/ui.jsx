@@ -187,6 +187,13 @@ const Row = ({ k, v }) => (
 export const rateOfAdvice = (a, state) =>
   Number(a.rate) || Number(a.items.find((i) => Number(i.rate) > 0)?.rate) || Number(orderInfo(state.orders, state.advices, a)?.rate) || 0;
 export const rateText = (r) => (Number(r) > 0 ? Number(r).toLocaleString('en-IN') : '—');
+/** A truck can serve multiple orders, so label every displayed rate with its own order. */
+export const orderRateText = (a, state) => {
+  const infos = orderInfos(state.orders, state.advices, a);
+  if (infos.length) return infos.map((info) => `${info.ref}: ${rateText(info.rate)}`).join(' / ');
+  const rates = [...new Set((a.items || []).map((i) => Number(i.rate)).filter((r) => r > 0))];
+  return rates.length ? rates.map(rateText).join(' / ') : rateText(rateOfAdvice(a, state));
+};
 
 /** Pink "★ Special Party" marker – shown next to the party name wherever it appears. */
 export const SpecialTag = ({ on, remark }) => (on ? <span className="badge special" title={remark || 'Special party'}>★ Special Party</span> : null);
@@ -254,7 +261,6 @@ export function AdviceSummary({ a, compact, hideItems, minimal, rate, orderBox, 
   const payText = payList.join(' / ');
   const advance = allInfos.some((x) => x.advance) || /advance/i.test(a.payTerms || '');
   const multi = isMulti(a); // one truck, several orders of the party – every line has its own order and rate
-  const rateShown = multi ? [...new Set(a.items.map((i) => Number(i.rate)).filter((x) => x > 0))].map((x) => rateText(x)).join(' / ') : advRate ? rateText(advRate) : '';
   return (
     <div className="summary">
       <div className="sum-top">
@@ -267,13 +273,12 @@ export function AdviceSummary({ a, compact, hideItems, minimal, rate, orderBox, 
       </div>
       {(special || advance) && <div style={{ margin: '6px 0' }}><SpecialTag on={special} remark={specialRemark} /><AdvanceTag on={advance} />{special && specialRemark && <span className="muted"> {specialRemark}</span>}</div>}
 
-      {minimal ? <div className="grid2"><Row k={L.party} v={a.party} /><Row k="Order Ref" v={orderRefText(a)} />{rate && <Row k="Rate (₹/MT)" v={rateShown} />}{rate && a.billAmount > 0 && <Row k="Bill Amount (₹)" v={Number(a.billAmount).toLocaleString('en-IN')} />}{payText && <Row k="Payment Terms" v={payText} />}</div> : <div className="grid2">
+      {minimal ? <div className="grid2"><Row k={L.party} v={a.party} /><Row k="Order Ref" v={orderRefText(a)} />{rate && a.billAmount > 0 && <Row k="Bill Amount (₹)" v={Number(a.billAmount).toLocaleString('en-IN')} />}{payText && <Row k="Payment Terms" v={payText} />}</div> : <div className="grid2">
         <Row k={L.party} v={a.party} />
         <Row k="Order Ref" v={orderRefText(a)} />
         <Row k="Transporter" v={a.transport.name} />
         <Row k="Bilty / LR" v={a.gateIn?.biltyNo || (a.gateIn?.biltyPhoto ? 'Photo uploaded at Gate-In' : 'Recorded at Gate-In')} />
         <Row k="Payment Terms" v={payText || 'Not set'} />
-        {rate && <Row k="Rate (₹/MT)" v={rateShown} />}
         {rate && a.billAmount > 0 && <Row k="Bill Amount (₹)" v={Number(a.billAmount).toLocaleString('en-IN')} />}
         <Row k="Required Qty" v={a.reqQty ? `${a.reqQty} ${tu}`.trim() : ''} />
         <Row k={`Planned ${act} Qty`} v={total ? `${total} ${tu}`.trim() : ''} />
@@ -294,7 +299,7 @@ export function AdviceSummary({ a, compact, hideItems, minimal, rate, orderBox, 
       )}
 
       {a.adviceLate && <div className="alert warn">Advice was made late{a.adviceLate.lateMin ? ` by ${minText(a.adviceLate.lateMin)}` : ''} – reason: “{a.adviceLate.reason}”</div>}
-      {infos.map((info) => <OrderBox key={info.ref} info={info} showRate={false} />)}
+      {infos.map((info) => <OrderBox key={info.ref} info={info} />)}
 
       {!hideItems && <>
       <h4>Material to {act === 'Loading' ? 'load' : 'unload'}</h4>

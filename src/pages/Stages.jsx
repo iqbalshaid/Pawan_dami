@@ -11,7 +11,7 @@ import Combo from '../components/Combo.jsx';
 import Tabs from '../components/Tabs.jsx';
 import { useListFilter } from '../components/ListFilter.jsx';
 import { AdvanceTag, Badge, SpecialTag, Empty, Modal, PageHead, fileToDataUrl } from '../components/ui.jsx';
-import { baseName, Field, PhotoInput, materialText, materialNames, materialSizes, kg, loadedTotal, netOf, netText, plannedTotal, wtLabel } from '../components/ui.jsx';
+import { baseName, Field, PhotoInput, materialText, materialNames, materialSizes, kg, loadedTotal, netOf, netText, orderRateText, plannedTotal, wtLabel } from '../components/ui.jsx';
 import History from '../components/History.jsx';
 import { doneBy, fmtDT, fmtDate, inr, nowISO } from '../components/format.js';
 import { useStore } from '../store.jsx';
@@ -1370,11 +1370,11 @@ function BillingForm({ a, sub, done, edit, mode = 'invoice' }) {
   const [verified, setVerified] = useState(a.docVerify ? a.docVerify.verified || 'Yes' : ''); // '' | 'Yes' | 'No'
   const [verificationRemark, setVerificationRemark] = useState(a.docVerify?.remark || '');
   const [f, setF] = useState(old ? {
-    freight: exWorks ? '' : String(old.freight || ''), other: String(old.other || ''), gstPct: String(old.gstPct ?? '18'), itemDisplay: old.itemDisplay || 'name',
+    freight: exWorks ? '' : String(old.freight || ''), other: String(old.other || ''), gstPct: String(old.gstPct ?? '18'),
     invoiceNo: savedInvoice?.invoiceNo || nextInvoiceNo(), ewayBill: savedInvoice?.ewayBill || '', remark: savedInvoice?.remark || '',
   } : {
     freight: exWorks ? '' : String(a.freight || ''), other: '',
-    gstPct: '18', itemDisplay: 'name', invoiceNo: nextInvoiceNo(), ewayBill: '', remark: '',
+    gstPct: '18', invoiceNo: nextInvoiceNo(), ewayBill: '', remark: '',
   });
   // Insurance is charged in whole rupees: ₹583.25 becomes ₹583 and ₹583.67 becomes ₹584.
   // Keep this here as well as in the input so a value saved without leaving the field is still correct.
@@ -1421,7 +1421,7 @@ function BillingForm({ a, sub, done, edit, mode = 'invoice' }) {
   return (
     <>
       <div className="alert info">
-        Final weight: <b>{netText(a)}</b> {net != null && <>(Tare {kg(a.tare.weight)} → Final {kg(a.final.weight)})</>} · Planned {plannedTotal(a)}{loadedTotal(a) !== plannedTotal(a) && <> · <b>Loaded {loadedTotal(a)}</b></>} · Order rate ₹ {Number(a.rate || 0).toLocaleString('en-IN')}
+        Final weight: <b>{netText(a)}</b> {net != null && <>(Tare {kg(a.tare.weight)} → Final {kg(a.final.weight)})</>} · Planned {plannedTotal(a)}{loadedTotal(a) !== plannedTotal(a) && <> · <b>Loaded {loadedTotal(a)}</b></>} · Order rate(s): <b>{orderRateText(a, state)}</b>
       </div>
       <div className="alert info">Freight terms: <b>{termsText(a.type, termsOf(a))}</b></div>
       {a.final?.method === 'photo' && typeof a.final?.weight !== 'number' && <div className="alert warn">Final weight is in the slip photo – enter the quantity from the slip.</div>}
@@ -1460,12 +1460,6 @@ function BillingForm({ a, sub, done, edit, mode = 'invoice' }) {
           <input type="number" value={exWorks ? '' : f.freight} onChange={set('freight')} placeholder="0" disabled={exWorks} />
         </Field>
         <Field label="Insurance (₹)"><input type="number" value={f.other} onChange={(e) => { setInsTouched(true); set('other')(e); }} onBlur={(e) => { if (e.target.value !== '') setF((s) => ({ ...s, other: String(Math.round(Number(e.target.value) || 0)) })); }} placeholder="0" /> <small className="muted">₹25 per MT × {Math.round(linesQty * 1000) / 1000} MT</small></Field>
-        <Field label="Item description on bill *" span={2} hint="Choose how every item line should print on this invoice.">
-          <div style={{ display: 'flex', gap: 22, flexWrap: 'wrap' }}>
-            <label className="special-chk"><input type="radio" name="itemDisplay" checked={f.itemDisplay === 'full'} onChange={() => setF({ ...f, itemDisplay: 'full' })} /> <b>Full item with size</b> <span className="muted">(MS Pipe 20 × 20 × 2.00)</span></label>
-            <label className="special-chk"><input type="radio" name="itemDisplay" checked={f.itemDisplay === 'name'} onChange={() => setF({ ...f, itemDisplay: 'name' })} /> <b>Product name only</b> <span className="muted">(MS Pipe)</span></label>
-          </div>
-        </Field>
       </div>
       <table className="tbl mini amt">
         <tbody>
@@ -1536,7 +1530,7 @@ function BillingForm({ a, sub, done, edit, mode = 'invoice' }) {
         }));
         const calculation = {
           qty: Math.round(linesQty * 1000) / 1000, rate: Math.round(averageRate * 100) / 100, basic, gauge, lines: savedLines,
-          extra, freight: freightAmt, terms: termsOf(a), other: n('other'), itemDisplay: f.itemDisplay,
+          extra, freight: freightAmt, terms: termsOf(a), other: n('other'), itemDisplay: 'name',
           taxable, gstPct: n('gstPct'), gstAmt, total,
           time: (estimateMode ? savedEstimate : savedInvoice)?.time || time,
           by: (estimateMode ? savedEstimate : savedInvoice)?.by || who,

@@ -4,7 +4,7 @@ import { useStore } from '../store.jsx';
 import { labelsFor, stepTat, tatRuleFor, tatStatusText } from '../data.js';
 import { fmtWeekDT } from './format.js';
 import { PrintSlipButton } from './PrintSlipButton.jsx';
-import { AdvanceTag, AdviceSummary, Badge, adviceMaker, SpecialTag, Empty, Modal, PageHead, fmtDT, materialNames, materialSizes, rateOfAdvice, rateText, statusText } from './ui.jsx';
+import { AdvanceTag, AdviceSummary, Badge, adviceMaker, SpecialTag, Empty, Modal, PageHead, fmtDT, materialNames, materialSizes, orderRateText, statusText } from './ui.jsx';
 import { ExportButtons } from './DataIO.jsx';
 import Tabs from './Tabs.jsx';
 import { usePaged } from './Pager.jsx';
@@ -42,7 +42,7 @@ export default function StagePage({ sub, module, title, subtitle, tabs, minimalS
   const money = module === 'billing' || module === 'accounts';
   // the weighments (first / final / net) are shown on every step after the final weighment
   const showWeights = money || ['gatepass', 'grn'].includes(module);
-  const rateCol = money && { label: 'Rate (₹/MT)', value: (a) => rateText(rateOfAdvice(a, state)) };
+  const rateCol = money && { label: 'Order Rate (₹/MT)', value: (a) => orderRateText(a, state) };
   // History tabs: who did THIS step
   const STEP_BY = {
     gatein: (a) => a.gateIn?.by, weighin: (a) => a.tare?.by, loading: (a) => a.loading?.endBy || a.loading?.by, weighout: (a) => a.final?.by,

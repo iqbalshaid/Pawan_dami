@@ -34,6 +34,8 @@ export async function downloadEstimate(a, state) {
   const totalQty = Number(b.qty) || savedLines.reduce((sum, line) => sum + (Number(line.qty) || 0), 0);
   const materialValue = Number(b.basic) || 0;
   const finalRate = totalQty ? materialValue / totalQty : Number(b.rate) || 0;
+  const basicRates = [...new Set(savedLines.map((line) => Number(line.rate) || 0).filter((rate) => rate > 0))];
+  const basicRateSummary = basicRates.length > 1 ? basicRates.map(money).join('\n') : money(basicRates[0] || b.rate);
 
   doc.setFont(undefined, 'bold'); doc.setFontSize(17);
   doc.text(clean(co.name), margin, 32);
@@ -67,7 +69,8 @@ export async function downloadEstimate(a, state) {
   });
   rows.push([
     { content: 'Total', colSpan: 5, styles: { fontStyle: 'bold', halign: 'right' } },
-    { content: `${qty(totalQty)} MT`, styles: { fontStyle: 'bold', halign: 'right' } }, '',
+    { content: `${qty(totalQty)} MT`, styles: { fontStyle: 'bold', halign: 'right' } },
+    { content: basicRateSummary, styles: { fontStyle: 'bold', halign: 'right' } },
     { content: money(b.gauge), styles: { fontStyle: 'bold', halign: 'right' } },
     { content: money(b.extra), styles: { fontStyle: 'bold', halign: 'right' } },
     { content: money(finalRate), styles: { fontStyle: 'bold', halign: 'right' } },

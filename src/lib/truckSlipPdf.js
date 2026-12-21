@@ -1,4 +1,4 @@
-import { materialText, netText, rateOfAdvice, plannedTotal, loadedTotal } from '../components/ui.jsx';
+import { materialText, netText, orderRateText, plannedTotal, loadedTotal } from '../components/ui.jsx';
 import { fmtDT } from '../components/format.js';
 import { orderRefText } from '../data.js';
 import { printPdf } from './printPdf.js';
@@ -26,7 +26,7 @@ export async function printTruckSlip(a, state, opts = {}) {
   doc.text(t(String(opts.title || (buy ? 'Unloading Advice' : 'Loading Advice')).toUpperCase()), w / 2, 96, { align: 'center' });
   doc.setLineWidth(0.8); doc.line(40, 106, w - 40, 106);
 
-  const rate = opts.rate ? rateOfAdvice(a, state) : 0;
+  const rate = opts.rate ? orderRateText(a, state) : '';
   const rows = [
     ['Advice No.', a.no],
     ['Date', fmtDT(a.arrival?.time || a.date)],
@@ -39,7 +39,7 @@ export async function printTruckSlip(a, state, opts = {}) {
     ['Material', materialText(a)],
     [buy ? 'Planned Unloading Qty' : 'Planned Loading Qty', plannedTotal(a) || ''],
     ...(a.loading?.end ? [[buy ? 'Unloaded Qty' : 'Loaded Qty', loadedTotal(a) || '']] : []),
-    ...(rate ? [['Rate (Rs./MT)', rate.toLocaleString('en-IN')]] : []),
+    ...(rate ? [['Order Rate (Rs./MT)', rate]] : []),
     ...(opts.weights && (a.tare || a.final) ? [
       [`First Weighment (${buy ? 'loaded' : 'empty'} vehicle)`, wt(a.tare)],
       [`Final Weighment (${buy ? 'empty' : 'loaded'} vehicle)`, wt(a.final)],

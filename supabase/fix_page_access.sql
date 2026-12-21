@@ -22,7 +22,7 @@ AS $function$
     else case p_stage
       when 'CREATED' then 'gatein' when 'GATED_IN' then 'weighin' when 'TARE_DONE' then 'loading'
       when 'LOADED' then 'weighout' when 'ADJUSTMENT' then 'adjustment' when 'FINAL_DONE' then 'billing' when 'BILLED' then 'docverify'
-      when 'DOC_OK' then 'docverify' when 'GATEPASS' then 'clearance' when 'CLEARED' then 'gateout' end
+      when 'DOC_OK' then 'docverify' when 'GATEPASS' then 'gatepass' when 'CLEARED' then 'gateout' end
   end
 $function$;
 
@@ -180,6 +180,14 @@ begin
           or (t = 'purchase' and public.can_do('purchase.grn', 'action'))
         ) then
           raise exception 'No permission for the invoice quantity adjustment step';
+        end if;
+      elsif t = 'sales' and old.data ->> 'stage' = 'GATEPASS' then
+        if not (
+          public.can_do('sales.gatepass', 'action')
+          or public.can_do('sales.billing', 'action')
+          or public.can_do('sales.docverify', 'action')
+        ) then
+          raise exception 'No permission for the Gate Pass step';
         end if;
       elsif not public.can_do(t || '.' || public.module_at(old.data ->> 'stage', t), 'action') then
         raise exception 'No permission for the % step', public.module_at(old.data ->> 'stage', t);
