@@ -877,6 +877,8 @@ function LoadForm({ a, sub, done, edit }) {
   const swapped = (i) => !i.extra && i.orig && ['desc', 'size', 'grade'].some((k) => String(i[k] || '').trim() !== String(i.orig[k] || '').trim());
   const [changeNote, setChangeNote] = useState(edit ? a.loading?.changeNote || '' : '');
   const [unloadPhoto, setUnloadPhoto] = useState(edit ? a.loading?.photo || '' : '');
+  const [handledBy, setHandledBy] = useState(edit ? a.loading?.handledBy || '' : '');
+  const handledByLabel = act === 'Loading' ? 'Loaded by' : 'Unloaded by';
   const setItem = (x, k, v) => setItems((s) => s.map((it, n) => (n === x ? { ...it, [k]: v } : it)));
   // Item → Size → Grade dropdowns from Item Master. Changing the item picks its first size / grade,
   // changing the size picks its first grade, so the row always stays a valid Item Master combination.
@@ -967,6 +969,9 @@ function LoadForm({ a, sub, done, edit }) {
         <Field label={`${act} photo (optional)`} span={2} hint={`Photo of the truck during ${act.toLowerCase()} – camera opens on mobile`}>
           <PhotoInput value={unloadPhoto} onChange={setUnloadPhoto} />
         </Field>
+        <Field label={`${handledByLabel} (optional)`} span={2}>
+          <input value={handledBy} placeholder={`Enter name of the person who ${verb} the material`} onChange={(e) => setHandledBy(e.target.value)} />
+        </Field>
       </div>
       {changed && (
         <div className="form-grid">
@@ -985,8 +990,8 @@ function LoadForm({ a, sub, done, edit }) {
           return [{ ...row, ...orig, loadQty: 0 }, { ...row, reqQty: 0, planQty: 0, extra: true }];
         });
         updateAdvice(a.id, edit
-          ? { items: saved, loading: { ...a.loading, changeNote: note, photo: unloadPhoto, editedBy: who, editedAt: nowISO() } }
-          : { stage: 'LOADED', items: saved, loading: { end: nowISO(), by: who, endBy: who, changeNote: note, photo: unloadPhoto } });
+          ? { items: saved, loading: { ...a.loading, changeNote: note, photo: unloadPhoto, handledBy: handledBy.trim(), editedBy: who, editedAt: nowISO() } }
+          : { stage: 'LOADED', items: saved, loading: { end: nowISO(), by: who, endBy: who, changeNote: note, photo: unloadPhoto, handledBy: handledBy.trim() } });
         done();
       }}>
         {edit ? 'Save Changes' : `Save ${act}`}
@@ -1025,6 +1030,7 @@ function LoadingHistory({ a }) {
       rows={(l) => [
         ['Recorded', doneBy(l.end, l.endBy || l.by)],
         ['Qty', `Advice ${plannedTotal(a)} → ${act === 'Loading' ? 'Loaded' : 'Unloaded'} ${loadedTotal(a)}`],
+        l.handledBy && [act === 'Loading' ? 'Loaded by' : 'Unloaded by', l.handledBy],
         l.changeNote && ['Item change', <span className="tone-amber">{l.changeNote}</span>],
         l.editedAt && ['Last edited', doneBy(l.editedAt, l.editedBy)],
       ]}
