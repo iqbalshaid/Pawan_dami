@@ -1301,8 +1301,51 @@ export function InvoiceQuantityAdjustmentPage({ sub }) {
 
 /* ═══════════ 7. Invoice & Document Verification ═══════════ */
 
+// The agreed order rate remains the comparison point even after Accounts
+// corrects a commercial document. It is saved on each estimate line first.
+const rateKey = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const sameRateItem = (orderItem, line) => {
+  const orderName = rateKey(baseName(orderItem?.desc));
+  const lineName = rateKey(baseName(line?.desc));
+  const sameName = !orderName || !lineName || orderName === lineName || lineName.startsWith(orderName) || orderName.startsWith(lineName);
+  const orderSize = rateKey(orderItem?.size);
+  const lineSize = rateKey(line?.size);
+  return sameName && (!orderSize || !lineSize || orderSize === lineSize);
+};
+const originalBasicRate = (a, line, state) => {
+  const saved = Number(line?.orderRate);
+  if (saved > 0) return saved;
+  const ref = line?.orderRef || a.orderRef;
+  const order = orderInfo(state.orders, state.advices, { type: a.type, orderRef: ref })?.o;
+  const match = order?.items?.find((item) => sameRateItem(item, line))
+    || (order?.items?.length === 1 ? order.items[0] : null)
+    || order?.items?.find((item) => Number(item.baseRate ?? item.rate) > 0);
+  return Number(match?.baseRate ?? match?.rate ?? order?.po?.rate ?? 0) || 0;
+};
+// Sales: lower basic rate = Debit Note, higher = Credit Note.
+// Purchase: lower basic rate = Credit Note, higher = Debit Note.
+const documentRouteFor = (a, lines, state) => {
+  const variance = lines.reduce((sum, line) => {
+    const original = originalBasicRate(a, line, state);
+    return original > 0 ? sum + ((Number(line.rate) || 0) - original) * (Number(line.qty) || 0) : sum;
+  }, 0);
+  const direction = variance < -0.005 ? 'decrease' : variance > 0.005 ? 'increase' : 'same';
+  const documentType = direction === 'same'
+    ? 'Final Bill'
+    : a.type === 'sales'
+      ? (direction === 'decrease' ? 'Debit Note' : 'Credit Note')
+      : (direction === 'decrease' ? 'Credit Note' : 'Debit Note');
+  return { documentType, direction, variance: Math.round(variance * 100) / 100 };
+};
+const savedDocumentType = (a) => a.billing?.documentType || a.accounts?.estimate?.documentType || a.estimate?.documentType || 'Final Bill';
+const documentTypeBadge = (a) => {
+  const type = savedDocumentType(a);
+  const tone = type === 'Debit Note' ? 'amber' : type === 'Credit Note' ? 'red' : 'green';
+  return <span className={`badge ${tone}`}>{type}</span>;
+};
+
 function BillingForm({ a, sub, done, edit, mode = 'invoice' }) {
-  const { updateAdvice, updateOrder, state } = useStore();
+  const { updateAdvice, state } = useStore();
   const [who, whoField] = useIncharge(sub, 'billing');
   const estimateMode = mode === 'estimate';
   // Next invoice number: INV/<financial year>/<running no.>, e.g. INV/26-27/0001 (April–March year)
@@ -1348,6 +1391,7 @@ function BillingForm({ a, sub, done, edit, mode = 'invoice' }) {
         index, orderRef: line.orderRef || item.orderRef || a.orderRef || '', desc: line.desc || item.desc || '', size: line.size || item.size || '', grade: line.grade || item.grade || '',
         pcs: String(saved?.pcs ?? line.pcs ?? item.pcs ?? ''),
         qty: String(qty), rate: String(saved?.rate ?? item.rate ?? a.rate ?? ''),
+        orderRate: Number(saved?.orderRate) || originalBasicRate(a, { ...item, ...line, orderRef: line.orderRef || item.orderRef || a.orderRef || '' }, state),
         // Difference of the size as it was on the party's order date (Master → Size Difference): an order placed before a rate change keeps the older rate
         ...(() => {
           if (saved?.diff != null || old) return { diff: String((saved?.diff ?? Number(old?.gauge || 0) / totalQty) || ''), diffType: saved?.diffType || '' };
@@ -1391,6 +1435,7 @@ function BillingForm({ a, sub, done, edit, mode = 'invoice' }) {
     const finalRate = rate + diff + loading;
     return { ...line, qty, rate, diff, loading, finalRate, amount: qty * finalRate };
   });
+  const documentRoute = documentRouteFor(a, calculatedLines, state);
   const linesQty = calculatedLines.reduce((sum, line) => sum + line.qty, 0);
   // Insurance starts at ₹25 per MT of the invoice quantity, rounded to the nearest whole rupee.
   // Once the user types a value it stays as typed (and is rounded when they leave the field).
@@ -1424,12 +1469,16 @@ function BillingForm({ a, sub, done, edit, mode = 'invoice' }) {
         Final weight: <b>{netText(a)}</b> {net != null && <>(Tare {kg(a.tare.weight)} → Final {kg(a.final.weight)})</>} · Planned {plannedTotal(a)}{loadedTotal(a) !== plannedTotal(a) && <> · <b>Loaded {loadedTotal(a)}</b></>} · Order rate(s): <b>{orderRateText(a, state)}</b>
       </div>
       <div className="alert info">Freight terms: <b>{termsText(a.type, termsOf(a))}</b></div>
+      <div className={`alert ${documentRoute.documentType === 'Final Bill' ? 'ok' : 'warn'}`}>
+        Basic-rate document route: <b>{documentRoute.documentType}</b>
+        {documentRoute.direction !== 'same' && <> ({documentRoute.direction === 'decrease' ? 'decreased' : 'increased'} from the order basic rate)</>}.
+      </div>
       {a.final?.method === 'photo' && typeof a.final?.weight !== 'number' && <div className="alert warn">Final weight is in the slip photo – enter the quantity from the slip.</div>}
       <InvoiceAdjustedQuantity a={a} />
       {whoField}
 
       <h4>Item-wise {estimateMode ? 'Estimate' : 'Invoice'} Calculation</h4>
-      <p className="muted" style={{ margin: '0 0 6px' }}>Final rate = Basic Rate + Difference + Loading. Item quantity is taken from Invoice Quantity Adjustment.</p>
+      <p className="muted" style={{ margin: '0 0 6px' }}>Size, rates and charges can be corrected here for the commercial document. Item quantity is taken from Invoice Quantity Adjustment.</p>
       <div className="tbl-scroll">
       <table className="tbl mini invoice-price">
         <thead><tr><th>S. No.</th><th>Item</th><th>Size Description</th>{a.type !== 'purchase' && <th>Type</th>}<th>Pcs</th><th>Qty (MT) *</th><th>Basic Rate (₹/MT) *</th><th>Difference (₹/MT)</th><th>Loading (₹/MT)</th><th>Final Rate (₹/MT)</th><th>Amount (₹)</th></tr></thead>
@@ -1439,7 +1488,7 @@ function BillingForm({ a, sub, done, edit, mode = 'invoice' }) {
             return <tr key={line.index ?? index}>
               <td>{index + 1}</td>
               <td>{baseName(line.desc) || '—'}</td>
-              <td>{line.size || '—'}</td>
+              <td><input value={line.size} onChange={(e) => setPriceLine(index, 'size', e.target.value)} placeholder="Size" aria-label={`Size for ${baseName(line.desc) || `item ${index + 1}`}`} /></td>
               {a.type !== 'purchase' && <td>{line.grade || 'Regular'}</td>}
               <td><input type="number" min="0" step="1" value={line.pcs} onChange={(e) => setPriceLine(index, 'pcs', e.target.value)} placeholder="—" /></td>
               <td><input type="number" min="0" step="0.001" value={line.qty} onChange={(e) => setPriceLine(index, 'qty', e.target.value)} readOnly={finalAdjustedQty != null} /></td>
@@ -1526,12 +1575,12 @@ function BillingForm({ a, sub, done, edit, mode = 'invoice' }) {
         const time = nowISO();
         const savedLines = calculatedLines.map((line) => ({
           index: line.index, orderRef: line.orderRef, desc: line.desc, size: line.size, grade: line.grade, pcs: Number(line.pcs) || 0,
-          qty: line.qty, rate: line.rate, diff: line.diff, diffType: line.diffType || '', loading: line.loading, finalRate: line.finalRate, basic: line.amount,
+          qty: line.qty, rate: line.rate, orderRate: originalBasicRate(a, line, state), diff: line.diff, diffType: line.diffType || '', loading: line.loading, finalRate: line.finalRate, basic: line.amount,
         }));
         const calculation = {
           qty: Math.round(linesQty * 1000) / 1000, rate: Math.round(averageRate * 100) / 100, basic, gauge, lines: savedLines,
           extra, freight: freightAmt, terms: termsOf(a), other: n('other'), itemDisplay: 'name',
-          taxable, gstPct: n('gstPct'), gstAmt, total,
+          taxable, gstPct: n('gstPct'), gstAmt, total, documentType: documentRoute.documentType, rateVariance: documentRoute.variance,
           time: (estimateMode ? savedEstimate : savedInvoice)?.time || time,
           by: (estimateMode ? savedEstimate : savedInvoice)?.by || who,
           ...((estimateMode ? savedEstimate : savedInvoice) ? { editedBy: who, editedAt: time } : {}),
@@ -1549,23 +1598,12 @@ function BillingForm({ a, sub, done, edit, mode = 'invoice' }) {
           payments, received, balance: Math.max(0, Math.round((total - received) * 100) / 100),
           status: received >= total ? 'Paid' : received > 0 ? 'Part paid' : 'Unpaid',
         };
-        const newRate = Number(savedLines[0]?.rate) || Number(a.rate) || 0;
-        const rateOfRef = (ref) => Number(savedLines.find((line) => line.orderRef === ref)?.rate) || newRate;
-        const pricedItems = a.items.map((item, index) => ({ ...item, rate: Number(savedLines.find((line) => Number(line.index) === index)?.rate) || rateOfRef(item.orderRef || a.orderRef) }));
         updateAdvice(a.id, estimateMode
-          ? { estimate: calculation, rate: newRate, items: pricedItems }
-          : { ...(edit ? {} : { stage: 'GATEPASS' }), billing, docVerify, salesPay, rate: newRate, items: pricedItems });
-        // Apply the basic rate back to each single-product order for consistent pricing across screens.
-        if (!estimateMode) {
-          [...new Set(savedLines.map((line) => line.orderRef).filter(Boolean))].forEach((ref) => {
-            const ord = orderInfo(state.orders, state.advices, { type: a.type, orderRef: ref })?.o;
-            const rt = rateOfRef(ref);
-            if (ord && ord.items.length === 1 && Number(ord.items[0].rate) !== rt) updateOrder(ord.id, { items: [{ ...ord.items[0], rate: rt }] });
-          });
-        }
+          ? { estimate: calculation }
+          : { ...(edit ? {} : { stage: 'GATEPASS' }), billing, docVerify, salesPay });
         done();
       }}>
-        {edit ? 'Save Changes' : estimateMode ? 'Save Estimate' : 'Save Final Bill'}
+        {edit ? 'Save Changes' : estimateMode ? 'Save Estimate' : `Save ${documentRoute.documentType}`}
       </button>
     </>
   );
@@ -1589,6 +1627,7 @@ function BillingHistory({ a }) {
         ['Taxable Value', inr(b.taxable)],
         [`GST (${b.gstPct}%)`, inr(b.gstAmt)],
         ['Invoice Total', <b>{inr(b.total)}</b>],
+        ['Document type', b.documentType || 'Final Bill'],
         ['Tax Invoice No.', b.invoiceNo],
         ['HSN / SAC', b.hsn],
         ['E-Way Bill No.', b.ewayBill],
@@ -1691,19 +1730,23 @@ export function BillingPage({ sub }) {
   const invoiced = afterStage('FINAL_DONE');
   const has = (a) => !!a.billing && invTotal(a) > 0;
   const estimateReady = (a) => !!a.estimate && !a.billing;
+  const routeIs = (a, type) => estimateReady(a) && savedDocumentType(a) === type;
   // only the amount still to be received
   const payCol = [{ label: 'Unpaid Payment', value: (a) => inr(invTotal(a) - sumPaid(paymentsOf(a.salesPay))) }];
+  const documentTypeCol = { label: 'Bill Type', value: documentTypeBadge };
   return (
     <>
       <VendorRequests source="sales" title="New sales vendor requests" subtitle="Users with Invoice & Document Verification action access can add or dismiss requests." />
       <StagePage
-      sub={sub} module="billing" title="Invoice & Document Verification" subtitle="Prepare an estimate first, then make the final tax bill and verify its documents. Record customer payments (full or in parts) against the final invoice."
+      sub={sub} module="billing" title="Invoice & Document Verification" subtitle="Prepare an estimate first. Its basic-rate change routes it to Debit Note, Credit Note, or Final Bill; record customer payments after the document is saved."
       tabs={[
         { key: 'b', label: 'Invoice & Verification Pending', stages: ['FINAL_DONE'], filter: (a) => !a.estimate && !a.billing, title: 'Create Estimate', Form: (p) => <BillingForm {...p} mode="estimate" /> },
-        { key: 'final', label: 'Final Bill', stages: ['FINAL_DONE'], filter: estimateReady, title: 'Final Bill', Form: BillingForm, rowW: 160, rowActions: (a) => <EstimateDownload a={a} /> },
-        { key: 'due', label: 'Unpaid / Part Paid', stages: invoiced, filter: (a) => has(a) && salesPayStatus(a) !== 'Paid', title: 'Payment Received', Form: SalesPaymentForm, cols: payCol, rowW: 160, rowActions: (a) => <InvoiceDownload a={a} /> },
-        { key: 'paid', label: 'Paid', stages: invoiced, filter: (a) => has(a) && salesPayStatus(a) === 'Paid', title: 'Payments', Form: SalesPaymentHistory, readOnly: true, rowW: 160, rowActions: (a) => <InvoiceDownload a={a} /> },
-        { key: 'history', label: 'History', stages: invoiced, title: 'Invoice & Document Verification History', Form: BillingHistory, readOnly: true, Edit: BillingForm, editable: (a) => a.stage === 'GATEPASS', rowW: 160, rowActions: (a) => <InvoiceDownload a={a} /> },
+        { key: 'debit', label: 'Debit Note', stages: ['FINAL_DONE'], filter: (a) => routeIs(a, 'Debit Note'), title: 'Debit Note', Form: BillingForm, rowW: 160, rowActions: (a) => <EstimateDownload a={a} /> },
+        { key: 'credit', label: 'Credit Note', stages: ['FINAL_DONE'], filter: (a) => routeIs(a, 'Credit Note'), title: 'Credit Note', Form: BillingForm, rowW: 160, rowActions: (a) => <EstimateDownload a={a} /> },
+        { key: 'final', label: 'Final Bill', stages: ['FINAL_DONE'], filter: (a) => routeIs(a, 'Final Bill'), title: 'Final Bill', Form: BillingForm, rowW: 160, rowActions: (a) => <EstimateDownload a={a} /> },
+        { key: 'due', label: 'Unpaid / Part Paid', stages: invoiced, filter: (a) => has(a) && salesPayStatus(a) !== 'Paid', title: 'Payment Received', Form: SalesPaymentForm, cols: [...payCol, documentTypeCol], rowW: 160, rowActions: (a) => <InvoiceDownload a={a} /> },
+        { key: 'paid', label: 'Paid', stages: invoiced, filter: (a) => has(a) && salesPayStatus(a) === 'Paid', title: 'Payments', Form: SalesPaymentHistory, readOnly: true, rowW: 160, rowActions: (a) => <InvoiceDownload a={a} />, cols: [documentTypeCol] },
+        { key: 'history', label: 'History', stages: invoiced, title: 'Invoice & Document Verification History', Form: BillingHistory, readOnly: true, Edit: BillingForm, editable: (a) => a.stage === 'GATEPASS', rowW: 160, rowActions: (a) => <InvoiceDownload a={a} />, cols: [documentTypeCol] },
       ]}
       />
     </>
@@ -1883,7 +1926,8 @@ function AccountsForm({ a, sub, done, edit, mode = 'accounts' }) {
       return {
         index, orderRef: line.orderRef || item.orderRef || a.orderRef || '', desc: line.desc || item.desc || '', size: line.size || item.size || '', grade: line.grade || item.grade || 'Regular',
         pcs: String(prior?.pcs ?? line.pcs ?? item.pcs ?? ''), qty: String(prior?.qty ?? line.qty ?? adjustedQtyOf(item, index)),
-        rate: String(prior?.rate ?? item.rate ?? a.rate ?? ''), diff: String(prior?.diff ?? hit?.rate ?? ''), diffType: prior?.diffType || hit?.type || '',
+        rate: String(prior?.rate ?? item.rate ?? a.rate ?? ''), orderRate: Number(prior?.orderRate) || originalBasicRate(a, { ...item, ...line, orderRef: line.orderRef || item.orderRef || a.orderRef || '' }, state),
+        diff: String(prior?.diff ?? hit?.rate ?? ''), diffType: prior?.diffType || hit?.type || '',
         loading: String(prior?.loading ?? charge.loading),
       };
     });
@@ -1912,6 +1956,7 @@ function AccountsForm({ a, sub, done, edit, mode = 'accounts' }) {
     const finalRate = rate + diff + loading;
     return { ...line, qty, rate, diff, loading, finalRate, amount: qty * finalRate };
   });
+  const documentRoute = documentRouteFor(a, calculatedLines, state);
   const linesQty = calculatedLines.reduce((sum, line) => sum + line.qty, 0);
   const basic = calculatedLines.reduce((sum, line) => sum + line.amount, 0);
   const gauge = calculatedLines.reduce((sum, line) => sum + line.qty * line.diff, 0);
@@ -1942,16 +1987,20 @@ function AccountsForm({ a, sub, done, edit, mode = 'accounts' }) {
       <div className="alert info">GRN <b>{a.grn?.grnNo}</b> · Invoice quantity <b>{a.invoiceAdjustment?.qty ?? a.grn?.invoiceQty ?? '—'}</b> · Received {a.grn?.netQty != null ? `${Number(a.grn.netQty).toFixed(3)}` : 'see slip photo'} · Quality {a.grn?.quality}</div>
       <InvoiceAdjustedQuantity a={a} />
       <div className="alert info">Payment Terms: <b>{paymentTerms}</b></div>
+      <div className={`alert ${documentRoute.documentType === 'Final Bill' ? 'ok' : 'warn'}`}>
+        Basic-rate document route: <b>{documentRoute.documentType}</b>
+        {documentRoute.direction !== 'same' && <> ({documentRoute.direction === 'decrease' ? 'decreased' : 'increased'} from the PO basic rate)</>}.
+      </div>
       {whoField}
       <h4>Item-wise Purchase Estimate Calculation</h4>
-      <p className="muted" style={{ margin: '0 0 6px' }}>Final rate = Basic Rate + Difference + Loading. Difference, loading and supplier insurance are filled from the Purchase master and can be changed here.</p>
+      <p className="muted" style={{ margin: '0 0 6px' }}>Size, difference, loading and supplier insurance are filled from the Purchase master and can be corrected here.</p>
       <div className="tbl-scroll"><table className="tbl mini invoice-price">
         <thead><tr><th>S. No.</th><th>Item</th><th>Size Description</th><th>Pcs</th><th>Qty (MT) *</th><th>Basic Rate (₹/MT) *</th><th>Difference (₹/MT)</th><th>Loading (₹/MT)</th><th>Final Rate (₹/MT)</th><th>Amount (₹)</th></tr></thead>
         <tbody>
           {priceLines.map((line, index) => {
             const calc = calculatedLines[index];
             return <tr key={line.index ?? index}>
-              <td>{index + 1}</td><td>{baseName(line.desc) || '—'}</td><td>{line.size || '—'}</td>
+              <td>{index + 1}</td><td>{baseName(line.desc) || '—'}</td><td><input value={line.size} onChange={(e) => setPriceLine(index, 'size', e.target.value)} placeholder="Size" aria-label={`Size for ${baseName(line.desc) || `item ${index + 1}`}`} /></td>
               <td><input type="number" min="0" step="1" value={line.pcs} onChange={(e) => setPriceLine(index, 'pcs', e.target.value)} placeholder="—" /></td>
               <td><input type="number" min="0" step="0.001" value={line.qty} onChange={(e) => setPriceLine(index, 'qty', e.target.value)} /></td>
               <td><input type="number" min="0" step="0.01" value={line.rate} onChange={(e) => setPriceLine(index, 'rate', e.target.value)} /></td>
@@ -1978,7 +2027,7 @@ function AccountsForm({ a, sub, done, edit, mode = 'accounts' }) {
         <tr className="grand"><td>Purchase estimate total</td><td>{inr(estimateTotal)}</td></tr>
       </tbody></table>
       {estimateMode ? (
-        <div className="alert info">Save this purchase estimate first. It will then move to <b>Unpaid / Part Paid</b>, where the supplier bill and payment can be entered. The estimate can be printed from that row.</div>
+        <div className="alert info">Save this purchase estimate first. It will then move to its <b>{documentRoute.documentType}</b> queue, where the supplier bill and payment can be entered.</div>
       ) : <>
       <h4>Supplier Bill</h4>
       <div className="form-grid">
@@ -2032,11 +2081,11 @@ function AccountsForm({ a, sub, done, edit, mode = 'accounts' }) {
         const lastPayment = payments.at(-1) || {};
         const lines = calculatedLines.map((line) => ({
           index: line.index, orderRef: line.orderRef, desc: line.desc, size: line.size, grade: line.grade, pcs: Number(line.pcs) || 0,
-          qty: line.qty, rate: line.rate, diff: line.diff, diffType: line.diffType || '', loading: line.loading, finalRate: line.finalRate, basic: line.amount,
+          qty: line.qty, rate: line.rate, orderRate: originalBasicRate(a, line, state), diff: line.diff, diffType: line.diffType || '', loading: line.loading, finalRate: line.finalRate, basic: line.amount,
         }));
         const estimate = {
           qty: Math.round(linesQty * 1000) / 1000, rate: Math.round(averageRate * 100) / 100, basic, gauge, lines, extra,
-          freight, other: insurance, insurancePerMt: charge.insurance, taxable, gstPct, gstAmt, total: estimateTotal,
+          freight, other: insurance, insurancePerMt: charge.insurance, taxable, gstPct, gstAmt, total: estimateTotal, documentType: documentRoute.documentType, rateVariance: documentRoute.variance,
           time: oldEstimate.time || time, by: oldEstimate.by || who, ...(oldEstimate.time ? { editedBy: who, editedAt: time } : {}),
         };
         if (estimateMode) {
@@ -2050,7 +2099,7 @@ function AccountsForm({ a, sub, done, edit, mode = 'accounts' }) {
         };
         updateAdvice(a.id, { estimate, accounts: saved ? { ...accounts, time: old.time, by: old.by, editedBy: who, editedAt: time } : accounts });
         done();
-      }}>{estimateMode ? 'Save Purchase Estimate' : edit ? 'Save Changes' : saved ? 'Save Payment' : 'Save Bill & Payment'}</button>
+      }}>{estimateMode ? 'Save Purchase Estimate' : edit ? 'Save Changes' : saved ? 'Save Payment' : `Save ${documentRoute.documentType} & Payment`}</button>
     </>
   );
 }
@@ -2062,6 +2111,7 @@ function AccountsHistory({ a }) {
       rows={(c) => [
         ['Supplier bill', <b>{c.billNo}</b>], ['Bill date', c.billDate], ['Bill amount', inr(c.amount)], c.poAmount > 0 && ['Amount as per PO', inr(c.poAmount)],
         c.estimate && ['Purchase estimate total', <b>{inr(c.estimate.total)}</b>],
+        ['Document type', c.estimate?.documentType || a.estimate?.documentType || 'Final Bill'],
         a.invoiceAdjustment && ['Adjusted invoice quantity', `${a.invoiceAdjustment.qty} MT`],
         c.billPhoto && ['Bill image', <a href={c.billPhoto} target="_blank" rel="noreferrer">View</a>],
         ['Payment', c.status], ['Paid', inr(c.paid)], ['Balance', inr(c.balance)],
@@ -2082,20 +2132,23 @@ function AccountsHistory({ a }) {
 export function AccountsPage({ sub }) {
   const has = (a) => !!a.grn;
   const hasEstimate = (a) => !!(a.estimate || a.accounts?.estimate);
+  const routeIs = (a, type) => has(a) && hasEstimate(a) && !a.accounts && savedDocumentType(a) === type;
   // The advice keeps the PO's advance/payment term, so Accounts can show it
   // in the list before the user opens the bill-payment action.
   const paymentTermsCol = { label: 'Payment Terms', value: (a) => a.payTerms || '—' };
+  const documentTypeCol = { label: 'Bill Type', value: documentTypeBadge };
   return (
     <>
       <VendorRequests source="purchase" title="New purchase & transport vendor requests" subtitle="Users with Accounts & Finance action access can add or dismiss requests." />
       <StagePage
-      sub={sub} module="accounts" title="Accounts & Finance" subtitle="Prepare and print the purchase estimate first, then enter the supplier bill and record full or part payments after the GRN."
+      sub={sub} module="accounts" title="Accounts & Finance" subtitle="Prepare and print the purchase estimate first. Its basic-rate change routes it to Credit Note, Debit Note, or Final Bill; then enter the supplier bill and payment."
       tabs={[
         { key: 'estimate', label: 'Purchase Estimate Pending', stages: ['CLEARED', 'OUT'], filter: (a) => has(a) && !hasEstimate(a) && !a.accounts, title: 'Create Purchase Estimate', Form: (p) => <AccountsForm {...p} mode="estimate" />, cols: [paymentTermsCol] },
-        // After the estimate is saved, the bill enters the same unpaid follow-up flow as Sales.
-        // Older records with an already-entered supplier bill remain visible here too.
-        { key: 'p', label: 'Unpaid / Part Paid', stages: ['CLEARED', 'OUT'], filter: (a) => has(a) && (hasEstimate(a) || !!a.accounts) && purchasePayStatus(a.accounts) !== 'Paid', title: 'Supplier Bill & Payment', Form: AccountsForm, rowW: 160, rowActions: (a) => <EstimateDownload a={a} />, cols: [paymentTermsCol] },
-        { key: 'history', label: 'Paid History', stages: ['CLEARED', 'OUT'], filter: (a) => has(a) && purchasePayStatus(a.accounts) === 'Paid', title: 'Accounts History', Form: AccountsHistory, readOnly: true, Edit: AccountsForm, editable: (a) => !!a.accounts, rowW: 130, rowActions: (a) => <EstimateDownload a={a} />, cols: [paymentTermsCol] },
+        { key: 'credit', label: 'Credit Note', stages: ['CLEARED', 'OUT'], filter: (a) => routeIs(a, 'Credit Note'), title: 'Credit Note', Form: AccountsForm, rowW: 160, rowActions: (a) => <EstimateDownload a={a} />, cols: [paymentTermsCol, documentTypeCol] },
+        { key: 'debit', label: 'Debit Note', stages: ['CLEARED', 'OUT'], filter: (a) => routeIs(a, 'Debit Note'), title: 'Debit Note', Form: AccountsForm, rowW: 160, rowActions: (a) => <EstimateDownload a={a} />, cols: [paymentTermsCol, documentTypeCol] },
+        { key: 'final', label: 'Final Bill', stages: ['CLEARED', 'OUT'], filter: (a) => routeIs(a, 'Final Bill'), title: 'Final Bill', Form: AccountsForm, rowW: 160, rowActions: (a) => <EstimateDownload a={a} />, cols: [paymentTermsCol, documentTypeCol] },
+        { key: 'p', label: 'Unpaid / Part Paid', stages: ['CLEARED', 'OUT'], filter: (a) => has(a) && !!a.accounts && purchasePayStatus(a.accounts) !== 'Paid', title: 'Supplier Bill & Payment', Form: AccountsForm, rowW: 160, rowActions: (a) => <EstimateDownload a={a} />, cols: [paymentTermsCol, documentTypeCol] },
+        { key: 'history', label: 'Paid History', stages: ['CLEARED', 'OUT'], filter: (a) => has(a) && !!a.accounts && purchasePayStatus(a.accounts) === 'Paid', title: 'Accounts History', Form: AccountsHistory, readOnly: true, Edit: AccountsForm, editable: (a) => !!a.accounts, rowW: 130, rowActions: (a) => <EstimateDownload a={a} />, cols: [paymentTermsCol, documentTypeCol] },
       ]}
       />
     </>
