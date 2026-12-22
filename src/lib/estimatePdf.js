@@ -15,18 +15,20 @@ const dmy = (value) => {
 };
 
 /** Print the commercial estimate with the same item-wise calculation used in Billing. */
-export async function downloadEstimate(a, state) {
+export async function downloadEstimate(a, state, paper = 'a4') {
   // Sales estimates are saved before the final tax bill; older Sales records
   // keep the same calculation on `billing`. Purchase keeps it on Accounts.
   const b = a.estimate || a.billing || a.accounts?.estimate;
   if (!b) throw new Error('Save the item-wise calculation first, then print the estimate.');
   const [{ jsPDF }, { autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
   const co = companyOf(state.settings);
-  const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: paper === 'a5' ? 'a5' : 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
-  const contentW = 676;                          // every table is exactly this wide (compact columns, larger text) and centred on the page
+  // the whole layout is drawn for A4 and scaled by k for A5 (A5 landscape is 0.707 of the A4 width)
+  const k = paper === 'a5' ? pageWidth / 841.89 : 1;
+  const contentW = 676 * k;                          // every table is exactly this wide (compact columns, larger text) and centred on the page
   const margin = (pageWidth - contentW) / 2;
-  const grid = { theme: 'grid', styles: { fontSize: 10, cellPadding: 3, lineColor: [70, 70, 70], lineWidth: 0.45, textColor: 20, valign: 'middle' }, tableWidth: contentW, margin: { left: margin, right: margin } };
+  const grid = { theme: 'grid', styles: { fontSize: 10 * k, cellPadding: 3 * k, lineColor: [70, 70, 70], lineWidth: 0.45 * k, textColor: 20, valign: 'middle' }, tableWidth: contentW, margin: { left: margin, right: margin } };
   const savedLines = Array.isArray(b.lines) && b.lines.length ? b.lines : a.items.map((item, index) => ({
     index, desc: item.desc, size: item.size, grade: item.grade, qty: index ? 0 : b.qty, rate: b.rate, finalRate: b.rate, basic: index ? 0 : b.basic,
   }));
@@ -38,23 +40,23 @@ export async function downloadEstimate(a, state) {
   const basicRateSummary = basicRates.length > 1 ? basicRates.map(money).join('\n') : money(basicRates[0] || b.rate);
   const estimateKind = a.type === 'purchase' ? 'PURCHASE' : 'SALES'; // printed on the line above ESTIMATE
 
-  doc.setFont(undefined, 'bold'); doc.setFontSize(17);
-  doc.text(clean(co.name), margin, 32);
-  doc.setFontSize(13); doc.text(estimateKind, pageWidth / 2, 17, { align: 'center' });
-  doc.setFontSize(18); doc.text('ESTIMATE', pageWidth / 2, 34, { align: 'center' });
-  doc.setFont(undefined, 'normal'); doc.setFontSize(10);
-  doc.text(clean(co.address), margin, 47);
-  if (co.gstin) doc.text(`GSTIN: ${clean(co.gstin)}`, margin, 60);
-  doc.setLineWidth(0.8); doc.line(margin, 69, pageWidth - margin, 69);
+  doc.setFont(undefined, 'bold'); doc.setFontSize(17 * k);
+  doc.text(clean(co.name), margin, 32 * k);
+  doc.setFontSize(13 * k); doc.text(estimateKind, pageWidth / 2, 17 * k, { align: 'center' });
+  doc.setFontSize(18 * k); doc.text('ESTIMATE', pageWidth / 2, 34 * k, { align: 'center' });
+  doc.setFont(undefined, 'normal'); doc.setFontSize(10 * k);
+  doc.text(clean(co.address), margin, 47 * k);
+  if (co.gstin) doc.text(`GSTIN: ${clean(co.gstin)}`, margin, 60 * k);
+  doc.setLineWidth(0.8 * k); doc.line(margin, 69 * k, pageWidth - margin, 69 * k);
 
   autoTable(doc, {
-    ...grid, startY: 78,
+    ...grid, startY: 78 * k,
     body: [[
-      { content: `Party Name\n${clean(a.party || a.billingInfo?.party || '-')}`, styles: { fontStyle: 'bold', cellWidth: contentW - 430 } },
-      { content: `Advice No.\n${clean(a.no || '-')}`, styles: { cellWidth: 100 } },
-      { content: `Vehicle No.\n${clean(a.transport?.vehicle || '-')}`, styles: { cellWidth: 110 } },
-      { content: `Date & Time\n${dmy(b.time)}`, styles: { cellWidth: 90 } },
-      { content: `Estimate Ref.\nEST/${clean(a.no || '-')}`, styles: { cellWidth: 130 } },
+      { content: `Party Name\n${clean(a.party || a.billingInfo?.party || '-')}`, styles: { fontStyle: 'bold', cellWidth: contentW - 430 * k } },
+      { content: `Advice No.\n${clean(a.no || '-')}`, styles: { cellWidth: 100 * k } },
+      { content: `Vehicle No.\n${clean(a.transport?.vehicle || '-')}`, styles: { cellWidth: 110 * k } },
+      { content: `Date & Time\n${dmy(b.time)}`, styles: { cellWidth: 90 * k } },
+      { content: `Estimate Ref.\nEST/${clean(a.no || '-')}`, styles: { cellWidth: 130 * k } },
     ]],
   });
 
@@ -66,7 +68,7 @@ export async function downloadEstimate(a, state) {
     const hasWt = Number.isFinite(first) && Number.isFinite(last) && a.tare?.weight != null && a.final?.weight != null;
     const received = hasWt ? Math.abs(first - last) / 1000 : (a.grn?.netQty != null ? Number(a.grn.netQty) : null);
     autoTable(doc, {
-      ...grid, startY: doc.lastAutoTable.finalY + 8,
+      ...grid, startY: doc.lastAutoTable.finalY + 8 * k,
       body: [[
         { content: `Billed Quantity\n${qty(billed)} MT`, styles: { fontStyle: 'bold', cellWidth: contentW / 3 } },
         { content: `Received Quantity\n${received != null ? `${qty(received)} MT` : '-'}`, styles: { fontStyle: 'bold', cellWidth: contentW / 3 } },
@@ -99,7 +101,7 @@ export async function downloadEstimate(a, state) {
     head: [['S. No.', 'Item', 'Size Description', 'Type', 'Pcs', 'Qty. (MT)', 'Basic Rate', 'Diff.', 'Loading', 'Final Rate', 'Amount']],
     headStyles: { fillColor: [255, 255, 255], textColor: 20, fontStyle: 'bold', halign: 'center' },
     body: rows,
-    columnStyles: { 0: { cellWidth: 36, halign: 'center' }, 1: { cellWidth: 72 }, 2: { cellWidth: 100 }, 3: { cellWidth: 52 }, 4: { cellWidth: 36, halign: 'right' }, 5: { cellWidth: 52, halign: 'right' }, 6: { cellWidth: 66, halign: 'right' }, 7: { cellWidth: 62, halign: 'right' }, 8: { cellWidth: 56, halign: 'right' }, 9: { cellWidth: 66, halign: 'right' }, 10: { cellWidth: contentW - 598, halign: 'right' } },
+    columnStyles: { 0: { cellWidth: 36 * k, halign: 'center' }, 1: { cellWidth: 72 * k }, 2: { cellWidth: 100 * k }, 3: { cellWidth: 52 * k }, 4: { cellWidth: 36 * k, halign: 'right' }, 5: { cellWidth: 52 * k, halign: 'right' }, 6: { cellWidth: 66 * k, halign: 'right' }, 7: { cellWidth: 62 * k, halign: 'right' }, 8: { cellWidth: 56 * k, halign: 'right' }, 9: { cellWidth: 66 * k, halign: 'right' }, 10: { cellWidth: contentW - 598 * k, halign: 'right' } },
   });
 
   const summary = [
@@ -124,16 +126,16 @@ export async function downloadEstimate(a, state) {
   if (t) {
     // shown for information only – not part of the grand total above
     autoTable(doc, {
-      ...grid, startY: doc.lastAutoTable.finalY + 10,
+      ...grid, startY: doc.lastAutoTable.finalY + 10 * k,
       head: [[{ content: 'Transport / Freight details (not included in the grand total)', colSpan: 7, styles: { halign: 'left' } }], ['Transporter', 'LR No.', 'Freight Rate (/MT)', 'Freight Amount', 'Freight Advance', 'TDS', 'Net Amount']],
       headStyles: { fillColor: [255, 255, 255], textColor: 20, fontStyle: 'bold', halign: 'center' },
       body: [[clean(t.transporter || a.transport?.name || '-') + (t.vehicle ? `\n${clean(t.vehicle)}` : ''), clean(t.lrNo || t.billNo || '-'), money(t.rate), money(t.amount), money(t.advance), money(t.tds), { content: money(t.net), styles: { fontStyle: 'bold' } }]],
-      columnStyles: { 0: { cellWidth: 150 }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right' }, 6: { halign: 'right' } },
+      columnStyles: { 0: { cellWidth: 150 * k }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right' }, 6: { halign: 'right' } },
     });
   }
-  doc.setFontSize(10); doc.setFont(undefined, 'normal');
-  doc.text('This is a commercial estimate and not a tax invoice.', margin, doc.lastAutoTable.finalY + 18);
-  doc.setFont(undefined, 'bold'); doc.text(`For ${clean(co.name)}`, pageWidth - margin, doc.lastAutoTable.finalY + 18, { align: 'right' });
+  doc.setFontSize(10 * k); doc.setFont(undefined, 'normal');
+  doc.text('This is a commercial estimate and not a tax invoice.', margin, doc.lastAutoTable.finalY + 18 * k);
+  doc.setFont(undefined, 'bold'); doc.text(`For ${clean(co.name)}`, pageWidth - margin, doc.lastAutoTable.finalY + 18 * k, { align: 'right' });
   doc.setFont(undefined, 'normal');
   printPdf(doc);
 }

@@ -1741,8 +1741,8 @@ export function BillingPage({ sub }) {
   const docTab = (type, key) => ({
     key, label: type, stages: ['FINAL_DONE', ...invoiced], title: type, rowW: 160, cols: [documentTypeCol],
     views: [
-      { key: 'pay', label: 'To pay', filter: (a) => (estimateReady(a) && ofType(a, type)) || (has(a) && ofType(a, type) && salesPayStatus(a) !== 'Paid'), Form: (p) => (p.a.billing ? <SalesPaymentForm {...p} /> : <BillingForm {...p} />), readOnly: false, Edit: undefined, editable: undefined, rowW: 160, rowActions: (a) => <EstimateDownload a={a} />, cols: [{ label: 'Unpaid Payment', value: (a) => (a.billing ? inr(invTotal(a) - sumPaid(paymentsOf(a.salesPay))) : '—') }, documentTypeCol] },
-      { key: 'paid', label: 'Paid History', filter: (a) => has(a) && ofType(a, type) && salesPayStatus(a) === 'Paid', Form: salesHistory, readOnly: true, Edit: BillingForm, editable: (a) => a.stage === 'GATEPASS', rowW: 160, rowActions: (a) => <EstimateDownload a={a} />, cols: [documentTypeCol] },
+      { key: 'pay', label: 'To pay', filter: (a) => (estimateReady(a) && ofType(a, type)) || (has(a) && ofType(a, type) && salesPayStatus(a) !== 'Paid'), Form: (p) => (p.a.billing ? <SalesPaymentForm {...p} /> : <BillingForm {...p} />), readOnly: false, Edit: undefined, editable: undefined, rowW: 230, rowActions: (a) => <EstimateDownload a={a} />, cols: [{ label: 'Unpaid Payment', value: (a) => (a.billing ? inr(invTotal(a) - sumPaid(paymentsOf(a.salesPay))) : '—') }, documentTypeCol] },
+      { key: 'paid', label: 'Paid History', filter: (a) => has(a) && ofType(a, type) && salesPayStatus(a) === 'Paid', Form: salesHistory, readOnly: true, Edit: BillingForm, editable: (a) => a.stage === 'GATEPASS', rowW: 230, rowActions: (a) => <EstimateDownload a={a} />, cols: [documentTypeCol] },
       // every bill whose first action is done; Print gives the document of that first action – payments never change it
       { key: 'print', label: 'Print Bill', filter: (a) => has(a) && ofType(a, type), Form: salesHistory, readOnly: true, Edit: undefined, editable: undefined, rowW: 150, rowActions: printDoc, cols: [documentTypeCol] },
     ],
@@ -2305,8 +2305,8 @@ export function AccountsPage({ sub }) {
   const docTab = (type, key) => ({
     key, label: type, stages: ['CLEARED', 'OUT'], title: type, rowW: 160, cols: [paymentTermsCol, documentTypeCol],
     views: [
-      { key: 'pay', label: 'To pay', filter: (a) => ofType(a, type) && (!a.accounts || purchasePayStatus(a.accounts) !== 'Paid'), Form: AccountsForm, readOnly: false, Edit: undefined, editable: undefined, rowW: 160, rowActions: (a) => <EstimateDownload a={a} /> },
-      { key: 'paid', label: 'Paid History', filter: (a) => ofType(a, type) && !!a.accounts && purchasePayStatus(a.accounts) === 'Paid', Form: AccountsHistory, readOnly: true, Edit: AccountsForm, editable: (a) => !!a.accounts, rowW: 160, rowActions: (a) => <EstimateDownload a={a} /> },
+      { key: 'pay', label: 'To pay', filter: (a) => ofType(a, type) && (!a.accounts || purchasePayStatus(a.accounts) !== 'Paid'), Form: AccountsForm, readOnly: false, Edit: undefined, editable: undefined, rowW: 230, rowActions: (a) => <EstimateDownload a={a} /> },
+      { key: 'paid', label: 'Paid History', filter: (a) => ofType(a, type) && !!a.accounts && purchasePayStatus(a.accounts) === 'Paid', Form: AccountsHistory, readOnly: true, Edit: AccountsForm, editable: (a) => !!a.accounts, rowW: 230, rowActions: (a) => <EstimateDownload a={a} /> },
     ],
   });
   // The advice keeps the PO's advance/payment term, so Accounts can show it
@@ -2500,8 +2500,9 @@ function InvoiceDownload({ a }) {
 function EstimateDownload({ a }) {
   const { state } = useStore();
   if (!a.estimate && !a.billing && !a.accounts?.estimate) return null;
-  const go = async () => { try { await downloadEstimate(a, state); } catch (e) { window.alert(`Could not print the estimate: ${e?.message || e}`); } };
-  return <button type="button" className="btn sm" onClick={go}><Ico name="print" />Print Estimate</button>;
+  const go = async (paper) => { try { await downloadEstimate(a, state, paper); } catch (e) { window.alert(`Could not print the estimate: ${e?.message || e}`); } };
+  // the estimate can be printed on A4 or on A5
+  return <><button type="button" className="btn sm" onClick={() => go('a4')}><Ico name="print" />Estimate A4</button><button type="button" className="btn sm" onClick={() => go('a5')}><Ico name="print" />A5</button></>;
 }
 
 function GatePassForm({ a, sub, done, edit }) {
