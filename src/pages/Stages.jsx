@@ -1845,9 +1845,10 @@ function PaymentsTable({ list, billAmount, title = 'Previous payments', totalLab
   );
 }
 
-function AccountsForm({ a, sub, done, edit }) {
+function AccountsForm({ a, sub, done, edit, mode = 'accounts' }) {
   const { updateAdvice, state } = useStore();
   const [who, whoField] = useIncharge(sub, 'accounts');
+  const estimateMode = mode === 'estimate';
   const paymentTerms = [...new Set([
     ...refsOf(a).map((ref) => orderInfo(state.orders, state.advices, { type: a.type, orderRef: ref })?.payText).filter(Boolean),
     ...(a.payTerms ? [a.payTerms] : []),
@@ -1856,7 +1857,10 @@ function AccountsForm({ a, sub, done, edit }) {
   const old = a.accounts || {};
   const previousPayments = purchasePaymentsOf(old);
   const saved = !!a.accounts;
-  const oldEstimate = old.estimate || {};
+  // A Purchase estimate is saved before the supplier bill, just like a Sales
+  // estimate is saved before its final invoice. Keep the nested value as a
+  // fallback for records created before this flow existed.
+  const oldEstimate = a.estimate || old.estimate || {};
   const adjustedLines = Array.isArray(a.invoiceAdjustment?.lines) ? a.invoiceAdjustment.lines : [];
   const adjustedQtyOf = (item, index) => {
     const line = adjustedLines.find((x) => Number(x.index) === index);
@@ -1929,7 +1933,10 @@ function AccountsForm({ a, sub, done, edit }) {
   const estimateOff = estimateTotal > 0 && amount > 0 && Math.abs(amount - estimateTotal) > estimateTotal * 0.005;
   const paymentValid = f.paymentChoice === 'unpaid'
     || (due > 0 && f.payDate && paymentNow > 0 && paymentNow <= due && (f.paymentChoice !== 'part' || paymentNow < due));
-  const ok = f.billNo.trim() && f.billDate && amount > 0 && balanceBeforePayment >= 0 && paymentValid;
+  const estimateValid = calculatedLines.length > 0 && calculatedLines.every((line) => line.qty > 0 && line.rate > 0);
+  const ok = estimateMode
+    ? estimateValid
+    : f.billNo.trim() && f.billDate && amount > 0 && balanceBeforePayment >= 0 && paymentValid;
   return (
     <>
       <div className="alert info">GRN <b>{a.grn?.grnNo}</b> · Invoice quantity <b>{a.invoiceAdjustment?.qty ?? a.grn?.invoiceQty ?? '—'}</b> · Received {a.grn?.netQty != null ? `${Number(a.grn.netQty).toFixed(3)}` : 'see slip photo'} · Quality {a.grn?.quality}</div>
@@ -1970,6 +1977,9 @@ function AccountsForm({ a, sub, done, edit }) {
         <tr><td>GST <input className="pct" type="number" value={f.gstPct} onChange={(e) => set('gstPct', e.target.value)} /> %</td><td>{inr(gstAmt)}</td></tr>
         <tr className="grand"><td>Purchase estimate total</td><td>{inr(estimateTotal)}</td></tr>
       </tbody></table>
+      {estimateMode ? (
+        <div className="alert info">Save this purchase estimate first. It will then move to <b>Unpaid / Part Paid</b>, where the supplier bill and payment can be entered. The estimate can be printed from that row.</div>
+      ) : <>
       <h4>Supplier Bill</h4>
       <div className="form-grid">
         <Field label="Supplier bill / invoice no. *"><input value={f.billNo} onChange={(e) => set('billNo', e.target.value)} /></Field>
@@ -1986,7 +1996,7 @@ function AccountsForm({ a, sub, done, edit }) {
           Amount as per purchase estimate: <b>{inr(estimateTotal)}</b>{amount > 0 && (estimateOff ? ` · Bill differs by ${inr(Math.abs(amount - estimateTotal))} – check with the supplier bill` : ' · Bill matches the estimate')}
         </div>
       )}
-      <div className="alert info">Purchase estimate total: <b>{inr(estimateTotal)}</b> · This calculation is saved and can be printed after the payment is marked Paid.</div>
+      <div className="alert info">Purchase estimate total: <b>{inr(estimateTotal)}</b> · The saved estimate can be printed from this row.</div>
       <PaymentsTable list={previousPayments} billAmount={amount} title="Payments made" totalLabel="Total paid" />
       <h4>Payment</h4>
       <div className="form-grid">
@@ -2010,6 +2020,7 @@ function AccountsForm({ a, sub, done, edit }) {
         <Field label="Remark" span={2}><textarea rows={2} value={f.remark} onChange={(e) => set('remark', e.target.value)} /></Field>
       </div>
       {amount > 0 && <div className="alert ok">Bill {inr(amount)} · Paid {inr(paid)} · Balance <b>{inr(amount - paid)}</b></div>}
+      </>}
       <button className="btn primary" disabled={!ok} onClick={() => {
         const time = nowISO();
         const payments = addingPayment
@@ -2028,13 +2039,18 @@ function AccountsForm({ a, sub, done, edit }) {
           freight, other: insurance, insurancePerMt: charge.insurance, taxable, gstPct, gstAmt, total: estimateTotal,
           time: oldEstimate.time || time, by: oldEstimate.by || who, ...(oldEstimate.time ? { editedBy: who, editedAt: time } : {}),
         };
+        if (estimateMode) {
+          updateAdvice(a.id, { estimate });
+          done();
+          return;
+        }
         const accounts = {
           billNo: f.billNo.trim(), billDate: f.billDate, amount, billPhoto: f.billPhoto, poAmount, estimate, payments, status, paid: totalPaid, balance,
           payDate: lastPayment.date || '', mode: lastPayment.mode || '', ref: lastPayment.ref || '', remark: f.remark.trim(), time, by: who,
         };
-        updateAdvice(a.id, { accounts: saved ? { ...accounts, time: old.time, by: old.by, editedBy: who, editedAt: time } : accounts });
+        updateAdvice(a.id, { estimate, accounts: saved ? { ...accounts, time: old.time, by: old.by, editedBy: who, editedAt: time } : accounts });
         done();
-      }}>{edit ? 'Save Changes' : saved ? 'Save Payment' : 'Save Bill & Payment'}</button>
+      }}>{estimateMode ? 'Save Purchase Estimate' : edit ? 'Save Changes' : saved ? 'Save Payment' : 'Save Bill & Payment'}</button>
     </>
   );
 }
@@ -2065,6 +2081,7 @@ function AccountsHistory({ a }) {
 // Does not hold the truck: the GRN already sent it to Gate-Out, so accounts work runs in parallel with it.
 export function AccountsPage({ sub }) {
   const has = (a) => !!a.grn;
+  const hasEstimate = (a) => !!(a.estimate || a.accounts?.estimate);
   // The advice keeps the PO's advance/payment term, so Accounts can show it
   // in the list before the user opens the bill-payment action.
   const paymentTermsCol = { label: 'Payment Terms', value: (a) => a.payTerms || '—' };
@@ -2072,10 +2089,12 @@ export function AccountsPage({ sub }) {
     <>
       <VendorRequests source="purchase" title="New purchase & transport vendor requests" subtitle="Users with Accounts & Finance action access can add or dismiss requests." />
       <StagePage
-      sub={sub} module="accounts" title="Accounts & Finance" subtitle="Enter the supplier bill and record full or part payments after the GRN."
+      sub={sub} module="accounts" title="Accounts & Finance" subtitle="Prepare and print the purchase estimate first, then enter the supplier bill and record full or part payments after the GRN."
       tabs={[
-        // bill not entered yet, or entered but not paid – both wait here until the payment is marked Paid
-        { key: 'p', label: 'Unpaid / Part Paid', stages: ['CLEARED', 'OUT'], filter: (a) => has(a) && purchasePayStatus(a.accounts) !== 'Paid', title: 'Supplier Bill & Payment', Form: AccountsForm, cols: [paymentTermsCol] },
+        { key: 'estimate', label: 'Purchase Estimate Pending', stages: ['CLEARED', 'OUT'], filter: (a) => has(a) && !hasEstimate(a) && !a.accounts, title: 'Create Purchase Estimate', Form: (p) => <AccountsForm {...p} mode="estimate" />, cols: [paymentTermsCol] },
+        // After the estimate is saved, the bill enters the same unpaid follow-up flow as Sales.
+        // Older records with an already-entered supplier bill remain visible here too.
+        { key: 'p', label: 'Unpaid / Part Paid', stages: ['CLEARED', 'OUT'], filter: (a) => has(a) && (hasEstimate(a) || !!a.accounts) && purchasePayStatus(a.accounts) !== 'Paid', title: 'Supplier Bill & Payment', Form: AccountsForm, rowW: 160, rowActions: (a) => <EstimateDownload a={a} />, cols: [paymentTermsCol] },
         { key: 'history', label: 'Paid History', stages: ['CLEARED', 'OUT'], filter: (a) => has(a) && purchasePayStatus(a.accounts) === 'Paid', title: 'Accounts History', Form: AccountsHistory, readOnly: true, Edit: AccountsForm, editable: (a) => !!a.accounts, rowW: 130, rowActions: (a) => <EstimateDownload a={a} />, cols: [paymentTermsCol] },
       ]}
       />
