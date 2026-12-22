@@ -2307,8 +2307,6 @@ export function AccountsPage({ sub }) {
     views: [
       { key: 'pay', label: 'To pay', filter: (a) => ofType(a, type) && (!a.accounts || purchasePayStatus(a.accounts) !== 'Paid'), Form: AccountsForm, readOnly: false, Edit: undefined, editable: undefined, rowW: 160, rowActions: (a) => <EstimateDownload a={a} /> },
       { key: 'paid', label: 'Paid History', filter: (a) => ofType(a, type) && !!a.accounts && purchasePayStatus(a.accounts) === 'Paid', Form: AccountsHistory, readOnly: true, Edit: AccountsForm, editable: (a) => !!a.accounts, rowW: 160, rowActions: (a) => <EstimateDownload a={a} /> },
-      // every bill whose first action is done; Print gives the estimate as first saved – bill entry and payments never change it
-      { key: 'print', label: 'Print Bill', filter: (a) => ofType(a, type) && !!a.accounts, Form: AccountsHistory, readOnly: true, Edit: undefined, editable: undefined, rowW: 150, rowActions: (a) => <EstimateDownload a={a} /> },
     ],
   });
   // The advice keeps the PO's advance/payment term, so Accounts can show it
