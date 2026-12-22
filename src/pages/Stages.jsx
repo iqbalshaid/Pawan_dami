@@ -1737,11 +1737,14 @@ export function BillingPage({ sub }) {
   // The print is the document of the first action (estimate, then the bill) – payments never change it.
   const ofType = (a, type) => savedDocumentType(a) === type;
   const printDoc = (a) => (a.billing ? <InvoiceDownload a={a} /> : <EstimateDownload a={a} />);
+  const salesHistory = (p) => <><BillingHistory {...p} /><SalesPaymentHistory {...p} /></>;
   const docTab = (type, key) => ({
     key, label: type, stages: ['FINAL_DONE', ...invoiced], title: type, rowW: 160, cols: [documentTypeCol],
     views: [
-      { key: 'pay', label: 'To pay', filter: (a) => (estimateReady(a) && ofType(a, type)) || (has(a) && ofType(a, type) && salesPayStatus(a) !== 'Paid'), Form: (p) => (p.a.billing ? <SalesPaymentForm {...p} /> : <BillingForm {...p} />), readOnly: false, Edit: undefined, editable: undefined, rowW: 160, rowActions: printDoc, cols: [{ label: 'Unpaid Payment', value: (a) => (a.billing ? inr(invTotal(a) - sumPaid(paymentsOf(a.salesPay))) : '—') }, documentTypeCol] },
-      { key: 'paid', label: 'Paid History', filter: (a) => has(a) && ofType(a, type) && salesPayStatus(a) === 'Paid', Form: (p) => <><BillingHistory {...p} /><SalesPaymentHistory {...p} /></>, readOnly: true, Edit: BillingForm, editable: (a) => a.stage === 'GATEPASS', rowW: 160, rowActions: printDoc, cols: [documentTypeCol] },
+      { key: 'pay', label: 'To pay', filter: (a) => (estimateReady(a) && ofType(a, type)) || (has(a) && ofType(a, type) && salesPayStatus(a) !== 'Paid'), Form: (p) => (p.a.billing ? <SalesPaymentForm {...p} /> : <BillingForm {...p} />), readOnly: false, Edit: undefined, editable: undefined, rowW: 160, rowActions: (a) => (a.billing ? null : <EstimateDownload a={a} />), cols: [{ label: 'Unpaid Payment', value: (a) => (a.billing ? inr(invTotal(a) - sumPaid(paymentsOf(a.salesPay))) : '—') }, documentTypeCol] },
+      { key: 'paid', label: 'Paid History', filter: (a) => has(a) && ofType(a, type) && salesPayStatus(a) === 'Paid', Form: salesHistory, readOnly: true, Edit: BillingForm, editable: (a) => a.stage === 'GATEPASS', rowW: 130, cols: [documentTypeCol] },
+      // every bill whose first action is done; Print gives the document of that first action – payments never change it
+      { key: 'print', label: 'Print Bill', filter: (a) => has(a) && ofType(a, type), Form: salesHistory, readOnly: true, Edit: undefined, editable: undefined, rowW: 150, rowActions: printDoc, cols: [documentTypeCol] },
     ],
   });
   return (
@@ -2302,8 +2305,10 @@ export function AccountsPage({ sub }) {
   const docTab = (type, key) => ({
     key, label: type, stages: ['CLEARED', 'OUT'], title: type, rowW: 160, cols: [paymentTermsCol, documentTypeCol],
     views: [
-      { key: 'pay', label: 'To pay', filter: (a) => ofType(a, type) && (!a.accounts || purchasePayStatus(a.accounts) !== 'Paid'), Form: AccountsForm, readOnly: false, Edit: undefined, editable: undefined, rowW: 160, rowActions: (a) => <EstimateDownload a={a} /> },
-      { key: 'paid', label: 'Paid History', filter: (a) => ofType(a, type) && !!a.accounts && purchasePayStatus(a.accounts) === 'Paid', Form: AccountsHistory, readOnly: true, Edit: AccountsForm, editable: (a) => !!a.accounts, rowW: 130, rowActions: (a) => <EstimateDownload a={a} /> },
+      { key: 'pay', label: 'To pay', filter: (a) => ofType(a, type) && (!a.accounts || purchasePayStatus(a.accounts) !== 'Paid'), Form: AccountsForm, readOnly: false, Edit: undefined, editable: undefined, rowW: 160, rowActions: (a) => (a.accounts ? null : <EstimateDownload a={a} />) },
+      { key: 'paid', label: 'Paid History', filter: (a) => ofType(a, type) && !!a.accounts && purchasePayStatus(a.accounts) === 'Paid', Form: AccountsHistory, readOnly: true, Edit: AccountsForm, editable: (a) => !!a.accounts, rowW: 130 },
+      // every bill whose first action is done; Print gives the estimate as first saved – bill entry and payments never change it
+      { key: 'print', label: 'Print Bill', filter: (a) => ofType(a, type) && !!a.accounts, Form: AccountsHistory, readOnly: true, Edit: undefined, editable: undefined, rowW: 150, rowActions: (a) => <EstimateDownload a={a} /> },
     ],
   });
   // The advice keeps the PO's advance/payment term, so Accounts can show it
