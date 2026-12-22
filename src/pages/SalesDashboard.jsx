@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useStore } from '../store.jsx';
 import { orderProgress, soApproved } from '../data.js';
-import { AdviceSummary, Empty, Modal, PageHead } from '../components/ui.jsx';
+import { advanceOf, AdviceSummary, Empty, Modal, PageHead } from '../components/ui.jsx';
 import Ico from '../components/Icon.jsx';
 import { SalesPaymentForm, SalesPaymentHistory } from './Stages.jsx';
 import Select from '../components/Select.jsx';
@@ -65,7 +65,7 @@ export default function SalesDashboard() {
     const d = dayOf(a.billing.time);
     return (!from || d >= from) && (!to || d <= to) && (!party || a.party === party);
   });
-  const recOf = (a) => (a.salesPay?.payments || []).reduce((s, p) => s + (Number(p.amount) || 0), 0);
+  const recOf = (a) => (a.salesPay?.payments || []).reduce((s, p) => s + ((Number(p.amount) || 0) + (Number(p.tds) || 0)), 0) + advanceOf(a);
   const dueOf = (a) => Math.max(0, Number(a.billing.total) - recOf(a));
   const invoiced = invoices.reduce((s, a) => s + Number(a.billing.total), 0);
   const received = invoices.reduce((s, a) => s + recOf(a), 0);

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import Ico from '../components/Icon.jsx';
 import { useStore } from '../store.jsx';
 import { labelsFor, termsOf, termsText, weBearFreight } from '../data.js';
-import { Empty, Modal, PageHead, biltyOf, biltyPending, fmtDT, netText, materialText, plannedTotal } from '../components/ui.jsx';
+import { q3, Empty, Modal, PageHead, biltyOf, biltyPending, fmtDT, netText, materialText, plannedTotal } from '../components/ui.jsx';
 import { ExportButtons } from '../components/DataIO.jsx';
 import { usePaged } from '../components/Pager.jsx';
 
@@ -73,7 +73,7 @@ export function BiltyPage({ sub }) {
               <KV k="Advice Ref" v={a.no} />
               <KV k="Transporter" v={a.transport.name} /><KV k="Vehicle No." v={a.transport.vehicle} />
               <KV k={L.party} v={a.party} /><KV k="Material" v={materialText(a)} />
-              <KV k="Planned Qty" v={`${plannedTotal(a)}`} />
+              <KV k="Planned Qty" v={q3(plannedTotal(a))} />
               <KV k="Freight Terms" v={termsText(a.type, termsOf(a))} />
               <KV k="Freight" v={freightText(a)} />
             </tbody></table>

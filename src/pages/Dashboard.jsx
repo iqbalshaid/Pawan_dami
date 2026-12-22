@@ -7,7 +7,7 @@ import { isAdminUser } from '../components/auth.js';
 import Ico from '../components/Icon.jsx';
 import { inr } from '../components/format.js';
 import { STAGES, SUBSYSTEMS, actOf, linesFor, minText, moduleAt, orderStatus, refsOf, slugOf, stageLabel, stagesFor, stepTat } from '../data.js';
-import { AdviceSummary, Empty, Modal, baseName, fmtDT, loadedTotal, plannedTotal } from '../components/ui.jsx';
+import { advanceOf, q3, AdviceSummary, Empty, Modal, baseName, fmtDT, loadedTotal, plannedTotal } from '../components/ui.jsx';
 import Select from '../components/Select.jsx';
 
 const INSIDE = ['GATED_IN', 'TARE_DONE', 'LOADED', 'ADJUSTMENT', 'FINAL_DONE', 'BILLED', 'DOC_OK', 'GATEPASS', 'CLEARED'];
@@ -199,11 +199,11 @@ export default function Dashboard() {
   /* ── money: only when the Dashboard data carries it (Admin / Super Admin, after fix_page_access.sql) ── */
   const moneyReady = isAdminUser(user) && !adv.some((a) => a.billing && a.billing.total == null);
   const sold = fadv.filter((a) => a.type === 'sales' && a.billing && Number(a.billing.total) > 0);
-  const recv = (a) => rnd(a.salesPay?.received ?? (a.salesPay?.payments || []).reduce((t, x) => t + Number(x.amount || 0), 0));
+  const recv = (a) => rnd((a.salesPay?.received ?? (a.salesPay?.payments || []).reduce((t, x) => t + Number(x.amount || 0) + Number(x.tds || 0), 0)) + advanceOf(a));
   const bought = fadv.filter((a) => a.type === 'purchase' && a.accounts && Number(a.accounts.amount) > 0);
   const invoiced = rnd(sold.reduce((t, a) => t + Number(a.billing.total), 0));
   const received = rnd(sold.reduce((t, a) => t + recv(a), 0));
-  const toPay = rnd(bought.reduce((t, a) => t + Number(a.accounts.amount) - Number(a.accounts.paid || 0), 0));
+  const toPay = rnd(bought.reduce((t, a) => t + Number(a.accounts.amount) - Number(a.accounts.paid || 0) - Number(a.accounts.advance || 0), 0));
   // transport (freight) payments still to be made to transporters: net amount of every purchase estimate with freight, not yet paid
   const transportDue = rnd(transportRowsOf(fadv).reduce((t, r) => t + r.due, 0));
   const stats = [
@@ -215,7 +215,7 @@ export default function Dashboard() {
   ];
   const salesBill = (a) => Number(a.billing?.total || 0);
   const buyBill = (a) => Number(a.accounts?.amount || 0);
-  const buyPaid = (a) => Number(a.accounts?.paid || 0);
+  const buyPaid = (a) => Number(a.accounts?.paid || 0) + Number(a.accounts?.advance || 0);
   const partyRows = (list, billOf, paidOf) => {
     const m = new Map();
     list.forEach((a) => { const k = a.party || '—'; const cur = m.get(k) || { name: k, billed: 0, paid: 0 }; cur.billed += billOf(a); cur.paid += paidOf(a); m.set(k, cur); });
@@ -271,8 +271,8 @@ export default function Dashboard() {
                   return (
                     <tr key={x.ref || 'none'}>
                       <td><b>{x.loose ? 'No order linked' : x.ref}</b>{!x.loose && x.date ? <div className="muted">{fmtDT(x.date).split(',')[0]}</div> : null}</td>
-                      <td>{x.loose ? '—' : num(x.ordered)}</td><td>{x.loose ? '—' : num(x.done)}</td>
-                      <td>{x.loose ? '—' : x.pending > 0 ? <span className="badge amber">{num(x.pending)}</span> : <span className="badge green">Done</span>}</td>
+                      <td>{x.loose ? '—' : q3(x.ordered)}</td><td>{x.loose ? '—' : q3(x.done)}</td>
+                      <td>{x.loose ? '—' : x.pending > 0 ? <span className="badge amber">{q3(x.pending)}</span> : <span className="badge green">Done</span>}</td>
                       <td>{x.rate > 0 ? inr(x.ordered * x.rate) : '—'}</td>
                       <td>{inr(x.billed)}</td><td>{inr(x.paid)}</td>
                       <td>{due > 0.5 ? <span className="badge red">{inr(due)}</span> : x.billed > 0 ? <span className="badge green">Clear</span> : '—'}</td>
@@ -342,10 +342,10 @@ export default function Dashboard() {
     title: `${x.ref} – ${x.party || ''}`,
     body: (
       <>
-        <div className="alert info">Ordered <b>{num(x.ordered)}</b> · {x.sub === 'sales' ? 'Dispatched' : 'Received'} <b>{num(x.done)}</b> · Pending <b>{num(x.pending)}</b>{x.rate > 0 ? <> · Rate {inr(x.rate)}</> : null}</div>
+        <div className="alert info">Ordered <b>{q3(x.ordered)}</b> · {x.sub === 'sales' ? 'Dispatched' : 'Received'} <b>{q3(x.done)}</b> · Pending <b>{q3(x.pending)}</b>{x.rate > 0 ? <> · Rate {inr(x.rate)}</> : null}</div>
         {x.lines.length === 0 ? <Empty text="No truck has taken / brought material of this order yet." /> : (
-          <table className="tbl"><thead><tr><th>Advice</th><th>Truck</th><th>Date</th><th>Qty</th><th>Pending after</th></tr></thead><tbody>
-            {x.lines.map((l, i) => <tr key={i}><td><b>{l.no}</b></td><td><span className="truck sm">{l.vehicle}</span></td><td>{l.date ? fmtDT(l.date) : '—'}</td><td>{num(l.qty)}</td><td>{num(l.pendingAfter)}</td></tr>)}
+          <table className="tbl"><thead><tr><th>Advice</th><th>Truck</th><th>Date</th><th>Qty</th><th>Pending</th></tr></thead><tbody>
+            {x.lines.map((l, i) => <tr key={i}><td><b>{l.no}</b></td><td><span className="truck sm">{l.vehicle}</span></td><td>{l.date ? fmtDT(l.date) : '—'}</td><td>{q3(l.qty)}</td><td>{q3(l.pendingAfter)}</td></tr>)}
           </tbody></table>
         )}
       </>
@@ -507,7 +507,7 @@ export default function Dashboard() {
                 const pct = Math.min(100, Math.round((x.done / x.ordered) * 100));
                 return (
                   <li key={`${x.sub}${x.ref}`} onClick={() => openOrder(x)} title="Click for the trucks of this order">
-                    <div><b>{x.party || x.ref}</b><small className="muted">{x.ref}</small><span>{num(x.done)} / {num(x.ordered)} · {pct}%</span></div>
+                    <div><b>{x.party || x.ref}</b><small className="muted">{x.ref}</small><span>{q3(x.done)} / {q3(x.ordered)} · {pct}%</span></div>
                     <div className="dx-track"><i className={x.sub === 'sales' ? 'g' : 'a'} style={{ width: `${Math.max(pct, 2)}%` }} /></div>
                   </li>
                 );

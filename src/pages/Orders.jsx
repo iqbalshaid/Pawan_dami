@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import Ico from '../components/Icon.jsx';
 import { useStore } from '../store.jsx';
 import { INDENT_STATUS, deptNameOf, isRejected, lineIsItem, isAdvance, linkedTo, orderProgress, orderStatus, payTermsText, poProgress, soApproved, termsText, unitOf } from '../data.js';
-import { AdvanceTag, baseName, Badge, Empty, Field, Modal, OrderBox, PageHead, SpecialTag, Timeline } from '../components/ui.jsx';
+import { q3, AdvanceTag, baseName, Badge, Empty, Field, Modal, OrderBox, PageHead, SpecialTag, Timeline } from '../components/ui.jsx';
 import { useListFilter } from '../components/ListFilter.jsx';
 import Combo from '../components/Combo.jsx';
 import PartyCard from '../components/PartyCard.jsx';
@@ -385,7 +385,7 @@ function SalesVerifyPage() {
             ['Type', typesText, 'clip'],
             ['Rate (₹/MT)', ratesText, 'clip'],
             ['Payment Terms', (o) => payTermsText(o) || '—'],
-            ['Qty', (o) => `${qtyOf(o)}`], ['Dispatched', (o) => orderStatus(o, state.advices).done], ['Pending', (o) => orderStatus(o, state.advices).pending],
+            ['Qty', (o) => q3(qtyOf(o))], ['Dispatched', (o) => q3(orderStatus(o, state.advices).done)], ['Pending', (o) => q3(orderStatus(o, state.advices).pending)],
             ['Created By', (o) => o.by],
             ['Verified', (o) => (isRejected(o) ? <span className="badge red">Rejected</span> : o.verified ? <span className="badge green">Verified</span> : <span className="badge amber">To verify</span>)],
             ['', (o) => (
@@ -686,9 +686,9 @@ function SalesOrderView({ o, onClose, approve, hidePay }) {
           <thead><tr><th>Item</th><th>Size</th><th>Unit</th><th>Qty</th><th>Rate (₹/MT)</th></tr></thead>
           <tbody>
             {o.items.map((i, x) => (
-              <tr key={x}><td>{baseName(i.desc)}</td><td>{i.size}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{i.qty}</td><td>{Number(i.rate) > 0 ? Number(i.rate).toLocaleString('en-IN') : '—'}</td></tr>
+              <tr key={x}><td>{baseName(i.desc)}</td><td>{i.size}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{q3(i.qty)}</td><td>{Number(i.rate) > 0 ? Number(i.rate).toLocaleString('en-IN') : '—'}</td></tr>
             ))}
-            <tr><td colSpan={3}><b>Total</b></td><td><b>{qtyOf(o)}</b></td><td /></tr>
+            <tr><td colSpan={3}><b>Total</b></td><td><b>{q3(qtyOf(o))}</b></td><td /></tr>
           </tbody>
         </table>
       )}
@@ -908,8 +908,8 @@ function PoDetail({ o, verify, onClose, title }) {
       <table className="tbl mini">
         <thead><tr><th>Item</th><th>Unit</th><th>Qty</th><th>Rate (₹/MT)</th></tr></thead>
         <tbody>
-          {o.items.map((i, x) => <tr key={x}><td>{baseName(i.desc)}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{i.qty}</td><td>{Number(i.rate) > 0 ? Number(i.rate).toLocaleString('en-IN') : '—'}</td></tr>)}
-          <tr><td colSpan={2}><b>Total</b></td><td><b>{qtyOf(o)}</b></td><td /></tr>
+          {o.items.map((i, x) => <tr key={x}><td>{baseName(i.desc)}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{q3(i.qty)}</td><td>{Number(i.rate) > 0 ? Number(i.rate).toLocaleString('en-IN') : '—'}</td></tr>)}
+          <tr><td colSpan={2}><b>Total</b></td><td><b>{q3(qtyOf(o))}</b></td><td /></tr>
         </tbody>
       </table>
       <h4>Where this order is now</h4>
@@ -996,7 +996,7 @@ export function PurchaseOrderPage() {
           columns={[
             ['Order No.', noCell],
             ['Vendor', vendorOf], ['Size', sizesText, 'clip'],
-            ['Material', namesText, 'clip'], ['Rate (₹/MT)', ratesText, 'clip'], ['Payment Terms', (o) => (isAdvance(o) ? <AdvanceTag on /> : '—')], ['Qty', (o) => `${qtyOf(o)}`], ['Received', (o) => orderStatus(o, state.advices).done], ['Pending', (o) => orderStatus(o, state.advices).pending],
+            ['Material', namesText, 'clip'], ['Rate (₹/MT)', ratesText, 'clip'], ['Payment Terms', (o) => (isAdvance(o) ? <AdvanceTag on /> : '—')], ['Qty', (o) => q3(qtyOf(o))], ['Received', (o) => q3(orderStatus(o, state.advices).done)], ['Pending', (o) => q3(orderStatus(o, state.advices).pending)],
             ['PO No.', (o) => o.po?.no || <span className="muted">Not made</span>],
             ['Verified', (o) => (isRejected(o) ? <span className="badge red">Rejected</span> : o.verified ? <span className="badge green">Verified</span> : <span className="badge amber">To verify</span>)],
             ['', (o) => <ViewBtn onClick={() => setView(o.id)} />, 'acts'],
@@ -1024,7 +1024,7 @@ function OrderDetail({ o, onClose, verify }) {
       <h4>Items</h4>
       <table className="tbl mini">
         <thead><tr><th>Item</th><th>Unit</th><th>Qty</th><th>Rate (₹/MT)</th></tr></thead>
-        <tbody>{o.items.map((i, x) => <tr key={x}><td>{baseName(i.desc)}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{i.qty}</td><td>{Number(i.rate) > 0 ? Number(i.rate).toLocaleString('en-IN') : '—'}</td></tr>)}</tbody>
+        <tbody>{o.items.map((i, x) => <tr key={x}><td>{baseName(i.desc)}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{q3(i.qty)}</td><td>{Number(i.rate) > 0 ? Number(i.rate).toLocaleString('en-IN') : '—'}</td></tr>)}</tbody>
       </table>
       {verify && <RemarkField o={o} remark={remark} setRemark={setRemark} />}
     </Modal>
@@ -1056,7 +1056,7 @@ function PurchaseVerifyPage() {
           columns={[
             ['Order No.', noCell], ['PO No.', (o) => o.po?.no || <span className="muted">Not made</span>],
             ['Vendor', vendorOf], ['Size', sizesText, 'clip'],
-            ['Material', namesText, 'clip'], ['Rate (₹/MT)', ratesText, 'clip'], ['Payment Terms', (o) => (isAdvance(o) ? <AdvanceTag on /> : '—')], ['Qty', (o) => `${qtyOf(o)}`], ['Received', (o) => orderStatus(o, state.advices).done], ['Pending', (o) => orderStatus(o, state.advices).pending],
+            ['Material', namesText, 'clip'], ['Rate (₹/MT)', ratesText, 'clip'], ['Payment Terms', (o) => (isAdvance(o) ? <AdvanceTag on /> : '—')], ['Qty', (o) => q3(qtyOf(o))], ['Received', (o) => q3(orderStatus(o, state.advices).done)], ['Pending', (o) => q3(orderStatus(o, state.advices).pending)],
             ['Created By', (o) => o.po?.by || o.by],
             ['', (o) => (<><ViewBtn onClick={() => setView({ id: o.id, verify: false })} />{' '}{canAct && <ActionBtn onClick={() => setView({ id: o.id, verify: true })} />}</>), 'acts'],
           ]}
@@ -1102,7 +1102,7 @@ function CreatePoQueue() {
   const cols = [
     ['Size', sizesText, 'clip'],
     ['Order No.', noCell], ['PO No.', (o) => o.po?.no || <span className="muted">—</span>], ['Vendor', partyOf],
-    ['Material', namesText, 'clip'], ['Rate (₹/MT)', ratesText, 'clip'], ['Qty', (o) => `${qtyOf(o)}`], ['Received', (o) => orderStatus(o, state.advices).done], ['Pending', (o) => orderStatus(o, state.advices).pending],
+    ['Material', namesText, 'clip'], ['Rate (₹/MT)', ratesText, 'clip'], ['Qty', (o) => q3(qtyOf(o))], ['Received', (o) => q3(orderStatus(o, state.advices).done)], ['Pending', (o) => q3(orderStatus(o, state.advices).pending)],
     ...(tabKey === 'done' ? [['PO Date', (o) => (o.po?.sentAt ? fmtDT(o.po.sentAt) : fmtDate(o.po?.date) || '—')]] : []),
     ['', (o) => (
       <>
@@ -1127,7 +1127,7 @@ function CreatePoQueue() {
           <PartyCard name={partyOf(sel)} type={vtype} style={{ marginBottom: 10 }} />
           <table className="tbl mini">
             <thead><tr><th>Item</th><th>Unit</th><th>Qty</th></tr></thead>
-            <tbody>{sel.items.map((i, x) => <tr key={x}><td>{baseName(i.desc)}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{i.qty}</td></tr>)}</tbody>
+            <tbody>{sel.items.map((i, x) => <tr key={x}><td>{baseName(i.desc)}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{q3(i.qty)}</td></tr>)}</tbody>
           </table>
         </Modal>
       )}
@@ -1493,7 +1493,7 @@ function IndentQueue({ title, subtitle, create, step, tabs }) {
             ['Indented By', (o) => o.by],
             ['Material', namesText, 'clip'],
             ['Size', sizesText, 'clip'],
-            ['Qty', (o) => `${qtyOf(o)}`],
+            ['Qty', (o) => q3(qtyOf(o))],
             ['Required By', (o) => fmtDate(o.requiredBy)],
             ['Priority', (o) => (o.priority === 'Urgent' ? <span className="badge amber">Urgent</span> : 'Normal')],
             ['PO No.', (o) => o.po?.no || <span className="muted">—</span>],
@@ -1722,7 +1722,7 @@ function IndentView({ o, act, onClose }) {
       <h4>Items</h4>
       <table className="tbl mini">
         <thead><tr><th>Item</th><th>Size</th><th>Unit</th><th>Qty</th><th>Factory Stock</th></tr></thead>
-        <tbody>{o.items.map((i, x) => <tr key={x}><td>{baseName(i.desc)}</td><td>{i.size}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{i.qty}{i.indentQty != null && <span className="muted"> (indent {i.indentQty})</span>}</td><td>{i.factoryStock ?? '—'}</td></tr>)}</tbody>
+        <tbody>{o.items.map((i, x) => <tr key={x}><td>{baseName(i.desc)}</td><td>{i.size}</td><td>{i.uom || unitOf(state.items, i)}</td><td>{q3(i.qty)}{i.indentQty != null && <span className="muted"> (indent {q3(i.indentQty)})</span>}</td><td>{i.factoryStock ?? '—'}</td></tr>)}</tbody>
       </table>
 
       {o.approval && (

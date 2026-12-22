@@ -5,7 +5,7 @@ import { printPdf } from './printPdf.js';
 // jsPDF's built-in fonts are Latin-1 only.
 const text = (value) => String(value ?? '').replace(/₹/g, 'Rs. ').replace(/[–—]/g, '-').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[^\x00-\xFF]/g, '') || '-';
 const amount = (value) => Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const quantity = (value) => Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 });
+const quantity = (value) => Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 const day = (value) => {
   const date = new Date(value || '');
   return Number.isNaN(date.getTime()) ? text(value) : `${String(date.getDate()).padStart(2, '0')}-${String(date.getMonth() + 1).padStart(2, '0')}-${date.getFullYear()}`;

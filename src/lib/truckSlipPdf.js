@@ -1,4 +1,4 @@
-import { materialText, netText, orderRateText, plannedTotal, loadedTotal } from '../components/ui.jsx';
+import { q3, materialText, netText, orderRateText, plannedTotal, loadedTotal } from '../components/ui.jsx';
 import { fmtDT } from '../components/format.js';
 import { orderRefText } from '../data.js';
 import { printPdf } from './printPdf.js';
@@ -37,8 +37,8 @@ export async function printTruckSlip(a, state, opts = {}) {
     ['Driver', [a.transport?.driver, a.transport?.mobile].filter(Boolean).join(' · ')],
     ['Bilty / LR', a.gateIn?.biltyNo || a.arrival?.biltyNo],
     ['Material', materialText(a)],
-    [buy ? 'Planned Unloading Qty' : 'Planned Loading Qty', plannedTotal(a) || ''],
-    ...(a.loading?.end ? [[buy ? 'Unloaded Qty' : 'Loaded Qty', loadedTotal(a) || '']] : []),
+    [buy ? 'Planned Unloading Qty' : 'Planned Loading Qty', q3(plannedTotal(a)) || ''],
+    ...(a.loading?.end ? [[buy ? 'Unloaded Qty' : 'Loaded Qty', q3(loadedTotal(a)) || '']] : []),
     ...(rate ? [['Order Rate (Rs./MT)', rate]] : []),
     ...(opts.weights && (a.tare || a.final) ? [
       [`First Weighment (${buy ? 'loaded' : 'empty'} vehicle)`, wt(a.tare)],

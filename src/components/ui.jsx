@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { STAGES, actOf, commonUnit, isMulti, labelsFor, minText, orderInfo, orderInfos, orderRefText, stageLabel, termsOf, termsText, unitOf } from '../data.js';
 import { useStore } from '../store.jsx';
 
-import { fmtDT, fmtDate } from './format.js';
+import { fmtDT, fmtDate, inr } from './format.js';
 
 export { fmtDT }; // lives in format.js; still importable from here
 export const toLocalInput = (iso) => {
@@ -21,6 +21,12 @@ export const netText = (a) => (netOf(a) != null ? kg(netOf(a)) : 'See slip photo
 // A weighment shows its number whenever one is stored (typed, or read from the slip photo).
 export const wtLabel = (r) => (!r ? '—' : typeof r.weight === 'number' ? kg(r.weight) : r.method === 'photo' ? 'In slip photo' : kg(r.weight));
 const wtText = wtLabel;
+/** A quantity always with 3 digits after the dot: 5.14 → 5.140, 1.232 → 1.232 (display only). */
+export const q3 = (v) => {
+  if (v === '' || v == null) return v;
+  const n = Number(v);
+  return Number.isFinite(n) ? n.toLocaleString('en-IN', { minimumFractionDigits: 3, maximumFractionDigits: 3 }) : v;
+};
 export const plannedTotal = (a) => a.items.reduce((s, i) => s + Number(i.planQty || 0), 0);
 // What actually went on / came off the truck: `loadQty` is set at Loading/Unloading end (edited items,
 // extra items added there have planQty 0). Before that it is the plan.
@@ -36,8 +42,18 @@ export const baseName = (desc) => {
 export const adviceMaker = (a) => a.adviceBy || a.createdBy || a.arrival?.by || '';
 export const materialNames = (a) => [...new Set(a.items.map((i) => baseName(i.desc)).filter(Boolean))].join(', ') || '—';
 export const materialSizes = (a) => a.items.map((i) => i.size || '—').join(', ') || '—';
-export const materialText = (a) =>
-  a.items.length ? a.items.map((i) => `${i.desc} ${i.size}`.trim()).join(', ') : '—';
+/** Material once, then its sizes: "MS Pipe - 50X50X1.60, 38X38X1.60" (a second material gets its own group, "MS Strip - 148X2.00"). */
+export const materialText = (a) => {
+  const groups = new Map();
+  (a.items || []).forEach((i) => {
+    const name = baseName(i.desc) || String(i.desc || '').trim();
+    if (!name) return;
+    if (!groups.has(name)) groups.set(name, []);
+    const size = String(i.size || '').trim();
+    if (size && !groups.get(name).includes(size)) groups.get(name).push(size);
+  });
+  return groups.size ? [...groups].map(([name, sizes]) => (sizes.length ? `${name} - ${sizes.join(', ')}` : name)).join(' | ') : '—';
+};
 
 // TARE_DONE's label depends on this specific truck's purpose (loading vs unloading),
 // not the subsystem, so Badge takes the whole advice rather than just stage+type.
@@ -200,6 +216,10 @@ export const SpecialTag = ({ on, remark }) => (on ? <span className="badge speci
 /** Teal "Advance Payment" marker. */
 export const AdvanceTag = ({ on }) => (on ? <span className="badge advance">Advance Payment</span> : null);
 
+/** Advance money entered in the estimate (per advance order) – it is taken off the bill's To receive / To pay. */
+export const advanceLinesOf = (x) => x.billing?.advanceLines || x.estimate?.advanceLines || x.accounts?.estimate?.advanceLines || [];
+export const advanceOf = (x) => Math.round((Number(x.billing?.advance ?? x.estimate?.advance ?? x.accounts?.estimate?.advance ?? 0) || 0) * 100) / 100;
+
 /** The order of a truck / order record: ordered, dispatched (Sales) or received (Purchase) so far, still pending and the rate. */
 export function OrderBox({ info, showRate = true }) {
   const { state } = useStore();
@@ -207,30 +227,38 @@ export function OrderBox({ info, showRate = true }) {
   const buy = info.sub === 'purchase';
   const unit = unitOf(state.items, info.o.items[0]) || 'MT';
   const verb = buy ? 'received' : 'dispatched';
+  // advance of this order and how much of it the bills (estimates) have already taken
+  const advTotal = info.advance ? Number(info.o.advanceAmt) || 0 : 0;
+  const advUsed = info.advance ? Math.round(state.advices.filter((x) => x.type === info.sub).reduce((t, x) => t + advanceLinesOf(x).filter((l) => l.ref === info.ref).reduce((s, l) => s + (Number(l.amount) || 0), 0), 0) * 100) / 100 : 0;
   return (
     <div className="order-box">
       <h4>Order Details</h4>
       <div className="alert info" style={{ marginBottom: 8 }}>
-        <b>{info.party}</b><SpecialTag on={info.special} remark={info.specialRemark} /><AdvanceTag on={info.advance} /> ordered <b>{info.ordered} {unit}</b> on <b>{fmtDate(info.date)}</b> ({info.ref}) – <b>{info.done} {unit}</b> {verb} so far, <b>{info.pending} {unit}</b> pending.
+        <b>{info.party}</b><SpecialTag on={info.special} remark={info.specialRemark} /><AdvanceTag on={info.advance} /> ordered <b>{q3(info.ordered)} {unit}</b> on <b>{fmtDate(info.date)}</b> ({info.ref}) – <b>{q3(info.done)} {unit}</b> {verb} so far, <b>{q3(info.pending)} {unit}</b> pending.
       </div>
       <div className="grid2">
         <Row k={buy ? 'PO No.' : 'Sales Order'} v={info.ref} />
         <Row k="Order Date" v={fmtDate(info.date)} />
-        <Row k="Ordered Qty" v={`${info.ordered} ${unit}`} />
-        <Row k={buy ? 'Received so far' : 'Dispatched so far'} v={`${info.done} ${unit}`} />
-        <Row k="Pending Qty" v={`${info.pending} ${unit}`} />
+        <Row k="Ordered Qty" v={`${q3(info.ordered)} ${unit}`} />
+        <Row k={buy ? 'Received so far' : 'Dispatched so far'} v={`${q3(info.done)} ${unit}`} />
+        <Row k="Pending Qty" v={`${q3(info.pending)} ${unit}`} />
         {!buy && <Row k="Payment Terms" v={info.payText} />}
         {buy && info.advance && <Row k="Payment Terms" v={info.payText || 'Advance Payment'} />}
         {info.special && <Row k="Special Party" v={`Yes${info.specialRemark ? ' – ' + info.specialRemark : ''}`} />}
         {showRate && <Row k="Rate (₹/MT)" v={info.rate > 0 ? rateText(info.rate) : ''} />}
+        {info.advance && advTotal > 0 && <>
+          <Row k="Advance payment" v={inr(advTotal)} />
+          <Row k="Advance adjusted in bills" v={inr(advUsed)} />
+          <Row k="Advance left" v={inr(Math.max(0, advTotal - advUsed))} />
+        </>}
       </div>
-      <h4>{buy ? 'Received' : 'Dispatched'} date-wise</h4>
-      {info.lines.length === 0 ? <div className="muted">Nothing {verb} yet – the whole {info.ordered} {unit} is pending.</div> : (
+      <h4>Inward wise</h4>
+      {info.lines.length === 0 ? <div className="muted">Nothing {verb} yet – the whole {q3(info.ordered)} {unit} is pending.</div> : (
         <table className="tbl mini">
-          <thead><tr><th>Date</th><th>Advice</th><th>Truck</th>{!buy && <th>Type</th>}<th>{buy ? 'Received' : 'Dispatched'}</th><th>Pending after</th></tr></thead>
+          <thead><tr><th>Date</th><th>Advice</th><th>Truck</th>{!buy && <th>Type</th>}<th>{buy ? 'Received' : 'Dispatched'}</th><th>Pending</th></tr></thead>
           <tbody>
-            {info.lines.map((l, i) => <tr key={i}><td>{fmtDate(l.date)}</td><td>{l.no}</td><td>{l.vehicle || '—'}</td>{!buy && <td>{l.type || '—'}</td>}<td><b>{l.qty} {unit}</b></td><td>{l.pendingAfter} {unit}</td></tr>)}
-            <tr><td colSpan={buy ? 3 : 4}><b>Total</b></td><td><b>{info.done} {unit}</b></td><td><b>{info.pending} {unit}</b></td></tr>
+            {info.lines.map((l, i) => <tr key={i}><td>{fmtDate(l.date)}</td><td>{l.no}</td><td>{l.vehicle || '—'}</td>{!buy && <td>{l.type || '—'}</td>}<td><b>{q3(l.qty)} {unit}</b></td><td>{q3(l.pendingAfter)} {unit}</td></tr>)}
+            <tr><td colSpan={buy ? 3 : 4}><b>Total</b></td><td><b>{q3(info.done)} {unit}</b></td><td><b>{q3(info.pending)} {unit}</b></td></tr>
           </tbody>
         </table>
       )}
@@ -239,7 +267,7 @@ export function OrderBox({ info, showRate = true }) {
 }
 
 /** Read-only detail of an advice – used inside all modals. `rate` = show the rate, `orderBox` = show its order (ordered / dispatched / pending). */
-export function AdviceSummary({ a, compact, hideItems, minimal, rate, orderBox, weights }) {
+export function AdviceSummary({ a, compact, hideItems, minimal, rate, orderBox, weights, noPay }) {
   const L = labelsFor(a.type);
   const act = actOf(a);
   const total = plannedTotal(a);
@@ -273,17 +301,17 @@ export function AdviceSummary({ a, compact, hideItems, minimal, rate, orderBox, 
       </div>
       {(special || advance) && <div style={{ margin: '6px 0' }}><SpecialTag on={special} remark={specialRemark} /><AdvanceTag on={advance} />{special && specialRemark && <span className="muted"> {specialRemark}</span>}</div>}
 
-      {minimal ? <div className="grid2"><Row k={L.party} v={a.party} /><Row k="Order Ref" v={orderRefText(a)} />{rate && a.billAmount > 0 && <Row k="Bill Amount (₹)" v={Number(a.billAmount).toLocaleString('en-IN')} />}{payText && <Row k="Payment Terms" v={payText} />}</div> : <div className="grid2">
+      {minimal ? <div className="grid2"><Row k={L.party} v={a.party} /><Row k="Order Ref" v={orderRefText(a)} />{rate && a.billAmount > 0 && <Row k="Bill Amount (₹)" v={Number(a.billAmount).toLocaleString('en-IN')} />}{payText && !noPay && <Row k="Payment Terms" v={payText} />}</div> : <div className="grid2">
         <Row k={L.party} v={a.party} />
         <Row k="Order Ref" v={orderRefText(a)} />
         <Row k="Transporter" v={a.transport.name} />
-        <Row k="Bilty / LR" v={a.gateIn?.biltyNo || (a.gateIn?.biltyPhoto ? 'Photo uploaded at Gate-In' : 'Recorded at Gate-In')} />
-        <Row k="Payment Terms" v={payText || 'Not set'} />
+        {a.type === 'purchase' && <Row k="Bilty / LR" v={a.gateIn?.biltyNo || (a.gateIn?.biltyPhoto ? 'Photo uploaded at Gate-In' : 'Recorded at Gate-In')} />}
+        {!noPay && <Row k="Payment Terms" v={payText || 'Not set'} />}
         {rate && a.billAmount > 0 && <Row k="Bill Amount (₹)" v={Number(a.billAmount).toLocaleString('en-IN')} />}
-        <Row k="Required Qty" v={a.reqQty ? `${a.reqQty} ${tu}`.trim() : ''} />
-        <Row k={`Planned ${act} Qty`} v={total ? `${total} ${tu}`.trim() : ''} />
+        <Row k="Required Qty" v={a.reqQty ? `${q3(a.reqQty)} ${tu}`.trim() : ''} />
+        <Row k={`Planned ${act} Qty`} v={total ? `${q3(total)} ${tu}`.trim() : ''} />
         <Row k="Freight Terms" v={`${termsText(a.type, termsOf(a))}`} />
-        <Row k="Billing Party" v={a.billingInfo?.party} />
+        <Row k="Billing Party" v={a.billingInfo?.party || a.party} />
         <Row k="GST No." v={a.billingInfo?.gst} />
       </div>}
 
@@ -304,13 +332,13 @@ export function AdviceSummary({ a, compact, hideItems, minimal, rate, orderBox, 
       {!hideItems && <>
       <h4>Material to {act === 'Loading' ? 'load' : 'unload'}</h4>
       <table className="tbl mini">
-        <thead><tr>{multi && <th>Order</th>}<th>Item</th><th>Size</th><th>Unit</th><th>Req</th><th>Plan</th>{hasLoadQty(a) && <th>{act === 'Loading' ? 'Loaded' : 'Unloaded'}</th>}{rate && <th>Rate (₹/MT)</th>}</tr></thead>
+        <thead><tr>{multi && <th>Order</th>}<th>Item</th><th>Size</th><th>Unit</th><th>Plan</th>{hasLoadQty(a) && <th>{act === 'Loading' ? 'Loaded' : 'Unloaded'}</th>}{rate && <th>Rate (₹/MT)</th>}</tr></thead>
         <tbody>
           {a.items.map((i, x) => (
             <tr key={x}>
               {multi && <td>{i.orderRef || a.orderRef}</td>}
-              <td>{baseName(i.desc)}{i.extra && <span className="badge amber" style={{ marginLeft: 6 }}>Extra</span>}</td><td>{i.size}</td><td>{u(i)}</td><td>{i.reqQty}</td><td>{i.planQty}</td>
-              {hasLoadQty(a) && <td className={Number(i.loadQty) !== Number(i.planQty) ? 'tone-amber' : ''}><b>{i.loadQty ?? i.planQty}</b></td>}
+              <td>{baseName(i.desc)}{i.extra && <span className="badge amber" style={{ marginLeft: 6 }}>Extra</span>}</td><td>{i.size}</td><td>{u(i)}</td><td>{q3(i.planQty)}</td>
+              {hasLoadQty(a) && <td className={Number(i.loadQty) !== Number(i.planQty) ? 'tone-amber' : ''}><b>{q3(i.loadQty ?? i.planQty)}</b></td>}
               {rate && <td>{rateText(i.rate || advRate)}</td>}
             </tr>
           ))}
@@ -346,12 +374,12 @@ export function Timeline({ a }) {
     { t: `Final Weighment (${a.type === 'purchase' ? 'empty vehicle' : 'loaded vehicle'}) – ${wtText(a.final)}${net != null ? ` · Net ${kg(net)}` : ''}`, time: a.final?.time, by: a.final?.by, note: a.final?.remark, img: a.final?.photo, done: !!a.final },
     ...(a.type === 'purchase'
       ? [
-          { t: `Invoice Quantity Adjustment${a.invoiceAdjustment ? ` · ${a.invoiceAdjustment.qty} MT` : ''}`, time: a.invoiceAdjustment?.time, by: a.invoiceAdjustment?.by, note: a.invoiceAdjustment?.remark, done: !!a.invoiceAdjustment },
+          { t: `Invoice Quantity Adjustment${a.invoiceAdjustment ? ` · ${q3(a.invoiceAdjustment.qty)} MT` : ''}`, time: a.invoiceAdjustment?.time, by: a.invoiceAdjustment?.by, note: a.invoiceAdjustment?.remark, done: !!a.invoiceAdjustment },
           { t: `Material Receipt (GRN)${a.grn ? ` ${a.grn.grnNo} · ${a.grn.quality}` : ''}`, time: a.grn?.time, by: a.grn?.by, note: a.grn?.remark, done: !!a.grn },
           { t: 'Gate-Out (empty vehicle)', time: a.gateOut?.time, by: a.gateOut?.by, done: !!a.gateOut },
         ]
       : [
-          { t: `Invoice Quantity Adjustment${a.invoiceAdjustment ? ` · ${a.invoiceAdjustment.qty} MT` : ''}`, time: a.invoiceAdjustment?.time, by: a.invoiceAdjustment?.by, note: a.invoiceAdjustment?.remark, done: !!a.invoiceAdjustment },
+          { t: `Invoice Quantity Adjustment${a.invoiceAdjustment ? ` · ${q3(a.invoiceAdjustment.qty)} MT` : ''}`, time: a.invoiceAdjustment?.time, by: a.invoiceAdjustment?.by, note: a.invoiceAdjustment?.remark, done: !!a.invoiceAdjustment },
           { t: `Invoice & Document Verification${a.billing ? ` · Invoice ${a.billing.invoiceNo} · E-Way ${a.billing.ewayBill}` : ''}`, time: a.docVerify?.time || a.billing?.time, by: a.docVerify?.by || a.billing?.by, note: a.docVerify?.remark || a.billing?.remark, done: !!a.billing && !!a.docVerify },
           { t: `Gate Pass${a.dispatch?.gatePassNo ? ` · ${a.dispatch.gatePassNo}` : ''}`, time: a.dispatch?.time, by: a.dispatch?.by, done: !!a.dispatch?.gatePassNo },
           { t: 'Gate-Out (Vehicle Released)', time: a.gateOut?.time, by: a.gateOut?.by, done: !!a.gateOut },

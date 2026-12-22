@@ -148,7 +148,7 @@ export default function StagePage({ sub, module, title, subtitle, tabs, minimalS
       {selected && (
         <Modal title={`${tab.title || tab.label} – ${selected.no}${sel.mode === 'view' ? ' (View)' : sel.mode === 'edit' ? ' (Edit)' : ''}`} wide onClose={close}>
           <div className="no-print" style={{ textAlign: 'right', marginBottom: 6 }}><PrintSlipButton a={selected} title={tab.title || tab.label} rate={money} weights={showWeights} /></div>
-          <AdviceSummary a={selected} hideItems minimal={minimalSummary} rate={money} orderBox={money} weights={showWeights} />
+          <AdviceSummary a={selected} hideItems minimal={minimalSummary} noPay={['gatein', 'weighin', 'loading', 'weighout', 'gateout'].includes(module)} rate={money} orderBox={money} weights={showWeights} />
           {sel.mode === 'edit' ? (
             tab.Edit && tab.editable?.(selected) && canAct ? (
               <div className="action-box">
@@ -159,7 +159,7 @@ export default function StagePage({ sub, module, title, subtitle, tabs, minimalS
             tab.readOnly ? (
               <tab.Form a={selected} sub={sub} done={close} />
             ) : (
-              null
+              tab.View ? <tab.View a={selected} sub={sub} done={close} /> : null
             )
           ) : (
             // stage (not filter) check: after e.g. "Start loading" the truck leaves this filtered

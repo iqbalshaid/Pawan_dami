@@ -197,6 +197,10 @@ export const TALLY_INVOICE_TEMPLATE = String.raw`<style>
   <div class="foot"><b>SUBJECT TO {{jurisdiction}} JURISDICTION</b><br>This is a Computer Generated Invoice</div>
 </div>`;
 
+// Invoice total in whole rupees; Round Off is only the paise needed to get there (taxable value already includes freight and insurance)
+const grandOf = (b) => Math.round(Number(b.total) || 0);
+const roundOffOf = (b) => Math.round((grandOf(b) - (Number(b.taxable) + Number(b.gstAmt))) * 100) / 100;
+
 /** Data made available to an uploaded Master → Bill Format template. */
 export async function invoiceData(a, state) {
   const b = a.billing || {};
@@ -228,7 +232,7 @@ export async function invoiceData(a, state) {
       charge(`CGST OUTPUT @ ${gstPct / 2}%`, half, `${gstPct / 2}`, '%'),
       charge(`SGST OUTPUT @ ${gstPct / 2}%`, Number(b.gstAmt) - half, `${gstPct / 2}`, '%'),
     ]),
-    charge('Round Off', Number(b.total) - (Number(b.taxable) + Number(b.freight) + Number(b.other) + Number(b.gstAmt))),
+    ...(roundOffOf(b) ? [charge('Round Off', roundOffOf(b))] : []),
   ];
   return {
     company_name: co.name, company_address: co.address, company_gstin: co.gstin, company_pan: co.pan,
@@ -244,7 +248,7 @@ export async function invoiceData(a, state) {
     lr_no: a.dispatch?.biltyNo || a.gateIn?.biltyNo || a.arrival?.biltyNo || '',
     items: lines, total_qty: goods.qty.toFixed(3),
     taxable: money(b.taxable), freight: money(b.freight), other: money(b.other), cgst: money(half), sgst: money(Number(b.gstAmt) - half),
-    igst: money(b.gstAmt), tax_total: money(b.gstAmt), grand_total: money(b.total), amount_words: rupeesInWords(b.total), tax_words: rupeesInWords(b.gstAmt),
+    igst: money(b.gstAmt), tax_total: money(b.gstAmt), grand_total: money(grandOf(b)), amount_words: rupeesInWords(grandOf(b)), tax_words: rupeesInWords(b.gstAmt),
     tax_hsn: hsn, gst_pct: `${gstPct}%`, cgst_pct: `${gstPct / 2}%`, sgst_pct: `${gstPct / 2}%`, igst_pct: `${gstPct}%`, item_unit: unit,
     charges, bank_holder: bank.bankHolder || '', bank_name: bank.bankName || '', bank_account: bank.bankAccount || '',
     bank_branch_ifsc: [bank.bankBranch, bank.bankIfsc].filter(Boolean).join(' & '),
@@ -359,8 +363,9 @@ export async function downloadInvoice(a, state) {
   const half = Math.round((Number(b.gstAmt) || 0) * 50) / 100; // CGST = SGST = half of the GST
   if (igst) charge('Output IGST', b.gstAmt, gst);
   else { charge('Output CGST', half, gst / 2); charge('Output SGST', Number(b.gstAmt) - half, gst / 2); }
+  if (roundOffOf(b)) charge('Round Off', roundOffOf(b));
   rows.push([{ content: '', styles: { minCellHeight: 70 } }, '', '', '', '', '', '']);
-  rows.push(['', { content: 'Total', styles: { halign: 'right', fontStyle: 'bold' } }, '', { content: `${qty.toFixed(3)} ${unit}`, styles: { halign: 'right', fontStyle: 'bold' } }, '', '', { content: `Rs. ${money(b.total)}`, styles: { halign: 'right', fontStyle: 'bold' } }]);
+  rows.push(['', { content: 'Total', styles: { halign: 'right', fontStyle: 'bold' } }, '', { content: `${qty.toFixed(3)} ${unit}`, styles: { halign: 'right', fontStyle: 'bold' } }, '', '', { content: `Rs. ${money(grandOf(b))}`, styles: { halign: 'right', fontStyle: 'bold' } }]);
   // Diff. Type (Old / New) of each item, chosen in the billing form – an extra column after the description
   autoTable(doc, {
     ...grid, startY: doc.lastAutoTable.finalY,
@@ -374,7 +379,7 @@ export async function downloadInvoice(a, state) {
   // ── amount in words ──
   autoTable(doc, {
     ...grid, startY: doc.lastAutoTable.finalY,
-    body: [[{ content: `Amount Chargeable (in words)\n${rupeesInWords(b.total)}`, styles: { fontStyle: 'bold', fontSize: 9 } }, { content: 'E. & O.E', styles: { halign: 'right', fontSize: 7 } }]],
+    body: [[{ content: `Amount Chargeable (in words)\n${rupeesInWords(grandOf(b))}`, styles: { fontStyle: 'bold', fontSize: 9 } }, { content: 'E. & O.E', styles: { halign: 'right', fontSize: 7 } }]],
     columnStyles: { 1: { cellWidth: 50 } },
   });
 
