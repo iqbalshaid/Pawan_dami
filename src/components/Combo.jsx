@@ -1,6 +1,10 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+// A size can be entered as 50*25, 50×25, 50 X 25, or 50X25. Normalise those
+// separator styles before matching the suggestion list.
+const searchKey = (value) => String(value || '').toLowerCase().replace(/[×*]/g, 'x').replace(/[^a-z0-9]/g, '');
+
 /**
  * Type-or-pick box (replaces the browser's plain <datalist>): a styled list under the input,
  * filtered while typing. Any text is still allowed – the list is only a suggestion.
@@ -15,7 +19,7 @@ export default function Combo({ value, onChange, options = [], placeholder, maxO
   const box = useRef(null);
   const pop = useRef(null);
   const q = (value || '').trim().toLowerCase();
-  const list = [...new Set(options.filter(Boolean))].filter((o) => !q || o.toLowerCase().includes(q)).slice(0, maxOptions);
+  const list = [...new Set(options.filter(Boolean))].filter((o) => !q || o.toLowerCase().includes(q) || searchKey(o).includes(searchKey(q))).slice(0, maxOptions);
   const show = open && list.length > 0;
 
   // place the list under (or over) the input, inside the visible part of the screen

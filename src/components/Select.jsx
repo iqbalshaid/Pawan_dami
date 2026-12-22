@@ -12,6 +12,9 @@ import { createPortal } from 'react-dom';
  * moves (on a phone that changes the window size and scrolls, which used to close the list at once).
  */
 const text = (n) => (n == null || n === false ? '' : Array.isArray(n) ? n.map(text).join('') : typeof n === 'object' ? text(n.props?.children) : String(n));
+// Product sizes may be typed as 50*25, 50×25, 50 X 25, or 50X25. Treat all
+// of these separators alike so the dropdown can find the same master item.
+const searchKey = (value) => String(value || '').toLowerCase().replace(/[×*]/g, 'x').replace(/[^a-z0-9]/g, '');
 
 function collect(children, out = []) {
   React.Children.forEach(children, (c) => {
@@ -20,7 +23,7 @@ function collect(children, out = []) {
     else if (c.type === 'optgroup') collect(c.props.children, out);
     else if (c.type === 'option') {
       const label = text(c.props.children);
-      out.push({ value: c.props.value != null ? String(c.props.value) : label, label, disabled: !!c.props.disabled });
+      out.push({ value: c.props.value != null ? String(c.props.value) : label, label, search: c.props['data-search'] || label, disabled: !!c.props.disabled });
     }
   });
   return out;
@@ -43,7 +46,8 @@ export default function Select({ value, onChange, children, className, style, di
   const pop = useRef(null);
   const qIn = useRef(null);
   const searchable = opts.length >= SEARCH_FROM;
-  const list = opts.filter((o) => !q.trim() || o.label.toLowerCase().includes(q.trim().toLowerCase()));
+  const query = q.trim();
+  const list = opts.filter((o) => !query || o.label.toLowerCase().includes(query.toLowerCase()) || searchKey(o.search).includes(searchKey(query)));
 
   const openIt = () => {
     if (disabled || !box.current) return;

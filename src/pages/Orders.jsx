@@ -97,6 +97,9 @@ function ItemTable({ items, cols, onChange, use, hideAdd, nameOnly, onlyProduct,
   // The product list shows each name once; the Size list then offers only the sizes of the chosen product.
   const productNames = [...new Set(products.map(displayName))];
   const variantsOf = (name) => products.filter((m) => displayName(m) === name);
+  // Keep the compact product label, but let its picker find the product from
+  // any of its sizes as well (for example, searching 50*25).
+  const productSearchText = (name) => [name, ...variantsOf(name).map((m) => m.size)].filter(Boolean).join(' ');
   // a row without Type / Unit (new row, or an older order) starts as Regular and MT
   useEffect(() => {
     if (typeCol && items.some((it) => !it.grade || !it.uom)) onChange(items.map((it) => ({ ...it, grade: it.grade || 'Regular', uom: it.uom || 'MT' })));
@@ -122,7 +125,7 @@ function ItemTable({ items, cols, onChange, use, hideAdd, nameOnly, onlyProduct,
                   onChange={(e) => pickName(i, e.target.value)}
                 >
                   <option value="">{products.length ? '— Pick product —' : '— No products —'}</option>
-                  {productNames.map((n) => <option key={n} value={n}>{n}</option>)}
+                  {productNames.map((n) => <option key={n} value={n} data-search={productSearchText(n)}>{n}</option>)}
                 </Select>
               </td>
               {cols.map(([k, , type]) => {

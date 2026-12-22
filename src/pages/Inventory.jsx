@@ -288,7 +288,9 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
     const hit = master.filter((m) => sizeKey(m.name, m.size) === key);
     if (!hit.length) return;
     const types = [...new Set(hit.map((m) => m.grade).filter(Boolean))];
-    setF((s) => ({ ...s, items: s.items.map((it, x) => (x === i ? { ...it, desc: hit[0].name, size: hit[0].size, grade: types.length === 1 ? types[0] : '' } : it)) }));
+    // Keep the first selected Type for every later item row. The user can
+    // still explicitly change a row's Type from its own dropdown.
+    setF((s) => ({ ...s, items: s.items.map((it, x) => (x === i ? { ...it, desc: hit[0].name, size: hit[0].size, grade: it.grade || types[0] || 'Regular' } : it)) }));
   };
   const setItem = (i, k, v) => setF((s) => ({ ...s, items: s.items.map((it, x) => (x === i ? { ...it, [k]: v } : it)) }));
   // Data entry is usually for one material type at a time. New rows inherit the
