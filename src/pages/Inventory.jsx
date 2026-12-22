@@ -23,7 +23,7 @@ const TERMS = { sales: ['ex'], purchase: ['ex', 'for'] };
 const blank = (sub) => ({
   purpose: purposeOf(sub),
   party: '', acName: '', orderRef: '', rate: '', reqQty: '',
-  billingInfo: { party: '', address: '', gst: '', instr: '' },
+  billingInfo: { party: '', address: '', gst: '', instr: '' }, vendorInfo: { contact: '', mobile: '', email: '', address: '', gst: '' },
   transport: { name: '', vehicle: '', driver: '', mobile: '' },
   items: [{ ...emptyItem }],
   remarks: { special: '', customer: '', packing: '', handling: '' },
@@ -386,13 +386,20 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
     return { ...filled, transport: s.transport, items: keepItems ? s.items : filled.items };
   });
   const vendorList = (state.vendors || []).filter((v) => v.type === (buy ? 'Purchase' : 'Sales'));
-  // Purchase: picking a vendor fills its saved details; only contact person and mobile stay editable
+  const transporterList = (state.vendors || []).filter((v) => v.type === 'Transport');
+  const sameMasterName = (left, right) => String(left || '').trim().toLowerCase() === String(right || '').trim().toLowerCase();
+  const partyMaster = vendorList.find((v) => sameMasterName(v.name, f.party));
+  const transporterMaster = transporterList.find((v) => sameMasterName(v.name, f.transport?.name));
+  const blankPartyInfo = { contact: '', mobile: '', email: '', address: '', gst: '' };
+  const setTransport = (key, value) => setF((s) => ({ ...s, transport: { ...s.transport, [key]: value } }));
+  const setVendorInfo = (key, value) => setF((s) => ({ ...s, vendorInfo: { ...blankPartyInfo, ...(s.vendorInfo || {}), [key]: value } }));
+  // Selecting a Master party only reads its details. A party outside Master can
+  // carry temporary contact details on this advice until the owner adds it.
   const pickVendor = (name) => setF((s) => {
-    const v = vendorList.find((x) => x.name === name);
-    if (!buy) return { ...s, party: name };
-    return { ...s, party: name, vendorInfo: v ? { contact: v.contactName || '', mobile: v.mobile || '', email: v.email || '', address: v.address || '', gst: v.gst || '' } : s.vendorInfo };
+    const v = vendorList.find((x) => sameMasterName(x.name, name));
+    return { ...s, party: name, vendorInfo: v ? { contact: v.contactName || '', mobile: v.mobile || '', email: v.email || '', address: v.address || '', gst: v.gst || '' } : blankPartyInfo };
   });
-  const valid = f.party && (!source || f.orderRef) && (!multiMode || f.items.every((i) => i.orderRef)) && f.items.every((i) => i.desc && i.planQty && (buy || i.grade)) && !allocationOver && (!late || lateReason.trim()); // Sales: the Type is needed so the stock of the right type goes down
+  const valid = f.party && f.transport?.name && f.transport?.vehicle && f.transport?.driver && (!source || f.orderRef) && (!multiMode || f.items.every((i) => i.orderRef)) && f.items.every((i) => i.desc && i.planQty && (buy || i.grade)) && !allocationOver && (!late || lateReason.trim()); // Sales: the Type is needed so the stock of the right type goes down
 
   const save = () => {
     const data = {
@@ -454,10 +461,10 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
         </div>
       )}
 
-      {f.transport.name && (
+      {transporterMaster && (
         <>
           <h4>Transporter Details</h4>
-          <PartyCard name={f.transport.name} type="Transport" style={{ marginBottom: 12 }} editable />
+          <PartyCard name={f.transport.name} type="Transport" style={{ marginBottom: 12 }} />
         </>
       )}
       {finish && !multiMode && (
@@ -516,11 +523,29 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
       <div className="form-grid">
         {finish && arrivedParty && sameParty(f.party, arrivedParty)
           ? <Field label={`${L.party} / Party Name`} hint="Taken from Vehicle Arrival"><input value={f.party} readOnly /></Field>
-          : I(`${L.party} / Party Name *`, f.party, pickVendor, { options: vendorList.map((v) => v.name) })}
-        <PartyCard name={f.party} type={buy ? 'Purchase' : 'Sales'} editable />
+          : partyMaster
+            ? <Field label={`${L.party} / Party Name`} hint="Saved in Master – details cannot be edited here"><div style={{ display: 'flex', gap: 6 }}><input value={f.party} readOnly /><button type="button" className="btn sm" onClick={() => setF((s) => ({ ...s, party: '', vendorInfo: blankPartyInfo }))}>Change</button></div></Field>
+            : I(`${L.party} / Party Name *`, f.party, pickVendor, { options: vendorList.map((v) => v.name) })}
+        {partyMaster ? <PartyCard name={f.party} type={buy ? 'Purchase' : 'Sales'} /> : f.party.trim() && <>
+          <Field label="Contact person"><input value={f.vendorInfo?.contact || ''} onChange={(e) => setVendorInfo('contact', e.target.value)} /></Field>
+          <Field label="Mobile number"><input inputMode="numeric" value={f.vendorInfo?.mobile || ''} onChange={(e) => setVendorInfo('mobile', e.target.value.replace(/\D/g, '').slice(0, 10))} /></Field>
+          <Field label="GST number"><input value={f.vendorInfo?.gst || ''} onChange={(e) => setVendorInfo('gst', e.target.value.toUpperCase())} /></Field>
+          <Field label="Email"><input value={f.vendorInfo?.email || ''} onChange={(e) => setVendorInfo('email', e.target.value)} /></Field>
+          <Field label="Address" span={2}><input value={f.vendorInfo?.address || ''} onChange={(e) => setVendorInfo('address', e.target.value)} /></Field>
+        </>}
       </div>
 
-      <h4>2. Freight</h4>
+      <h4>2. Transport Details</h4>
+      <div className="form-grid">
+        {transporterMaster
+          ? <Field label="Transporter" hint="Saved in Master – only vehicle and driver can be changed here"><div style={{ display: 'flex', gap: 6 }}><input value={f.transport.name} readOnly /><button type="button" className="btn sm" onClick={() => setF((s) => ({ ...s, transport: { ...s.transport, name: '', vehicle: '', driver: '', mobile: '' } }))}>Change</button></div></Field>
+          : <Field label="Transporter name *"><Combo value={f.transport.name} onChange={(value) => setTransport('name', value)} options={transporterList.map((v) => v.name)} placeholder="Select or enter transporter" /></Field>}
+        <Field label="Vehicle number *"><input value={f.transport.vehicle} onChange={(e) => setTransport('vehicle', e.target.value.toUpperCase())} placeholder="CG04 AB 1234" /></Field>
+        <Field label="Driver name *"><input value={f.transport.driver} onChange={(e) => setTransport('driver', e.target.value)} /></Field>
+        {!transporterMaster && <Field label="Driver mobile"><input inputMode="numeric" value={f.transport.mobile} onChange={(e) => setTransport('mobile', e.target.value.replace(/\D/g, '').slice(0, 10))} /></Field>}
+      </div>
+
+      <h4>3. Freight</h4>
       <div className="form-grid">
         <Field label="Freight Terms (EX / FOR) *" hint={weBear ? 'Freight is on our side' : 'Freight is paid by the other party'}>
           <Select value={f.freightTerms} onChange={(e) => set('freightTerms', e.target.value)} disabled={TERMS[sub].length === 1}>
@@ -536,7 +561,7 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
           <button type="button" className="icon-btn" title="Close" style={{ float: 'right' }} onClick={() => setOrderNotice(null)}>×</button>
         </div>
       )}
-      <h4>3. Item-wise {act} Details</h4>
+      <h4>4. Item-wise {act} Details</h4>
       <table className="tbl mini">
         <thead><tr>{multiMode && <th>Order *</th>}<th>Product *</th>{!buy && <th>Type *</th>}{!buy && !multiMode && <th>Qty</th>}<th>Planned *</th>{buy && <th>Thickness</th>}<th /></tr></thead>
         <tbody>
