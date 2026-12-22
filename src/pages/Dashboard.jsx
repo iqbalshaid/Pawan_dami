@@ -2,13 +2,13 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useStore } from '../store.jsx';
 import { sumOf, transportRowsOf } from '../lib/transportRegister.js';
+import { usePaged } from '../components/Pager.jsx';
 import { isAdminUser } from '../components/auth.js';
 import Ico from '../components/Icon.jsx';
 import { inr } from '../components/format.js';
 import { STAGES, SUBSYSTEMS, actOf, linesFor, minText, moduleAt, orderStatus, refsOf, slugOf, stageLabel, stagesFor, stepTat } from '../data.js';
 import { AdviceSummary, Empty, Modal, baseName, fmtDT, loadedTotal, plannedTotal } from '../components/ui.jsx';
 import Select from '../components/Select.jsx';
-import { usePaged } from '../components/Pager.jsx';
 
 const INSIDE = ['GATED_IN', 'TARE_DONE', 'LOADED', 'ADJUSTMENT', 'FINAL_DONE', 'BILLED', 'DOC_OK', 'GATEPASS', 'CLEARED'];
 const COLORS = { wait: '#94a3b8', inside: '#f59e0b', done: '#16a34a' };
@@ -227,6 +227,7 @@ export default function Dashboard() {
     const rows = transportRows.filter((r) => r.transporter === name);
     return { name, net: sumOf(rows, 'net'), paid: sumOf(rows, 'paidAmt'), pending: sumOf(rows, 'due') };
   }).sort((x, y) => y.pending - x.pending);
+  const { shown: shownTransporters, pager: transportPager } = usePaged(transporters);
   const salesParties = moneyReady ? partyRows(sold, salesBill, recv) : [];
   const buyParties = moneyReady ? partyRows(bought, buyBill, buyPaid) : [];
   const orderParty = (o) => (o.type === 'purchase' ? (o.vendor || o.po?.supplier || '') : o.party);
@@ -550,7 +551,7 @@ export default function Dashboard() {
             <table className="dx-ptbl">
               <thead><tr><th>Transporter</th><th>Net amount</th><th>Paid</th><th>To pay</th></tr></thead>
               <tbody>
-                {transporters.map((x) => (
+                {shownTransporters.map((x) => (
                   <tr key={x.name}>
                     <td><i className="amber">{(x.name || '?').trim().charAt(0).toUpperCase()}</i><span>{x.name}</span></td>
                     <td>{inr(x.net)}</td><td className="g">{inr(x.paid)}</td>
@@ -560,6 +561,7 @@ export default function Dashboard() {
               </tbody>
             </table>
           )}
+          {transportPager}
         </div>
       )}
 

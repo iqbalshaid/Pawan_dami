@@ -36,11 +36,12 @@ export async function downloadEstimate(a, state) {
   const finalRate = totalQty ? materialValue / totalQty : Number(b.rate) || 0;
   const basicRates = [...new Set(savedLines.map((line) => Number(line.rate) || 0).filter((rate) => rate > 0))];
   const basicRateSummary = basicRates.length > 1 ? basicRates.map(money).join('\n') : money(basicRates[0] || b.rate);
-  const estimateTitle = a.type === 'purchase' ? 'PURCHASE ESTIMATE' : 'SALES ESTIMATE';
+  const estimateKind = a.type === 'purchase' ? 'PURCHASE' : 'SALES'; // printed on the line above ESTIMATE
 
   doc.setFont(undefined, 'bold'); doc.setFontSize(17);
   doc.text(clean(co.name), margin, 32);
-  doc.setFontSize(18); doc.text(estimateTitle, pageWidth / 2, 32, { align: 'center' });
+  doc.setFontSize(13); doc.text(estimateKind, pageWidth / 2, 17, { align: 'center' });
+  doc.setFontSize(18); doc.text('ESTIMATE', pageWidth / 2, 34, { align: 'center' });
   doc.setFont(undefined, 'normal'); doc.setFontSize(10);
   doc.text(clean(co.address), margin, 47);
   if (co.gstin) doc.text(`GSTIN: ${clean(co.gstin)}`, margin, 60);

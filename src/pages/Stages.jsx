@@ -1732,9 +1732,18 @@ export function BillingPage({ sub }) {
   const has = (a) => !!a.billing && invTotal(a) > 0;
   const estimateReady = (a) => !!a.estimate && !a.billing;
   const routeIs = (a, type) => estimateReady(a) && savedDocumentType(a) === type;
-  // only the amount still to be received
-  const payCol = [{ label: 'Unpaid Payment', value: (a) => inr(invTotal(a) - sumPaid(paymentsOf(a.salesPay))) }];
   const documentTypeCol = { label: 'Bill Type', value: documentTypeBadge };
+  // Debit Note / Credit Note / Final Bill: "To pay" until the customer has paid in full, then "Paid History".
+  // The print is the document of the first action (estimate, then the bill) – payments never change it.
+  const ofType = (a, type) => savedDocumentType(a) === type;
+  const printDoc = (a) => (a.billing ? <InvoiceDownload a={a} /> : <EstimateDownload a={a} />);
+  const docTab = (type, key) => ({
+    key, label: type, stages: ['FINAL_DONE', ...invoiced], title: type, rowW: 160, cols: [documentTypeCol],
+    views: [
+      { key: 'pay', label: 'To pay', filter: (a) => (estimateReady(a) && ofType(a, type)) || (has(a) && ofType(a, type) && salesPayStatus(a) !== 'Paid'), Form: (p) => (p.a.billing ? <SalesPaymentForm {...p} /> : <BillingForm {...p} />), readOnly: false, Edit: undefined, editable: undefined, rowW: 160, rowActions: printDoc, cols: [{ label: 'Unpaid Payment', value: (a) => (a.billing ? inr(invTotal(a) - sumPaid(paymentsOf(a.salesPay))) : '—') }, documentTypeCol] },
+      { key: 'paid', label: 'Paid History', filter: (a) => has(a) && ofType(a, type) && salesPayStatus(a) === 'Paid', Form: (p) => <><BillingHistory {...p} /><SalesPaymentHistory {...p} /></>, readOnly: true, Edit: BillingForm, editable: (a) => a.stage === 'GATEPASS', rowW: 160, rowActions: printDoc, cols: [documentTypeCol] },
+    ],
+  });
   return (
     <>
       <VendorRequests source="sales" title="New sales vendor requests" subtitle="Users with Invoice & Document Verification action access can add or dismiss requests." />
@@ -1742,12 +1751,9 @@ export function BillingPage({ sub }) {
       sub={sub} module="billing" title="Invoice & Document Verification" subtitle="Prepare an estimate first. Its basic-rate change routes it to Debit Note, Credit Note, or Final Bill; record customer payments after the document is saved."
       tabs={[
         { key: 'b', label: 'Invoice & Verification Pending', stages: ['FINAL_DONE'], filter: (a) => !a.estimate && !a.billing, title: 'Create Estimate', Form: (p) => <BillingForm {...p} mode="estimate" /> },
-        { key: 'debit', label: 'Debit Note', stages: ['FINAL_DONE'], filter: (a) => routeIs(a, 'Debit Note'), title: 'Debit Note', Form: BillingForm, rowW: 160, rowActions: (a) => <EstimateDownload a={a} /> },
-        { key: 'credit', label: 'Credit Note', stages: ['FINAL_DONE'], filter: (a) => routeIs(a, 'Credit Note'), title: 'Credit Note', Form: BillingForm, rowW: 160, rowActions: (a) => <EstimateDownload a={a} /> },
-        { key: 'final', label: 'Final Bill', stages: ['FINAL_DONE'], filter: (a) => routeIs(a, 'Final Bill'), title: 'Final Bill', Form: BillingForm, rowW: 160, rowActions: (a) => <EstimateDownload a={a} /> },
-        { key: 'due', label: 'Unpaid / Part Paid', stages: invoiced, filter: (a) => has(a) && salesPayStatus(a) !== 'Paid', title: 'Payment Received', Form: SalesPaymentForm, cols: [...payCol, documentTypeCol], rowW: 160, rowActions: (a) => <InvoiceDownload a={a} /> },
-        { key: 'paid', label: 'Paid', stages: invoiced, filter: (a) => has(a) && salesPayStatus(a) === 'Paid', title: 'Payments', Form: SalesPaymentHistory, readOnly: true, rowW: 160, rowActions: (a) => <InvoiceDownload a={a} />, cols: [documentTypeCol] },
-        { key: 'history', label: 'History', stages: invoiced, title: 'Invoice & Document Verification History', Form: BillingHistory, readOnly: true, Edit: BillingForm, editable: (a) => a.stage === 'GATEPASS', rowW: 160, rowActions: (a) => <InvoiceDownload a={a} />, cols: [documentTypeCol] },
+        docTab('Debit Note', 'debit'),
+        docTab('Credit Note', 'credit'),
+        docTab('Final Bill', 'final'),
       ]}
       />
     </>
@@ -2150,11 +2156,13 @@ function AccountsForm({ a, sub, done, edit, mode = 'accounts' }) {
           done();
           return;
         }
+        // the estimate printed from this bill stays exactly as it was first saved – bill entry and payments never change it
+        const keepEstimate = a.estimate || estimate;
         const accounts = {
-          billNo: f.billNo.trim(), billDate: f.billDate, amount, billPhoto: f.billPhoto, poAmount, estimate, payments, status, paid: totalPaid, balance,
+          billNo: f.billNo.trim(), billDate: f.billDate, amount, billPhoto: f.billPhoto, poAmount, estimate: keepEstimate, payments, status, paid: totalPaid, balance,
           payDate: lastPayment.date || '', mode: lastPayment.mode || '', ref: lastPayment.ref || '', remark: f.remark.trim(), time, by: who,
         };
-        updateAdvice(a.id, { estimate, ...(tpPayNow ? { transportPaidAmt: Number(oldEstimate.transport.net), transportPayment: { amount: Number(oldEstimate.transport.net), date: f.tpDate, mode: f.tpMode, ref: f.tpRef.trim(), by: who, time } } : {}), accounts: saved ? { ...accounts, time: old.time, by: old.by, editedBy: who, editedAt: time } : accounts });
+        updateAdvice(a.id, { estimate: keepEstimate, ...(tpPayNow ? { transportPaidAmt: Number(oldEstimate.transport.net), transportPayment: { amount: Number(oldEstimate.transport.net), date: f.tpDate, mode: f.tpMode, ref: f.tpRef.trim(), by: who, time } } : {}), accounts: saved ? { ...accounts, time: old.time, by: old.by, editedBy: who, editedAt: time } : accounts });
         done();
       }}>{estimateMode ? 'Save Purchase Estimate' : edit ? 'Save Changes' : saved ? 'Save Payment' : `Save ${documentRoute.documentType} & Payment`}</button>
     </>
