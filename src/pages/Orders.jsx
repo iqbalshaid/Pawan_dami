@@ -8,6 +8,7 @@ import Combo from '../components/Combo.jsx';
 import PartyCard from '../components/PartyCard.jsx';
 import { TermModal, UomModal, VendorModal } from './MasterPages.jsx';
 import { companyOf, formatOf, poPdfBlob, prepareSignature, productOf, saveBlob, stdTermsOfPo, termsOfPo } from '../lib/poPdf.js';
+import { printOrderDispatchReport } from '../lib/orderDispatchPdf.js';
 import TermsEditor, { cleanTerms } from '../components/TermsEditor.jsx';
 import { ItemModal } from './ItemMaster.jsx';
 import { autoRocketColumns, parseAutoRocket } from '../lib/autorocket.js';
@@ -44,6 +45,19 @@ const ViewBtn = ({ onClick }) => <button className="btn sm" onClick={onClick}><I
 const ActionBtn = ({ onClick }) => <button className="btn sm primary" onClick={onClick}><Ico name="action" />Action</button>;
 const EditBtn = ({ onClick }) => <button className="btn sm" onClick={onClick}><Ico name="edit" />Edit</button>;
 const DeleteBtn = ({ onClick }) => <button className="btn sm danger" onClick={onClick}><Ico name="delete" />Delete</button>;
+
+/** The single printable page for an order's date- and truck-wise dispatch / receipt. */
+function DispatchReportButton({ info, state }) {
+  const purchase = info.sub === 'purchase';
+  const go = async () => {
+    try { await printOrderDispatchReport(info, state); } catch (error) { window.alert(`Could not print the ${purchase ? 'receipt' : 'dispatch'} report: ${error?.message || error}`); }
+  };
+  return (
+    <div style={{ display: 'flex', justifyContent: 'flex-end', margin: '0 0 10px' }}>
+      <button type="button" className="btn sm" onClick={go}><Ico name="print" />Print {purchase ? 'Receipt' : 'Dispatch'} Report</button>
+    </div>
+  );
+}
 
 const Row = ({ k, v }) => (
   <div className="kv"><span>{k}</span><b>{v || '—'}</b></div>
@@ -559,6 +573,7 @@ function SalesOrderView({ o, onClose, approve, hidePay }) {
   const [closeNote, setCloseNote] = useState('');
   const canClose = !approve && soApproved(o) && can('sales', 'order', 'create');
   const p = orderProgress(o, state.advices);
+  const orderInfo = orderStatus(o, state.advices);
   const approving = approve && (!o.verified || isRejected(o)); // "approve" mode = the owner's Verify / Reject buttons
   return (
     <Modal title={`${o.no} – Sales Order`} wide onClose={onClose}
@@ -573,7 +588,8 @@ function SalesOrderView({ o, onClose, approve, hidePay }) {
             : <button className="btn" onClick={() => setClosing(true)}><Ico name="approve" />Close Order</button>
       ) : null}>
       <RejectNote o={o} />
-      <OrderBox info={orderStatus(o, state.advices)} />
+      <OrderBox info={orderInfo} />
+      <DispatchReportButton info={orderInfo} state={state} />
       <div className="grid2">
         <Row k="Order Date" v={fmtDate(o.date)} />
         <Row k="Customer" v={<>{o.party}<SpecialTag on={o.special} remark={o.remarks} /></>} />
@@ -829,11 +845,13 @@ function PoDetail({ o, verify, onClose, title }) {
   const { state } = useStore();
   const [remark, setRemark] = useState('');
   const advices = state.advices.filter((a) => a.type === 'purchase' && o.po?.no && linkedTo(a, o.po.no));
+  const orderInfo = orderStatus(o, state.advices);
   return (
     <Modal title={title || `${o.po.no} – Purchase Order`} wide onClose={onClose}
       footer={verify ? <DecisionFooter o={o} remark={remark} onClose={onClose} /> : null}>
       <RejectNote o={o} />
-      <OrderBox info={orderStatus(o, state.advices)} />
+      <OrderBox info={orderInfo} />
+      <DispatchReportButton info={orderInfo} state={state} />
       <PartyCard name={o.po.supplier} type="Purchase" style={{ marginBottom: 10 }} />
       <div className="grid2">
         <Row k="PO No." v={o.po.no} /><Row k="Vendor" v={o.po.supplier} />
@@ -951,10 +969,12 @@ export function PurchaseOrderPage() {
 function OrderDetail({ o, onClose, verify }) {
   const { state } = useStore();
   const [remark, setRemark] = useState('');
+  const orderInfo = orderStatus(o, state.advices);
   return o.po ? <PoDetail o={o} verify={verify} onClose={onClose} /> : (
     <Modal title={`${o.no || 'Purchase Order'} – ${vendorOf(o)}`} wide onClose={onClose} footer={verify ? <DecisionFooter o={o} remark={remark} onClose={onClose} /> : null}>
       <RejectNote o={o} />
-      <OrderBox info={orderStatus(o, state.advices)} />
+      <OrderBox info={orderInfo} />
+      <DispatchReportButton info={orderInfo} state={state} />
       <PartyCard name={vendorOf(o)} type="Purchase" style={{ marginBottom: 10 }} />
       <div className="grid2"><Row k="Date" v={fmtDate(o.date)} /><Row k="Freight Terms" v={termsText('purchase', o.freightTerms)} /><Row k="Payment Terms" v={isAdvance(o) ? payTermsText(o) || 'Advance Payment' : ''} /><Row k="Created By" v={o.by} /><Row k="PO" v="Not made yet – see Create PO" /></div>
       <h4>Items</h4>
