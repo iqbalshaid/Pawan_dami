@@ -28,12 +28,17 @@ export const OrderPage = ({ sub }) => (sub === 'purchase' ? <PurchaseOrderPage /
 export function ClosedOrdersPage({ sub }) {
   const { state } = useStore();
   const [view, setView] = useState(null);
+  const [tabKey, setTabKey] = useState('closed');
   const isSales = sub === 'sales';
-  const all = state.orders
+  const doneOf = (order) => Number(isSales ? order.progress.dispatched : order.progress.received) || 0;
+  const withProgress = state.orders
     .filter((order) => order.type === sub && !isRejected(order) && (isSales ? soApproved(order) : !!vendorOf(order)))
-    .map((order) => ({ ...order, progress: isSales ? orderProgress(order, state.advices) : poProgress(order, state.advices) }))
-    .filter((order) => order.progress.status === 'Completed');
-  const { rows, bar } = useListFilter(all, ORDER_FILTER);
+    .map((order) => ({ ...order, progress: isSales ? orderProgress(order, state.advices) : poProgress(order, state.advices) }));
+  // Closed = the whole ordered quantity is done · Pending = only a part is done so far (its dispatch / receipt report can still be printed)
+  const closedList = withProgress.filter((order) => order.progress.status === 'Completed');
+  const pendingList = withProgress.filter((order) => order.progress.status !== 'Completed' && doneOf(order) > 0);
+  const all = tabKey === 'pending' ? pendingList : closedList;
+  const { rows, bar, reset } = useListFilter(all, ORDER_FILTER);
   const selected = view && state.orders.find((order) => order.id === view);
   const noun = isSales ? 'Dispatched' : 'Received';
 
@@ -41,19 +46,21 @@ export function ClosedOrdersPage({ sub }) {
     <>
       <PageHead
         title={`${isSales ? 'Sales' : 'Purchase'} · Closed Orders`}
-        sub={`Orders appear here automatically once their complete ordered quantity is ${isSales ? 'invoiced / dispatched' : 'received in GRN'}.`}
+        sub={tabKey === 'pending' ? `Orders of which only a part is ${isSales ? 'dispatched' : 'received'} so far – print the ${isSales ? 'dispatch' : 'receipt'} report of what is done (open View).` : `Orders appear here automatically once their complete ordered quantity is ${isSales ? 'invoiced / dispatched' : 'received in GRN'}.`}
       />
+      <Tabs value={tabKey} onChange={(k) => { setTabKey(k); reset(); }} tabs={[{ key: 'closed', label: 'Closed', count: closedList.length }, { key: 'pending', label: 'Pending', count: pendingList.length }]} />
       <div className="card">
         {bar}
         <DataTable
-          rows={rows} empty={`No closed ${isSales ? 'Sales' : 'Purchase'} Orders.`}
+          rows={rows} empty={tabKey === 'pending' ? `No ${isSales ? 'Sales' : 'Purchase'} Order is partly ${isSales ? 'dispatched' : 'received'}.` : `No closed ${isSales ? 'Sales' : 'Purchase'} Orders.`}
           columns={[
             [isSales ? 'SO No.' : 'PO No.', noCell],
             [isSales ? 'Customer' : 'Vendor', (order) => isSales ? order.party : vendorOf(order)],
             ['Material', namesText, 'clip'], ['Size', sizesText, 'clip'],
             ['Ordered Qty', (order) => order.progress.ordered],
             [noun, (order) => isSales ? order.progress.dispatched : order.progress.received],
-            ['Pending', () => '0'], ['Status', () => <span className="badge green">Completed</span>],
+            ['Pending', (order) => (tabKey === 'pending' ? q3(Math.max(0, Math.round(((Number(order.progress.ordered) || 0) - doneOf(order)) * 1000) / 1000)) : '0')],
+            ['Status', () => (tabKey === 'pending' ? <span className="badge amber">Part {isSales ? 'dispatched' : 'received'}</span> : <span className="badge green">Completed</span>)],
             ['', (order) => <ViewBtn onClick={() => setView(order.id)} />, 'acts'],
           ]}
         />

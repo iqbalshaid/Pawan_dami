@@ -9,6 +9,8 @@ You can run it again safely.
 
 Then run [`supabase/vendor_requests.sql`](supabase/vendor_requests.sql). It enables the new-vendor queue: an unknown Sales, Purchase or Transport name can be used immediately. Sales requests (including Sales transporters) are handled in Sales → Invoice & Document Verification by users with Action access; Purchase requests (including Purchase transporters) are handled in Purchase → Accounts & Finance by users with Action access.
 
+Then run [`supabase/production_planning.sql`](supabase/production_planning.sql). It enables the **Production Planning** system: Dashboard, Mill Plan, its five mill cards, breakdown / close reports and production inventory movements. Grant a Production user the **Production Planning** sidebar permission in Profile → Permissions.
+
 It creates:
 
 | Table | Holds |

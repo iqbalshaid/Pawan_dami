@@ -21,10 +21,21 @@ import StockPage from './pages/Stock.jsx';
 import InventoryDashboard from './pages/InventoryDashboard.jsx';
 import SalesDashboard from './pages/SalesDashboard.jsx';
 import PurchaseDashboard from './pages/PurchaseDashboard.jsx';
-import { IndentApprovalPage, IndentPage, OrderApprovalPage, OrderPage, PoPage } from './pages/Orders.jsx';
+import ProductionDashboard from './pages/ProductionDashboard.jsx';
+import MillPlanPage from './pages/MillPlan.jsx';
+import { ClosedOrdersPage, IndentApprovalPage, IndentPage, OrderApprovalPage, OrderPage, PoPage } from './pages/Orders.jsx';
 
 // the sidebar group "Inventory System" (Dashboard · Raw Material Data · Finished Good Data)
 const INVENTORY_PAGES = MENU_PAGES.filter((m) => ['inventory', 'invRaw', 'invFinished'].includes(m.key));
+const PRODUCTION_PAGES = [
+  { key: 'dashboard', path: '/production/dashboard', label: 'Dashboard', icon: 'dashboard' },
+  { key: 'millPlan', path: '/production/mill-plan', label: 'Mill Planning', icon: 'products' },
+  { key: 'planned', path: '/production/plan-mill', label: 'Planned Mills', icon: 'products' },
+  { key: 'working', path: '/production/working-mill', label: 'Running Mills', icon: 'shifts' },
+  { key: 'adjustment', path: '/production/mix-adjustment', label: 'Mix Adjustment', icon: 'adjustment' },
+  { key: 'closed', path: '/production/closed-mill', label: 'Closed Mills', icon: 'products' },
+];
+const PRODUCTION_PATHS = PRODUCTION_PAGES.map((x) => x.path);
 
 const PAGES = {
   order: OrderPage, orderapproval: OrderApprovalPage, indent: IndentPage, indentapproval: IndentApprovalPage, po: PoPage, inventory: InventoryPage, arrival: ArrivalPage, gatein: VerificationPage, weighin: WeighmentPage, loading: LoadingPage,
@@ -45,20 +56,22 @@ const SUB_GROUPS = {
 /** A sidebar page outside Sales / Purchase – only when Profile → Permissions → Sidebar Menu Access allows it. */
 function MenuGuard({ k, children }) {
   const { canMenu, can } = useStore();
-  if (canMenu(k)) return children;
+  const keys = Array.isArray(k) ? k : [k];
+  if (keys.some((key) => canMenu(key))) return children;
   // no Dashboard (the page after login) → go to the first page this user does have
   if (k === 'dashboard') {
     const firstMenu = MENU_PAGES.find((m) => m.key !== 'dashboard' && canMenu(m.key));
     const firstSub = SUBSYSTEMS.flatMap((s) => ORDER[s.key].filter((m) => can(s.key, m, 'view')).map((m) => `/${s.key}/${slugOf(s.key, m)}`))[0];
     return <Navigate to={firstMenu?.path || firstSub || '/profile'} replace />;
   }
-  const label = MENU_PAGES.find((m) => m.key === k)?.label;
+  const label = MENU_PAGES.find((m) => m.key === keys[0])?.label;
   return <div className="alert">You do not have access to {label}. Ask the admin to grant it in Profile → Permissions → Sidebar Menu Access.</div>;
 }
 
 /** Route → the page_data request it needs ({ page, sub }); page null = nothing to load. */
 function pageFor(pathname) {
   if (pathname === '/') return { page: 'dashboard' };
+  if (pathname === '/mill-plan' || pathname.startsWith('/production/')) return { page: 'production' };
   if (pathname === '/inventory' || pathname.startsWith('/inventory/')) return { page: 'inventory' };
   if (pathname === '/master/tat') return { page: 'tat' };
   // Company Shifts live in the app settings (sent with every page) – the light Profile request is enough
@@ -72,6 +85,10 @@ function pageFor(pathname) {
   if (pathname === '/sales/dashboard') return { page: 'order', sub: 'sales' };
   // Purchase Dashboard reads the PO page's data (indents + advices)
   if (pathname === '/purchase/dashboard') return { page: 'po', sub: 'purchase' };
+  // Closed Orders is a read-only report placed under Order Verification. It uses the
+  // same Order Verification data and permission, so no separate database page is needed.
+  const closedOrders = pathname.match(/^\/(sales|purchase)\/closed-orders$/);
+  if (closedOrders) return { page: 'orderapproval', sub: closedOrders[1] };
   const m = pathname.match(/^\/(sales|purchase)\/([^/]+)/);
   const module = m && moduleOfSlug(m[1], m[2]);
   // Every screen asks for its own page, so the database checks that screen's own permission (supabase/fix_page_access.sql).
@@ -89,6 +106,14 @@ function ModuleRoute() {
   if (!Page) return <Navigate to="/" replace />;
   if (!can(sub, module, 'view')) return <div className="alert">You do not have access to this page. Ask the admin to grant access in Profile → Permissions.</div>;
   return <Page sub={sub} />;
+}
+
+function ClosedOrdersRoute() {
+  const { sub } = useParams();
+  const { can } = useStore();
+  if (!['sales', 'purchase'].includes(sub)) return <Navigate to="/" replace />;
+  if (!can(sub, 'orderapproval', 'view')) return <div className="alert">You do not have access to Closed Orders. Ask the admin to grant Order Verification access.</div>;
+  return <ClosedOrdersPage sub={sub} />;
 }
 
 // `paths` (optional) = the links inside; the group starts open when one of them is the current page.
@@ -122,6 +147,19 @@ export default function App() {
   }, [page?.ready, user?.role, user?.email, user?.mobile, state.settings?.companyContact]);
   // which page_data the open route needs
   const dashOk = canMenu('dashboard');
+  // Mill cards move through Available → Planned → Working → Available (on close).
+  // The Closed Mill badge is today's completed runs, so it does not grow forever.
+  const savedMills = state.settings?.production?.mills || [];
+  const plannedMillCount = savedMills.filter((m) => m.status === 'planned').length;
+  const workingMillCount = savedMills.filter((m) => m.status === 'working').length;
+  const adjustmentMillCount = savedMills.filter((m) => m.status === 'adjustment').length;
+  const productionCounts = {
+    millPlan: Math.max(0, 5 - plannedMillCount - workingMillCount - adjustmentMillCount),
+    planned: plannedMillCount,
+    working: workingMillCount,
+    adjustment: adjustmentMillCount,
+    closed: (state.settings?.production?.closedRuns || []).filter((run) => String(run.closedAt || '').slice(0, 10) === new Date().toISOString().slice(0, 10)).length,
+  };
   // no Dashboard menu: nothing to load on '/' – MenuGuard sends the user straight to the first page they may open
   const want = pathname === '/' && !dashOk ? { page: null } : pageFor(pathname);
   const wantKey = `${want.page}|${want.sub || ''}`;
@@ -148,7 +186,7 @@ export default function App() {
       <aside className={`side${menu ? ' open' : ''}`}>
         <div className="brand">
           <img src="/logo-icon.png" alt="" className="brand-logo" />
-          <div className="brand-txt"><b>Pawan Putra Tubes</b><span>Sales &amp; Purchase</span></div>
+          <div className="brand-txt"><b>Pawan Putra Tubes</b><span>Sales, Purchase &amp; Production</span></div>
         </div>
         <nav>
           {canMenu('dashboard') && <NavLink to="/" end><Ico name="dashboard" />Dashboard</NavLink>}
@@ -188,14 +226,22 @@ export default function App() {
                   return (
                     <Group key={g.title} nested icon="folder" title={g.title}
                       count={inner.reduce((n, x) => n + counts[x.key], 0)}
-                      paths={inner.map((x) => `/${s.key}/${slugOf(s.key, x.key)}`)}>
+                      paths={[...inner.map((x) => `/${s.key}/${slugOf(s.key, x.key)}`), ...(g.title === 'Order' ? [`/${s.key}/closed-orders`] : [])]}>
                       {inner.map(link)}
+                      {g.title === 'Order' && can(s.key, 'orderapproval', 'view') && (
+                        <NavLink to={`/${s.key}/closed-orders`}><Ico name="orderapproval" /><span>Closed Orders</span></NavLink>
+                      )}
                     </Group>
                   );
                 })}
               </Group>
             );
           })}
+          {(canMenu('productionPlanning') || canMenu('millPlan')) && (
+            <Group title="Production Planning" icon="products" id="production" count={plannedMillCount + workingMillCount + adjustmentMillCount} paths={PRODUCTION_PATHS}>
+              {PRODUCTION_PAGES.map((page) => <NavLink key={page.path} to={page.path} end><Ico name={page.icon} /><span>{page.label}</span>{page.key !== 'millPlan' && productionCounts[page.key] > 0 && <b className="nav-count" title={page.key === 'closed' ? 'Closed today' : 'Mill count'}>{productionCounts[page.key]}</b>}</NavLink>)}
+            </Group>
+          )}
         </nav>
         {/* logged-in user: opens the Super Admin / Profile page, where Master and Logout are */}
         <div className="who">
@@ -212,6 +258,13 @@ export default function App() {
           : (
         <Routes>
           <Route path="/" element={<MenuGuard k="dashboard"><Dashboard /></MenuGuard>} />
+          <Route path="/mill-plan" element={<Navigate to="/production/mill-plan" replace />} />
+          <Route path="/production/dashboard" element={<MenuGuard k={['productionPlanning', 'millPlan']}><ProductionDashboard /></MenuGuard>} />
+          <Route path="/production/mill-plan" element={<MenuGuard k={['productionPlanning', 'millPlan']}><MillPlanPage section="millPlan" /></MenuGuard>} />
+          <Route path="/production/plan-mill" element={<MenuGuard k={['productionPlanning', 'millPlan']}><MillPlanPage section="planned" /></MenuGuard>} />
+          <Route path="/production/working-mill" element={<MenuGuard k={['productionPlanning', 'millPlan']}><MillPlanPage section="working" /></MenuGuard>} />
+          <Route path="/production/mix-adjustment" element={<MenuGuard k={['productionPlanning', 'millPlan']}><MillPlanPage section="adjustment" /></MenuGuard>} />
+          <Route path="/production/closed-mill" element={<MenuGuard k={['productionPlanning', 'millPlan']}><MillPlanPage section="closed" /></MenuGuard>} />
           <Route path="/profile" element={<Profile />} />
           <Route path="/profile/:section" element={<Profile />} />
           <Route path="/profile/:section/:uid" element={<Profile />} />
@@ -233,6 +286,7 @@ export default function App() {
           <Route path="/inventory/finished-goods" element={<MenuGuard k="invFinished"><StockPage kind="sales" /></MenuGuard>} />
           <Route path="/sales/dashboard" element={<MenuGuard k="salesDashboard"><SalesDashboard /></MenuGuard>} />
           <Route path="/purchase/dashboard" element={<MenuGuard k="purchaseDashboard"><PurchaseDashboard /></MenuGuard>} />
+          <Route path="/:sub/closed-orders" element={<ClosedOrdersRoute />} />
           <Route path="/:sub/:module" element={<ModuleRoute />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

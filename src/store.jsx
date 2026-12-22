@@ -147,8 +147,10 @@ export function StoreProvider({ children }) {
     const vendorRequestLoad = vendorRequestSource
       ? supabase.rpc('pending_vendor_requests', { p_source: vendorRequestSource })
       : null;
-    let { data, error } = await supabase.rpc('page_data', { p_page: pageName, p_sub: sub });
+    const productionLoad = pageName === 'production' ? supabase.rpc('production_planning_data') : null;
+    let { data, error } = await supabase.rpc('page_data', { p_page: pageName === 'production' ? 'profile' : pageName, p_sub: sub });
     const vendorRequestResult = vendorRequestLoad ? await vendorRequestLoad : null;
+    const productionResult = productionLoad ? await productionLoad : null;
     const legacy = legacyPage(pageName, sub);
     if (legacy && (error || !data?.pageV2) && pageReq.current.n === n) {
       // database not updated yet: ask for the old page; keep the first answer if only that one worked
@@ -160,6 +162,8 @@ export function StoreProvider({ children }) {
     else {
       const pageData = cleanPageSizes(data.advices ? { ...data, advices: data.advices.map(normalizeAdvice) } : data);
       if (vendorRequestLoad) pageData.vendorRequests = vendorRequestResult?.error ? [] : (vendorRequestResult?.data || []);
+      if (productionResult?.error) setSyncError(`Could not load Mill Plan: ${productionResult.error.message}`);
+      else if (productionResult?.data) Object.assign(pageData, productionResult.data);
       setState((s) => ({
         ...s, ...EMPTY_PAGE(),
         ...Object.fromEntries(PAGE_KEYS.filter((k) => pageData[k] !== undefined).map((k) => [k, pageData[k]])),
@@ -384,7 +388,7 @@ export function StoreProvider({ children }) {
       },
       // Masters (key = 'items' | 'uoms' | 'vendors' | 'paymentTerms' | 'groupHeads' | 'departments').
       addRows: async (key, rows) => {
-        for (const r of rows) await insert(key, { ...r, id: newId(key.slice(0, 2)) });
+        for (const r of rows) await insert(key, { ...r, id: r.id || newId(key.slice(0, 2)) });
       },
       updateRow: (key, id, patch) => merge(key, id, patch),
       deleteRow: (key, id) => {
@@ -403,6 +407,11 @@ export function StoreProvider({ children }) {
         const next = { ...state.settings, ...patch };
         setState((s) => ({ ...s, settings: next }));
         write(supabase.rpc('set_settings', { p_value: next }));
+      },
+      /** Mill Plan is stored separately so a production user cannot overwrite unrelated settings. */
+      saveProduction: (production) => {
+        setState((s) => ({ ...s, settings: { ...s.settings, production } }));
+        write(supabase.rpc('save_production_plan', { p_value: production }));
       },
       /** People who may do a step (Incharge dropdown) – id + name only. */
       fetchIncharges: async (key) => {

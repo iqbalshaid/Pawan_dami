@@ -33,9 +33,10 @@ const SEARCH_FROM = 1; // search box on every dropdown
 /** Touch screen (phone / tablet) – no mouse pointer. */
 const isTouch = () => typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches;
 
-export default function Select({ value, onChange, children, className, style, disabled, ...rest }) {
+export default function Select({ value, onChange, children, className, style, disabled, allowCustom, onCreate, ...rest }) {
   const opts = useMemo(() => collect(children), [children]);
-  const cur = opts.find((o) => o.value === String(value ?? '')) || opts[0];
+  const curVal = String(value ?? '');
+  const cur = opts.find((o) => o.value === curVal) || (allowCustom && curVal ? { value: curVal, label: curVal, search: curVal } : opts[0]);
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const [hi, setHi] = useState(0);
@@ -48,6 +49,8 @@ export default function Select({ value, onChange, children, className, style, di
   const searchable = opts.length >= SEARCH_FROM;
   const query = q.trim();
   const list = opts.filter((o) => !query || o.label.toLowerCase().includes(query.toLowerCase()) || searchKey(o.search).includes(searchKey(query)));
+  // allowCustom: a typed value that is not in the list can still be used
+  if ((allowCustom || onCreate) && query && !opts.some((o) => o.label.toLowerCase() === query.toLowerCase())) list.push({ value: query, label: query, search: query, custom: true });
 
   const openIt = () => {
     if (disabled || !box.current) return;
@@ -67,6 +70,7 @@ export default function Select({ value, onChange, children, className, style, di
     if (!o || o.disabled) return;
     close();
     sel.current?.focus({ preventScroll: true });
+    if (o.custom && onCreate) { const nid = onCreate(o.value); if (nid) onChange?.({ target: { value: nid }, currentTarget: { value: nid } }); return; }
     if (o.value !== String(value ?? '')) onChange?.({ target: { value: o.value }, currentTarget: { value: o.value } });
   };
 
@@ -107,7 +111,7 @@ export default function Select({ value, onChange, children, className, style, di
       {list.map((o, i) => (
         <li key={`${o.value}-${i}`} className={`${i === hi ? 'hi' : ''}${o === cur ? ' on' : ''}${o.disabled ? ' off' : ''}`}
           // mouse: keep the focus where it is; a tap / click picks (a finger that scrolls the list does not)
-          onMouseDown={(e) => e.preventDefault()} onClick={() => pick(o)} onMouseEnter={() => !sheet && setHi(i)}>{o.label || '—'}</li>
+          onMouseDown={(e) => e.preventDefault()} onClick={() => pick(o)} onMouseEnter={() => !sheet && setHi(i)}>{o.custom ? (onCreate ? `+ Add item “${o.label}”` : `Use “${o.label}”`) : (o.label || '—')}</li>
       ))}
     </ul>
   );
@@ -131,7 +135,7 @@ export default function Select({ value, onChange, children, className, style, di
                 <b>{cur?.label && cur.value !== '' ? cur.label : 'Select'}</b>
                 <button type="button" className="icon-btn" aria-label="Close" onClick={close}>✕</button>
               </div>
-              {searchable && opts.length > 6 && <input ref={qIn} className="ssel-q" value={q} placeholder="Search…" autoComplete="off" onChange={(e) => { setQ(e.target.value); setHi(0); }} />}
+              {searchable && (opts.length > 6 || allowCustom || onCreate) && <input ref={qIn} className="ssel-q" value={q} placeholder="Search…" autoComplete="off" onChange={(e) => { setQ(e.target.value); setHi(0); }} />}
               {items}
             </div>
           </div>

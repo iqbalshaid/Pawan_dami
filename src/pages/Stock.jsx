@@ -61,7 +61,7 @@ export function planImport(rows, use, state) {
     if (!found) next.code = sku || nextSku([...items, ...added], next.category);
     if (cur !== undefined) {
       // Opening Qty that makes In Stock = Current Stock, given this product's truck movements so far.
-      const moved = stockOf({ ...next, openingStock: 0 }, state.stockAdvices || state.advices).inStock;
+      const moved = stockOf({ ...next, openingStock: 0 }, state.stockAdvices || state.advices, state.settings?.production).inStock;
       next.openingStock = r3(cur - moved);
     }
     const e = itemErrors(next, [...items, ...added], found?.id);
@@ -137,7 +137,7 @@ export default function StockPage({ kind = 'purchase' }) {
   };
   // every truck's quantities (no party / price) – sent with the Inventory page data (stock_lines)
   const moves = state.stockAdvices || [];
-  const stock = (x) => stockOf(x, moves);
+  const stock = (x) => stockOf(x, moves, state.settings?.production);
   const headName = (id) => state.groupHeads?.find((g) => g.id === id)?.name;
   const mine = (state.items || [])
     .filter((x) => x.active && x.kind !== 'service' && x.use === kind)
@@ -160,6 +160,7 @@ export default function StockPage({ kind = 'purchase' }) {
     ['Opening Qty', (x) => n(x.openingStock), (x) => x.openingStock || 0],
     purchase ? ['Received (GRN)', (x) => n(x.s.received), (x) => x.s.received] : ['Dispatched', (x) => n(x.s.dispatched), (x) => x.s.dispatched],
     purchase ? ['In Transit', (x) => n(x.s.incoming), (x) => x.s.incoming] : ['Reserved (on advices)', (x) => n(x.s.reserved), (x) => x.s.reserved],
+    ...(purchase ? [['Used in Mill', (x) => n(x.s.productionUsed), (x) => x.s.productionUsed]] : [['Mill Output', (x) => n(x.s.productionMade), (x) => x.s.productionMade]]),
     ['In Stock', (x) => <b>{n(x.s.inStock)}</b>, (x) => x.s.inStock],
     ['Available', (x) => <span className={x.s.available <= 0 ? 'tone-red' : ''}><b>{n(x.s.available)}</b></span>, (x) => x.s.available],
     ['Safety Stock', (x) => (x.minStock ? n(x.minStock) : '—'), (x) => x.minStock || ''],
@@ -266,7 +267,7 @@ export default function StockPage({ kind = 'purchase' }) {
       </div>
       {pdf && (
         <StockPdfModal
-          pdf={pdf} items={mine} noun={noun} typed={!purchase} moves={moves} onClose={() => setPdf(null)}
+          pdf={pdf} items={mine} noun={noun} typed={!purchase} moves={moves} production={state.settings?.production} onClose={() => setPdf(null)}
           onApply={(list, extra) => {
             list.forEach((u) => updateRow('items', u.id, { openingStock: u.openingStock }));
             if (extra) saveSettings({ stockSheet: { ...state.settings?.stockSheet, [kind]: { ...extra, at: new Date().toISOString(), by: user?.name || '' } } });
@@ -277,7 +278,7 @@ export default function StockPage({ kind = 'purchase' }) {
       )}
       {editing && (() => {
         const x = mine.find((m) => m.id === editing);
-        return x ? <StockEditModal item={x} moves={moves} onClose={() => setEditing(null)} onSave={(patch) => { updateRow('items', x.id, patch); setEditing(null); setMsg({ tone: 'ok', text: `${x.code} – ${x.name} updated.` }); }} /> : null;
+        return x ? <StockEditModal item={x} moves={moves} production={state.settings?.production} onClose={() => setEditing(null)} onSave={(patch) => { updateRow('items', x.id, patch); setEditing(null); setMsg({ tone: 'ok', text: `${x.code} – ${x.name} updated.` }); }} /> : null;
       })()}
       {colsOpen && (
         <ColumnPicker title="Columns – show / hide" initial={cols.map((c) => c[0])} hint="Tick the columns to show in the table below."
@@ -289,15 +290,15 @@ export default function StockPage({ kind = 'purchase' }) {
 }
 
 /** Edit one product's stock figures from the Inventory page: Current Stock (the Opening Qty is worked back from it), price, levels, location. */
-function StockEditModal({ item, moves, onClose, onSave }) {
-  const cur = stockOf(item, moves).inStock;
+function StockEditModal({ item, moves, production, onClose, onSave }) {
+  const cur = stockOf(item, moves, production).inStock;
   const [f, setF] = useState({ cur: r3(cur), rate: item.rate ?? '', moq: item.moq ?? '', minStock: item.minStock ?? '', maxStock: item.maxStock ?? '', location: item.location || '' });
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
   const numOk = (v) => v === '' || (Number.isFinite(Number(v)) && Number(v) >= 0);
   const bad = !['rate', 'moq', 'minStock', 'maxStock'].every((k) => numOk(f[k])) || f.cur === '' || !Number.isFinite(Number(f.cur))
     || (Number(f.maxStock) && Number(f.minStock) > Number(f.maxStock));
   const save = () => {
-    const moved = stockOf({ ...item, openingStock: 0 }, moves).inStock;
+    const moved = stockOf({ ...item, openingStock: 0 }, moves, production).inStock;
     const num = (v) => (v === '' ? '' : Number(v));
     onSave({ openingStock: r3(Number(f.cur) - moved), rate: num(f.rate), moq: num(f.moq), minStock: num(f.minStock), maxStock: num(f.maxStock), location: f.location.trim() });
   };
@@ -392,7 +393,7 @@ function StockSummary({ rows: all, headName, noun }) {
  * (and type, for Finished Goods); the user ticks what to update. Opening Qty is worked back so In Stock equals the sheet's quantity.
  */
 const nz = (s) => String(s || '').toUpperCase().replace(/\s+/g, '').replace(/[×*]/g, 'X');
-function StockPdfModal({ pdf, items, noun, typed, moves, onClose, onApply }) {
+function StockPdfModal({ pdf, items, noun, typed, moves, production, onClose, onApply }) {
   const [zero, setZero] = useState(true); // sheet "-" / 0 → set the stock to 0
   const [off, setOff] = useState([]); // ids the user un-ticked
   const [keepExtra, setKeepExtra] = useState(true); // also save the sheet's Loose Stocks + bottom summary
@@ -406,9 +407,9 @@ function StockPdfModal({ pdf, items, noun, typed, moves, onClose, onApply }) {
       else if (c.length > 1) unclear.push(r);
       else hit.set(c[0].id, { item: c[0], qty: r3(Number(r.qty) || 0), row: r });
     });
-    const rows = [...hit.values()].map((h) => ({ ...h, cur: r3(stockOf(h.item, moves).inStock) }));
+    const rows = [...hit.values()].map((h) => ({ ...h, cur: r3(stockOf(h.item, moves, production).inStock) }));
     return { rows, missing, unclear };
-  }, [pdf, items, typed, moves]);
+  }, [pdf, items, typed, moves, production]);
 
   if (pdf.reading || pdf.error) {
     return (
@@ -422,7 +423,7 @@ function StockPdfModal({ pdf, items, noun, typed, moves, onClose, onApply }) {
   const picked = changes.filter((h) => !off.includes(h.item.id));
   const hasExtra = (pdf.adjustments || []).length > 0 || (pdf.summary || []).length > 0;
   const apply = () => onApply(picked.map((h) => ({
-    id: h.item.id, openingStock: r3(h.qty - stockOf({ ...h.item, openingStock: 0 }, moves).inStock),
+    id: h.item.id, openingStock: r3(h.qty - stockOf({ ...h.item, openingStock: 0 }, moves, production).inStock),
   })), hasExtra && keepExtra ? { date: pdf.date || '', loose: pdf.adjustments || [], summary: pdf.summary || [], file: pdf.file || '' } : null);
   const label = (x) => [x.name, x.size, x.grade].filter(Boolean).join(' · ');
   return (

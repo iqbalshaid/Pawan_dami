@@ -41,6 +41,7 @@ export const ACTION_LABEL = { view: 'View', create: 'Create', action: 'Action / 
 // Dashboard and Inventory are on by default; Master pages are off by default. Admins see all.
 export const MENU_PAGES = [
   { key: 'dashboard', label: 'Dashboard', group: 'Main', path: '/', icon: 'dashboard', on: true },
+  { key: 'productionPlanning', label: 'Production Planning', group: 'Main', path: '/production/dashboard', icon: 'products' },
   // Sidebar group "Inventory System": Dashboard, Raw Material Data, Finished Good Data
   { key: 'inventory', label: 'Inventory Dashboard', group: 'Main', path: '/inventory', icon: 'stock', on: true },
   { key: 'salesDashboard', label: 'Sales Dashboard', group: 'Main', path: '/sales/dashboard', icon: 'dashboard', on: true },
@@ -564,14 +565,14 @@ const r3 = (n) => Math.round(n * 1000) / 1000;
  * Stock of one product from the truck movements:
  *  received   = purchase trucks whose GRN is done (material is in our store)
  *  dispatched = sales trucks that have gone out (Gate-Out done)
- *  inStock    = opening qty + received − dispatched
+ *  inStock    = opening qty + received − dispatched − mill consumption + mill output
  *  reserved   = sales trucks in process (advice made, not yet out) – already promised
  *  incoming   = purchase trucks on the way / inside, GRN not yet done
  *  available  = inStock − reserved
  * Reorder: when available + incoming falls to the Safety Stock, order up to the Max Level –
  * never less than the MOQ.
  */
-export function stockOf(item, allAdvices) {
+export function stockOf(item, allAdvices, production) {
   const advices = allAdvices.filter((a) => !a.arrivalRejected); // a rejected arrival is not a truck of ours
   const sales = advices.filter((a) => a.type === 'sales');
   const purchase = advices.filter((a) => a.type === 'purchase');
@@ -580,7 +581,15 @@ export function stockOf(item, allAdvices) {
   const incoming = qtyOf(purchase.filter((a) => !a.grn), item);
   const dispatched = qtyOf(sales.filter((a) => a.stage === 'OUT'), item);
   const reserved = qtyOf(sales.filter((a) => a.stage !== 'OUT'), item);
-  const inStock = (Number(item.openingStock) || 0) + received - dispatched;
+  const productionRuns = production?.closedRuns || [];
+  const productionUsed = productionRuns.reduce((sum, run) => sum + (run.closeReport?.consumption || [])
+    .filter((x) => x.itemId === item.id).reduce((n, x) => n + (Number(x.qty) || 0), 0), 0);
+  // Repair / Mix adjustment is entered in KG and consumes a Purchase item too.
+  const productionMixUsed = productionRuns.reduce((sum, run) => sum
+    + (run.closeReport?.mix?.itemId === item.id ? (Number(run.closeReport.mix.qtyKg) || 0) / 1000 : 0), 0);
+  const productionMade = productionRuns.reduce((sum, run) => sum + (run.closeReport?.output?.itemId === item.id ? Number(run.closeReport.output.qty) || 0 : 0)
+    + (run.closeReport?.extraOutputs || []).filter((x) => x.itemId === item.id).reduce((a, x) => a + (Number(x.qty) || 0), 0), 0);
+  const inStock = (Number(item.openingStock) || 0) + received - dispatched - productionUsed - productionMixUsed + productionMade;
   const available = inStock - reserved;
   const safety = Number(item.minStock) || 0;
   const max = Number(item.maxStock) || 0;
@@ -591,7 +600,7 @@ export function stockOf(item, allAdvices) {
   const toBuy = buys && low ? r3(Math.max(need, Number(item.moq) || 0)) : 0;
   const status = available <= 0 ? (buys ? 'Purchase needed' : 'Out of stock') : low ? (buys ? 'Purchase needed' : 'Low stock') : 'OK';
   return {
-    received: r3(received), incoming: r3(incoming), dispatched: r3(dispatched), reserved: r3(reserved),
+    received: r3(received), incoming: r3(incoming), dispatched: r3(dispatched), reserved: r3(reserved), productionUsed: r3(productionUsed + productionMixUsed), productionMade: r3(productionMade),
     inStock: r3(inStock), available: r3(available), low, toBuy, status,
   };
 }
