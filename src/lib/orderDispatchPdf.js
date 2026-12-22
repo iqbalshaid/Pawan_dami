@@ -21,6 +21,8 @@ export async function printOrderDispatchReport(info, state) {
   const lines = info.lines || [];
   const rates = [...new Set((info.o?.items || []).map((item) => Number(item.baseRate ?? item.rate) || 0).filter((rate) => rate > 0))];
   const basicRate = rates.length ? rates.map((rate) => `Rs. ${amount(rate)}/MT`).join(' / ') : (info.rate > 0 ? `Rs. ${amount(info.rate)}/MT` : '-');
+  const ordered = Number(info.ordered) || 0;
+  const extraTotal = Math.max(0, Math.round((Number(info.done) - ordered) * 1000) / 1000);
   const [{ jsPDF }, { autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
   const width = doc.internal.pageSize.getWidth();
@@ -43,25 +45,33 @@ export async function printOrderDispatchReport(info, state) {
     body: [[
       { content: `${partyLabel}\n${text(info.party)}`, styles: { fontStyle: 'bold', cellWidth: 170 } },
       { content: `${orderLabel}\n${text(info.ref)}`, styles: { fontStyle: 'bold', cellWidth: 130 } },
-      { content: `Order Quantity\n${quantity(info.ordered)} MT`, styles: { fontStyle: 'bold', cellWidth: 115 } },
+      { content: `Order Quantity\n${quantity(info.ordered)} MT${extraTotal > 0 ? '\n ' : ''}`, styles: { fontStyle: 'bold', cellWidth: 115 }, extraLabel: extraTotal > 0 ? `Extra: ${quantity(extraTotal)} MT` : '' },
       { content: `Basic Rate\n${text(basicRate)}`, styles: { fontStyle: 'bold', cellWidth: 170 } },
     ]],
+    // only the extra quantity is written in red
+    didDrawCell: (d) => {
+      if (d.section !== 'body' || !d.cell.raw?.extraLabel) return;
+      const lh = d.cell.styles.fontSize * 1.15;
+      doc.setTextColor(200, 0, 0); doc.setFont(undefined, 'bold');
+      doc.text(d.cell.raw.extraLabel, d.cell.x + d.cell.padding('left'), d.cell.y + d.cell.padding('top') + 2 * lh, { baseline: 'top' });
+      doc.setTextColor(0, 0, 0);
+    },
   });
 
   const rows = lines.map((line, index) => [
-    String(index + 1), day(line.date), text(line.vehicle), quantity(line.qty),
+    String(index + 1), day(line.date), text(line.vehicle), text(line.billNo), quantity(line.qty),
   ]);
-  if (!rows.length) rows.push(['', 'No completed truck movement yet', '', '']);
+  if (!rows.length) rows.push(['', 'No completed truck movement yet', '', '', '']);
   rows.push([
-    { content: `Total ${noun.toLowerCase()} quantity`, colSpan: 3, styles: { fontStyle: 'bold', halign: 'right' } },
+    { content: `Total ${noun.toLowerCase()} quantity`, colSpan: 4, styles: { fontStyle: 'bold', halign: 'right' } },
     { content: `${quantity(info.done)} MT`, styles: { fontStyle: 'bold', halign: 'right' } },
   ]);
   autoTable(doc, {
     ...grid, startY: doc.lastAutoTable.finalY + 14,
-    head: [['S. No.', 'Date', 'Truck Number', qtyLabel]],
+    head: [['S. No.', 'Date', 'Truck Number', 'Bill No.', qtyLabel]],
     headStyles: { fillColor: [245, 247, 250], textColor: 20, fontStyle: 'bold', halign: 'center' },
     body: rows,
-    columnStyles: { 0: { cellWidth: 55, halign: 'center' }, 1: { cellWidth: 120 }, 2: { cellWidth: 210 }, 3: { halign: 'right' } },
+    columnStyles: { 0: { cellWidth: 55, halign: 'center' }, 1: { cellWidth: 120 }, 2: { cellWidth: 130 }, 3: { cellWidth: 90 }, 4: { halign: 'right' } },
   });
   doc.setFontSize(8); doc.setFont(undefined, 'normal');
   doc.text(`Printed on ${day(new Date())}`, margin, doc.lastAutoTable.finalY + 18);

@@ -20,6 +20,8 @@ import { PURCHASE_SIZE_DIFF_SEED, purchaseChargesFor, purchaseSizeDiffOn } from 
 import Select from '../components/Select.jsx';
 import { SeeMoreCell } from '../components/DataTable.jsx';
 import VendorRequests from '../components/VendorRequests.jsx';
+import { usePaged } from '../components/Pager.jsx';
+import { printTransportRegister, sumOf, tDate, tMoney, tQty, transportRowsOf } from '../lib/transportRegister.js';
 
 // Sales truck comes empty and leaves loaded; Purchase truck comes loaded and leaves empty.
 // Either way net material = difference of the two weighments.
@@ -1100,7 +1102,7 @@ function AdviceVsActual({ a }) {
           </table>
         </div>
         <div className="sbs-col">
-          <div className="sbs-head">{done} by supervisor{a.loading?.endBy || a.loading?.by ? <span className="muted"> · {a.loading.endBy || a.loading.by}</span> : null}</div>
+          <div className="sbs-head">{done} by supervisor{a.loading?.handledBy || a.loading?.endBy || a.loading?.by ? <span className="muted"> · {a.loading.handledBy || a.loading.endBy || a.loading.by}</span> : null}</div>
           {!a.loading?.end && <div className="alert">{act} not recorded yet.</div>}
           <table className="tbl mini">
             <thead><tr><th>Item</th><th>Size</th>{a.type !== 'purchase' && <th>Type</th>}<th>Unit</th><th>Qty</th></tr></thead>
@@ -1118,9 +1120,6 @@ function AdviceVsActual({ a }) {
                   </tr>
                 );
               })}
-              {planned.filter((i) => qtyOf(i) === 0).map((i, x) => (
-                <tr key={'z' + x}><td>{baseName(i.desc)}</td><td>{i.size}</td><td>{unit(i)}</td><td className="tone-amber"><b>0</b> <span className="muted">(not {done.toLowerCase()})</span></td></tr>
-              ))}
               <tr><td colSpan={a.type !== 'purchase' ? 4 : 3}><b>Total</b></td><td className={mismatch ? 'tone-amber' : ''}><b>{loadedTotal(a)}</b></td></tr>
             </tbody>
           </table>
@@ -1188,8 +1187,10 @@ function InvoiceQuantityAdjustmentForm({ a, sub, done, edit }) {
     // Once an adjustment has been saved, its lines are the invoice's source of
     // truth. In particular, do not put a line back after the user removed it.
     const savedLines = old?.lines?.length ? old.lines : null;
-    const out = (savedLines || a.items).map((source, position) => {
-      const index = savedLines && Number.isFinite(Number(source.index)) ? Number(source.index) : position;
+    // an item that was not loaded / unloaded (changed or dropped at Loading) is not an invoice line, so it is not offered here
+    const base = savedLines || a.items.map((item, i) => ({ ...item, index: i })).filter((item) => item.extra || Number(item.loadQty ?? item.planQty ?? 0) > 0);
+    const out = base.map((source, position) => {
+      const index = Number.isFinite(Number(source.index)) ? Number(source.index) : position;
       const item = a.items[index] || a.items[position] || {};
       const saved = savedLines ? source : null;
       return {
@@ -1937,8 +1938,12 @@ function AccountsForm({ a, sub, done, edit, mode = 'accounts' }) {
     billNo: old.billNo ?? a.gateIn?.invoiceNo ?? '', billDate: old.billDate || '', amount: old.amount ?? (a.billAmount > 0 ? a.billAmount : ''), billPhoto: old.billPhoto || a.gateIn?.invoicePhoto || '',
     freight: String(oldEstimate.freight ?? a.freight ?? ''), insurance: String(oldEstimate.other ?? Math.round((Number(oldEstimate.insurancePerMt ?? charge.insurance) || 0) * initialQty)), gstPct: String(oldEstimate.gstPct ?? 18),
     paymentChoice: 'unpaid', paymentAmount: '', payDate: new Date().toISOString().slice(0, 10), mode: PAY_MODES[0], ref: '', remark: old.remark || '',
+    // transport / freight (shown on the estimate only – not part of its grand total)
+    tBillNo: oldEstimate.transport?.billNo || a.arrival?.biltyNo || '', tRate: String(oldEstimate.transport?.rate ?? ''), tAmount: String(oldEstimate.transport?.amount ?? ''), tAdvance: String(oldEstimate.transport?.advance ?? ''),
+    tpNow: false, tpDate: new Date().toISOString().slice(0, 10), tpMode: PAY_MODES[0], tpRef: '',
   });
   const [insTouched, setInsTouched] = useState(!!oldEstimate.time);
+  const [amtTouched, setAmtTouched] = useState(false); // freight amount typed by hand → stop following rate × quantity
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
   const amount = Number(f.amount) || 0;
   const paidEarlier = sumPaid(previousPayments);
@@ -1962,7 +1967,7 @@ function AccountsForm({ a, sub, done, edit, mode = 'accounts' }) {
   const gauge = calculatedLines.reduce((sum, line) => sum + line.qty * line.diff, 0);
   const extra = calculatedLines.reduce((sum, line) => sum + line.qty * line.loading, 0);
   const averageRate = linesQty ? basic / linesQty : 0;
-  const freight = Number(f.freight) || 0;
+  const freight = 0; // freight is no longer part of the estimate total – see the transport block below
   const insurance = Math.round(Number(f.insurance) || 0);
   useEffect(() => {
     if (!oldEstimate.time && !insTouched) setF((s) => ({ ...s, insurance: linesQty > 0 ? String(Math.round(charge.insurance * linesQty)) : '' }));
@@ -1977,8 +1982,27 @@ function AccountsForm({ a, sub, done, edit, mode = 'accounts' }) {
     : Number(a.rate || 0) * Number(a.invoiceAdjustment?.qty ?? a.grn?.invoiceQty ?? a.grn?.netQty ?? 0)) * 100) / 100;
   const estimateOff = estimateTotal > 0 && amount > 0 && Math.abs(amount - estimateTotal) > estimateTotal * 0.005;
   const paymentValid = f.paymentChoice === 'unpaid'
-    || (due > 0 && f.payDate && paymentNow > 0 && paymentNow <= due && (f.paymentChoice !== 'part' || paymentNow < due));
-  const estimateValid = calculatedLines.length > 0 && calculatedLines.every((line) => line.qty > 0 && line.rate > 0);
+    || (!transportBlocksPayment && due > 0 && f.payDate && paymentNow > 0 && paymentNow <= due && (f.paymentChoice !== 'part' || paymentNow < due));
+  // Transport / freight: TDS is 1% of the freight amount (rounded to a whole rupee); net = freight − advance − TDS
+  // Freight rate (₹/MT) and freight amount are both inputs: typing the rate fills the amount (rate × quantity, whole rupee), which can still be changed
+  const tRate = Number(f.tRate) || 0;
+  const tAmount = Math.round(Number(f.tAmount) || 0);
+  useEffect(() => {
+    // rate × total quantity keeps the amount up to date (also when the quantity above is changed), until the amount is typed by hand
+    if (amtTouched || !(Number(f.tRate) > 0)) return;
+    setF((x) => { const next = String(Math.round((Number(x.tRate) || 0) * linesQty)); return x.tAmount === next ? x : { ...x, tAmount: next }; });
+  }, [f.tRate, linesQty, amtTouched]);
+  const tAdvance = Number(f.tAdvance) || 0;
+  const tTds = Math.round(tAmount * 0.01);
+  const tNet = Math.round((tAmount - tAdvance - tTds) * 100) / 100;
+  const freightOn = a.freightTerms === 'ex'; // Freight Terms EX → we pay the transporter, so the transport block opens (no checkbox)
+  const tValid = !freightOn || (tAmount > 0 && tAdvance >= 0 && f.tBillNo.trim());
+  const transportOn = !!oldEstimate.transport?.enabled;
+  const tpDone = a.transportPayment || old.transportPayment || null; // kept on the advice itself, so it can be paid from the Transporter tab too
+  const tpPayNow = transportOn && !tpDone && f.tpNow && Number(oldEstimate.transport?.net) > 0;
+  // the transporter is paid before the supplier's final payment
+  const transportBlocksPayment = transportOn && !tpDone && !tpPayNow && Number(oldEstimate.transport?.net) > 0;
+  const estimateValid = tValid && calculatedLines.length > 0 && calculatedLines.every((line) => line.qty > 0 && line.rate > 0);
   const ok = estimateMode
     ? estimateValid
     : f.billNo.trim() && f.billDate && amount > 0 && balanceBeforePayment >= 0 && paymentValid;
@@ -2013,14 +2037,28 @@ function AccountsForm({ a, sub, done, edit, mode = 'accounts' }) {
         </tbody>
       </table></div>
       <div className="form-grid">
-        <Field label="Freight / transport charges (₹)"><input type="number" value={f.freight} onChange={(e) => set('freight', e.target.value)} placeholder="0" /></Field>
         <Field label="Insurance (₹)" hint={`${a.party || 'Supplier'} · ₹${charge.insurance}/MT × ${Math.round(linesQty * 1000) / 1000} MT`}><input type="number" min="0" step="1" value={f.insurance} onChange={(e) => { setInsTouched(true); set('insurance', e.target.value); }} onBlur={(e) => set('insurance', String(Math.round(Number(e.target.value) || 0)))} placeholder="0" /></Field>
       </div>
+      {estimateMode && freightOn && <h4>Freight (transport) <span className="muted" style={{ fontWeight: 400 }}>– Freight Terms: EX · shown on the estimate only, not added to the grand total</span></h4>}
+      {estimateMode && freightOn && <>
+        <div className="alert info">Transporter: <b>{a.transport?.name || '—'}</b> · Vehicle: <b>{a.transport?.vehicle || '—'}</b>{a.arrival?.biltyNo ? <> · LR / Bilty: <b>{a.arrival.biltyNo}</b></> : null}</div>
+        <div className="form-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))" }}>
+          <Field label="LR No. *" hint="Filled from the Bilty / LR of Vehicle Arrival – can be changed"><input value={f.tBillNo} onChange={(e) => set('tBillNo', e.target.value)} /></Field>
+          <Field label="Freight rate (₹/MT)" hint={`Typing the rate fills the amount: rate × ${Math.round(linesQty * 1000) / 1000} MT`}><input type="number" min="0" step="0.01" value={f.tRate} onChange={(e) => { setAmtTouched(false); set('tRate', e.target.value); }} /></Field>
+          <Field label="Freight amount (₹) *"><input type="number" min="0" step="1" value={f.tAmount} onChange={(e) => { setAmtTouched(true); set('tAmount', e.target.value); }} /></Field>
+          <Field label="Freight advance (₹)" hint={tAdvance > tAmount ? 'Advance is more than the freight – the net amount will be negative (extra paid to the transporter)' : undefined}><input type="number" min="0" step="0.01" value={f.tAdvance} onChange={(e) => set('tAdvance', e.target.value)} placeholder="0" /></Field>
+        </div>
+        <table className="tbl mini amt"><tbody>
+          <tr><td>Freight amount{tRate > 0 ? ` (${inr(tRate)}/MT)` : ''}</td><td>{inr(tAmount)}</td></tr>
+          <tr><td>Freight advance</td><td>{inr(tAdvance)}</td></tr>
+          <tr><td>TDS</td><td>{inr(tTds)}</td></tr>
+          <tr className="sum"><td>Net amount to pay the transporter</td><td>{inr(tNet)}</td></tr>
+        </tbody></table>
+      </>}
       <table className="tbl mini amt"><tbody>
         <tr><td>Material value (item-wise final rates)</td><td>{inr(basic)}</td></tr>
         <tr><td>Difference included in final rates</td><td>{inr(gauge)}</td></tr>
         <tr><td>Loading included in final rates</td><td>{inr(extra)}</td></tr>
-        <tr><td>Freight</td><td>{inr(freight)}</td></tr>
         <tr><td>Insurance ({inr(charge.insurance)}/MT × {Math.round(linesQty * 1000) / 1000} MT)</td><td>{inr(insurance)}</td></tr>
         <tr className="sum"><td>Taxable value</td><td>{inr(taxable)}</td></tr>
         <tr><td>GST <input className="pct" type="number" value={f.gstPct} onChange={(e) => set('gstPct', e.target.value)} /> %</td><td>{inr(gstAmt)}</td></tr>
@@ -2047,6 +2085,25 @@ function AccountsForm({ a, sub, done, edit, mode = 'accounts' }) {
       )}
       <div className="alert info">Purchase estimate total: <b>{inr(estimateTotal)}</b> · The saved estimate can be printed from this row.</div>
       <PaymentsTable list={previousPayments} billAmount={amount} title="Payments made" totalLabel="Total paid" />
+      {transportOn && <>
+        <h4>Transport payment <span className="muted" style={{ fontWeight: 400 }}>– to be done before the final payment</span></h4>
+        <table className="tbl mini amt"><tbody>
+          <tr><td>Transporter / LR no.</td><td>{oldEstimate.transport.transporter || '—'} · {oldEstimate.transport.billNo || '—'}</td></tr>
+          <tr><td>Freight amount</td><td>{inr(oldEstimate.transport.amount)}</td></tr>
+          <tr><td>Freight advance</td><td>{inr(oldEstimate.transport.advance)}</td></tr>
+          <tr><td>TDS</td><td>{inr(oldEstimate.transport.tds)}</td></tr>
+          <tr className="sum"><td>Net amount payable</td><td>{inr(oldEstimate.transport.net)}</td></tr>
+        </tbody></table>
+        {tpDone ? <div className="alert ok">Transport paid {inr(tpDone.amount)} on {fmtDate(tpDone.date)} · {tpDone.mode}{tpDone.ref ? ` · ${tpDone.ref}` : ''}</div> : Number(oldEstimate.transport.net) > 0 ? <>
+          <label className="check" style={{ display: 'flex', gap: 8, alignItems: 'center', margin: '8px 0' }}><input type="checkbox" checked={f.tpNow} onChange={(e) => set('tpNow', e.target.checked)} /> <b>Pay the transporter {inr(oldEstimate.transport.net)} now</b></label>
+          {f.tpNow && <div className="form-grid g3">
+            <Field label="Payment date *"><input type="date" value={f.tpDate} onChange={(e) => set('tpDate', e.target.value)} /></Field>
+            <Field label="Payment mode"><Select value={f.tpMode} onChange={(e) => set('tpMode', e.target.value)}>{PAY_MODES.map((x) => <option key={x}>{x}</option>)}</Select></Field>
+            <Field label="Reference / UTR / cheque no."><input value={f.tpRef} onChange={(e) => set('tpRef', e.target.value)} /></Field>
+          </div>}
+          {transportBlocksPayment && <div className="alert warn">Pay the transporter first – the final payment to the supplier can be recorded only after the transport payment.</div>}
+        </> : null}
+      </>}
       <h4>Payment</h4>
       <div className="form-grid">
         <Field label="Payment *" hint={`Balance due: ${inr(due)}`}>
@@ -2085,7 +2142,7 @@ function AccountsForm({ a, sub, done, edit, mode = 'accounts' }) {
         }));
         const estimate = {
           qty: Math.round(linesQty * 1000) / 1000, rate: Math.round(averageRate * 100) / 100, basic, gauge, lines, extra,
-          freight, other: insurance, insurancePerMt: charge.insurance, taxable, gstPct, gstAmt, total: estimateTotal, documentType: documentRoute.documentType, rateVariance: documentRoute.variance,
+          freight, transport: freightOn ? { enabled: true, billNo: f.tBillNo.trim(), rate: tRate, amount: tAmount, advance: tAdvance, tds: tTds, net: tNet, transporter: a.transport?.name || '', vehicle: a.transport?.vehicle || '', lrNo: f.tBillNo.trim() } : null, other: insurance, insurancePerMt: charge.insurance, taxable, gstPct, gstAmt, total: estimateTotal, documentType: documentRoute.documentType, rateVariance: documentRoute.variance,
           time: oldEstimate.time || time, by: oldEstimate.by || who, ...(oldEstimate.time ? { editedBy: who, editedAt: time } : {}),
         };
         if (estimateMode) {
@@ -2097,7 +2154,7 @@ function AccountsForm({ a, sub, done, edit, mode = 'accounts' }) {
           billNo: f.billNo.trim(), billDate: f.billDate, amount, billPhoto: f.billPhoto, poAmount, estimate, payments, status, paid: totalPaid, balance,
           payDate: lastPayment.date || '', mode: lastPayment.mode || '', ref: lastPayment.ref || '', remark: f.remark.trim(), time, by: who,
         };
-        updateAdvice(a.id, { estimate, accounts: saved ? { ...accounts, time: old.time, by: old.by, editedBy: who, editedAt: time } : accounts });
+        updateAdvice(a.id, { estimate, ...(tpPayNow ? { transportPaidAmt: Number(oldEstimate.transport.net), transportPayment: { amount: Number(oldEstimate.transport.net), date: f.tpDate, mode: f.tpMode, ref: f.tpRef.trim(), by: who, time } } : {}), accounts: saved ? { ...accounts, time: old.time, by: old.by, editedBy: who, editedAt: time } : accounts });
         done();
       }}>{estimateMode ? 'Save Purchase Estimate' : edit ? 'Save Changes' : saved ? 'Save Payment' : `Save ${documentRoute.documentType} & Payment`}</button>
     </>
@@ -2115,6 +2172,7 @@ function AccountsHistory({ a }) {
         a.invoiceAdjustment && ['Adjusted invoice quantity', `${a.invoiceAdjustment.qty} MT`],
         c.billPhoto && ['Bill image', <a href={c.billPhoto} target="_blank" rel="noreferrer">View</a>],
         ['Payment', c.status], ['Paid', inr(c.paid)], ['Balance', inr(c.balance)],
+        (a.transportPayment || c.transportPayment) && ['Transport paid', `${inr((a.transportPayment || c.transportPayment).amount)} on ${fmtDate((a.transportPayment || c.transportPayment).date)} (${(a.transportPayment || c.transportPayment).mode})`],
         c.payDate && ['Payment date', fmtDate(c.payDate)], c.mode && ['Mode', c.mode], c.ref && ['Reference', c.ref],
         c.remark && ['Remark', c.remark],
         ['Entered', doneBy(c.time, c.by)],
@@ -2128,11 +2186,118 @@ function AccountsHistory({ a }) {
   );
 }
 
+/** Accounts & Finance → Transporter: freight of every purchase estimate, grouped by transporter. Kept apart from the party amount. */
+function TransporterTab({ sub, advices }) {
+  const { state, can, updateAdvice, user } = useStore();
+  const canPay = can(sub, 'accounts', 'action');
+  const [view, setView] = useState('pending'); // 'pending' = payment still to be made · 'paid' = Paid History
+  const [open, setOpen] = useState(null);
+  const [pay, setPay] = useState(null); // the transporter being paid: { name, rows }
+  const [payAmt, setPayAmt] = useState('');
+  const [q, setQ] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const day = (v) => { const d = new Date(v || ''); return Number.isNaN(d.getTime()) ? '' : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const all = transportRowsOf(advices).filter((r) => (!from || day(r.date) >= from) && (!to || day(r.date) <= to));
+  const toPayRows = (rows) => rows.filter((r) => !r.paid); // every unpaid freight line stays here (a line with the advance above the freight shows 0 to pay)
+  const groups = [...new Set(all.map((r) => r.transporter))].sort((x, y) => x.localeCompare(y)).map((name) => {
+    const rows = all.filter((r) => r.transporter === name);
+    const due = toPayRows(rows);
+    const done = rows.filter((r) => r.paid);
+    return { name, rows, due, done, pending: sumOf(due, 'due'), paid: sumOf(done, 'net'), lastPaid: done.map((r) => r.paid.date).filter(Boolean).sort().at(-1) || '' };
+  }).filter((g) => (view === 'pending' ? g.due.length > 0 : g.done.length > 0) && (!q.trim() || g.name.toLowerCase().includes(q.trim().toLowerCase())));
+  const { shown, pager } = usePaged(groups);
+  const cur = open && all.some((r) => r.transporter === open) ? { name: open, rows: all.filter((r) => r.transporter === open) } : null;
+  const openRows = cur?.rows || [];
+  const { shown: shownRows, pager: rowPager } = usePaged(openRows);
+  // the amount paid now covers the oldest unpaid lines first; a line is paid once its whole net amount is covered
+  const savePay = () => {
+    let left = Math.round((Number(payAmt) || 0) * 100) / 100;
+    const time = nowISO();
+    pay.rows.forEach((r) => {
+      const take = Math.min(left, r.due);
+      left = Math.round((left - take) * 100) / 100;
+      const total = Math.round((r.paidAmt + take) * 100) / 100;
+      updateAdvice(r.id, { transportPaidAmt: total, ...(total >= Math.max(0, r.net) - 0.005 && (take > 0 || r.net <= 0) ? { transportPayment: { amount: Math.max(0, r.net), date: time.slice(0, 10), by: user.name, time } } : {}) });
+    });
+    setPay(null);
+  };
+  const payDue = pay ? sumOf(pay.rows, 'due') : 0;
+  return (
+    <div className="card">
+      <div className="seg" style={{ marginBottom: 10 }}>
+        <button type="button" className={view === 'pending' ? 'on' : ''} onClick={() => setView('pending')}>To pay</button>
+        <button type="button" className={view === 'paid' ? 'on' : ''} onClick={() => setView('paid')}>Paid History</button>
+      </div>
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 10 }}>
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search transporter…" style={{ maxWidth: 260 }} />
+        <label className="muted" style={{ fontSize: 12 }}>From<br /><input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
+        <label className="muted" style={{ fontSize: 12 }}>To<br /><input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} /></label>
+        {(from || to) && <button type="button" className="btn sm" onClick={() => { setFrom(''); setTo(''); }}>Clear dates</button>}
+      </div>
+      {groups.length === 0 ? <Empty text={view === 'pending' ? 'No transporter payment is pending.' : 'No transporter has been paid yet.'} /> : (
+        <div className="tbl-scroll"><table className="tbl">
+          <thead><tr>{view === 'pending' && <th>Action</th>}<th>Transporter</th><th>Trucks</th><th>Freight Amount</th><th>Freight Advance</th><th>TDS</th><th>Net Amount</th>{view === 'pending' ? <th>To pay</th> : <><th>Paid</th><th>Last paid on</th></>}</tr></thead>
+          <tbody>
+            {shown.map((g) => {
+              const rows = view === 'pending' ? g.due : g.done;
+              return (
+                <tr key={g.name}>
+                  {view === 'pending' && <td><button type="button" className="btn primary sm" disabled={!canPay} title={canPay ? '' : 'You do not have permission for this step'} onClick={() => { setPayAmt(String(g.pending)); setPay({ name: g.name, rows: g.due }); }}><Ico name="action" />Action</button></td>}
+                  <td><button type="button" className="btn sm" onClick={() => setOpen(g.name)}><b>{g.name}</b></button></td>
+                  <td>{rows.length}</td><td>{tMoney(sumOf(rows, 'amount'))}</td><td>{tMoney(sumOf(rows, 'advance'))}</td><td>{tMoney(sumOf(rows, 'tds'))}</td><td><b>{tMoney(sumOf(rows, 'net'))}</b></td>
+                  {view === 'pending'
+                    ? <td><b className="tone-amber">{tMoney(g.pending)}</b></td>
+                    : <><td><b className="tone-green">{tMoney(g.paid)}</b></td><td>{g.lastPaid ? fmtDate(g.lastPaid) : '—'}</td></>}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table></div>
+      )}
+      {pager}
+      {cur && (
+        <Modal title={`Transporter – ${cur.name}`} wide onClose={() => setOpen(null)} footer={<><button className="btn" onClick={() => setOpen(null)}>Close</button><button className="btn primary" onClick={() => printTransportRegister(cur.name, cur.rows, state).catch((e) => window.alert(`Could not print: ${e?.message || e}`))}><Ico name="print" />Print</button></>}>
+          <div className="tbl-scroll"><table className="tbl mini">
+            <thead><tr><th>Date</th><th>Particulars</th><th>Voucher No.</th><th>Qty (MT)</th><th>Rate</th><th>Freight Amount</th><th>Freight Advance</th><th>TDS</th><th>Net Amount</th><th>LR No.</th><th>Vehicle No.</th><th>Status</th></tr></thead>
+            <tbody>
+              {shownRows.map((r) => (
+                <tr key={r.id}><td>{tDate(r.date)}</td><td>{r.party}</td><td>{r.voucher || '—'}</td><td>{tQty(r.qty)}</td><td>{tMoney(r.rate)}</td><td>{tMoney(r.amount)}</td><td>{tMoney(r.advance)}</td><td>{tMoney(r.tds)}</td><td><b>{tMoney(r.net)}</b></td><td>{r.lrNo || '—'}</td><td>{r.vehicle || '—'}</td>
+                  <td>{r.paid ? <span className="badge green">Paid {tDate(r.paid.date)}</span> : r.paidAmt > 0 ? <span className="badge amber">Part paid {tMoney(r.paidAmt)}</span> : r.net > 0 ? <span className="badge amber">To pay</span> : <span className="badge">Nothing to pay</span>}</td></tr>
+              ))}
+              <tr className="sum"><td colSpan={3}><b>Grand Total</b></td><td><b>{tQty(sumOf(openRows, 'qty'))}</b></td><td /><td><b>{tMoney(sumOf(openRows, 'amount'))}</b></td><td><b>{tMoney(sumOf(openRows, 'advance'))}</b></td><td><b>{tMoney(sumOf(openRows, 'tds'))}</b></td><td><b>{tMoney(sumOf(openRows, 'net'))}</b></td><td colSpan={3} /></tr>
+            </tbody>
+          </table></div>
+          {rowPager}
+        </Modal>
+      )}
+      {pay && (
+        <Modal title={`Pay transporter – ${pay.name}`} onClose={() => setPay(null)} footer={<><button className="btn" onClick={() => setPay(null)}>Cancel</button><button className="btn primary" disabled={!(Number(payAmt) > 0 || payDue <= 0) || Number(payAmt) > payDue + 0.005} onClick={savePay}>Save payment</button></>}>
+          <table className="tbl mini amt"><tbody>
+            <tr><td>Net amount to pay</td><td><b>{inr(payDue)}</b></td></tr>
+          </tbody></table>
+          <div className="form-grid">
+            <Field label="Amount paying now (₹) *" hint={Number(payAmt) > payDue + 0.005 ? `Cannot be more than ${inr(payDue)}` : Number(payAmt) < payDue ? `Balance after this: ${inr(payDue - (Number(payAmt) || 0))}` : undefined}><input type="number" min="0" step="0.01" value={payAmt} onChange={(e) => setPayAmt(e.target.value)} /></Field>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
 // Does not hold the truck: the GRN already sent it to Gate-Out, so accounts work runs in parallel with it.
 export function AccountsPage({ sub }) {
   const has = (a) => !!a.grn;
   const hasEstimate = (a) => !!(a.estimate || a.accounts?.estimate);
-  const routeIs = (a, type) => has(a) && hasEstimate(a) && !a.accounts && savedDocumentType(a) === type;
+  // Credit Note / Debit Note / Final Bill: "To pay" until the supplier is paid in full, then "Paid History"
+  const ofType = (a, type) => has(a) && (hasEstimate(a) || !!a.accounts) && savedDocumentType(a) === type;
+  const docTab = (type, key) => ({
+    key, label: type, stages: ['CLEARED', 'OUT'], title: type, rowW: 160, cols: [paymentTermsCol, documentTypeCol],
+    views: [
+      { key: 'pay', label: 'To pay', filter: (a) => ofType(a, type) && (!a.accounts || purchasePayStatus(a.accounts) !== 'Paid'), Form: AccountsForm, readOnly: false, Edit: undefined, editable: undefined, rowW: 160, rowActions: (a) => <EstimateDownload a={a} /> },
+      { key: 'paid', label: 'Paid History', filter: (a) => ofType(a, type) && !!a.accounts && purchasePayStatus(a.accounts) === 'Paid', Form: AccountsHistory, readOnly: true, Edit: AccountsForm, editable: (a) => !!a.accounts, rowW: 130, rowActions: (a) => <EstimateDownload a={a} /> },
+    ],
+  });
   // The advice keeps the PO's advance/payment term, so Accounts can show it
   // in the list before the user opens the bill-payment action.
   const paymentTermsCol = { label: 'Payment Terms', value: (a) => a.payTerms || '—' };
@@ -2144,11 +2309,10 @@ export function AccountsPage({ sub }) {
       sub={sub} module="accounts" title="Accounts & Finance" subtitle="Prepare and print the purchase estimate first. Its basic-rate change routes it to Credit Note, Debit Note, or Final Bill; then enter the supplier bill and payment."
       tabs={[
         { key: 'estimate', label: 'Purchase Estimate Pending', stages: ['CLEARED', 'OUT'], filter: (a) => has(a) && !hasEstimate(a) && !a.accounts, title: 'Create Purchase Estimate', Form: (p) => <AccountsForm {...p} mode="estimate" />, cols: [paymentTermsCol] },
-        { key: 'credit', label: 'Credit Note', stages: ['CLEARED', 'OUT'], filter: (a) => routeIs(a, 'Credit Note'), title: 'Credit Note', Form: AccountsForm, rowW: 160, rowActions: (a) => <EstimateDownload a={a} />, cols: [paymentTermsCol, documentTypeCol] },
-        { key: 'debit', label: 'Debit Note', stages: ['CLEARED', 'OUT'], filter: (a) => routeIs(a, 'Debit Note'), title: 'Debit Note', Form: AccountsForm, rowW: 160, rowActions: (a) => <EstimateDownload a={a} />, cols: [paymentTermsCol, documentTypeCol] },
-        { key: 'final', label: 'Final Bill', stages: ['CLEARED', 'OUT'], filter: (a) => routeIs(a, 'Final Bill'), title: 'Final Bill', Form: AccountsForm, rowW: 160, rowActions: (a) => <EstimateDownload a={a} />, cols: [paymentTermsCol, documentTypeCol] },
-        { key: 'p', label: 'Unpaid / Part Paid', stages: ['CLEARED', 'OUT'], filter: (a) => has(a) && !!a.accounts && purchasePayStatus(a.accounts) !== 'Paid', title: 'Supplier Bill & Payment', Form: AccountsForm, rowW: 160, rowActions: (a) => <EstimateDownload a={a} />, cols: [paymentTermsCol, documentTypeCol] },
-        { key: 'history', label: 'Paid History', stages: ['CLEARED', 'OUT'], filter: (a) => has(a) && !!a.accounts && purchasePayStatus(a.accounts) === 'Paid', title: 'Accounts History', Form: AccountsHistory, readOnly: true, Edit: AccountsForm, editable: (a) => !!a.accounts, rowW: 130, rowActions: (a) => <EstimateDownload a={a} />, cols: [paymentTermsCol, documentTypeCol] },
+        docTab('Credit Note', 'credit'),
+        docTab('Debit Note', 'debit'),
+        docTab('Final Bill', 'final'),
+        { key: 'transporter', label: 'Transporter', stages: [], custom: TransporterTab, count: (list) => new Set(transportRowsOf(list).filter((r) => !r.paid).map((r) => r.transporter)).size },
       ]}
       />
     </>

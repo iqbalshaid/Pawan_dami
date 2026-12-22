@@ -336,6 +336,8 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
   };
   const rowRef = (item) => item.orderRef || (!multiMode ? (f.orderRef || source?.ref || '') : '');
   const sourceFor = (ref) => qtyOrders.find((o) => o.ref === ref);
+  // The party has no other open order to take the rest: this order may go up to 1 MT over what is left. With several orders it must be split.
+  const EXTRA_LIMIT = qtyOrders.length <= 1 ? 1 : 0;
   const usedOn = (ref, items = f.items) => items
     .filter((item) => rowRef(item) === ref)
     .reduce((total, item) => total + (Number(item.planQty) || 0), 0);
@@ -344,9 +346,9 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
     const order = sourceFor(rowRef(item));
     if (!order) return null;
     const alreadyOnOtherRows = usedOn(order.ref, items) - (Number(item.planQty) || 0);
-    return round3(Math.max(0, Number(order.left || 0) - alreadyOnOtherRows));
+    return round3(Math.max(0, Number(order.left || 0) + EXTRA_LIMIT - alreadyOnOtherRows));
   };
-  const allocationOver = qtyOrders.some((order) => usedOn(order.ref) > Number(order.left || 0) + 0.0001);
+  const allocationOver = qtyOrders.some((order) => usedOn(order.ref) > Number(order.left || 0) + EXTRA_LIMIT + 0.0001);
   const rateOfSrc = (src, item) => {
     const line = item && src?.o?.items?.find((x) => orderAllowsItem({ o: { items: [x] } }, item) && Number(x.rate) > 0);
     return Number(line?.rate) || Number(src?.o?.items?.find((x) => Number(x.rate) > 0)?.rate) || Number(src?.o?.po?.rate) || 0;
@@ -364,7 +366,9 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
       .map((candidate) => candidate.ref);
     setOrderNotice({
       row: index,
-      message: `${order.ref} has only ${maxForThisRow} MT left for this truck. ${extra} MT is extra. Add the same item in a new row and select ${nextOrders.length ? nextOrders.join(' / ') : 'another order with this item and size'}.`,
+      message: EXTRA_LIMIT
+        ? `${order.ref} allows at most ${maxForThisRow} MT for this truck (pending ${round3(maxForThisRow - EXTRA_LIMIT)} MT + ${EXTRA_LIMIT} MT extra, as this party has no other order). ${extra} MT is more than that.`
+        : `${order.ref} has only ${maxForThisRow} MT left for this truck. ${extra} MT is extra. Add the same item in a new row and select ${nextOrders.length ? nextOrders.join(' / ') : 'another order with this item and size'}.`,
     });
   };
   useEffect(() => {
@@ -625,10 +629,12 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
         const here = f.items.reduce((t, i) => t + (Number(i.planQty) || 0), 0);
         const before = Math.round((Number(ord.total || 0) - Number(ord.left || 0)) * 1000) / 1000;
         const left = Math.round((Number(ord.left || 0) - here) * 1000) / 1000;
+        const overLimit = left < -EXTRA_LIMIT - 0.0001;
         return (
-          <div className={`alert ${left < 0 ? 'warn' : 'info'}`}>
+          <div className={`alert ${overLimit ? 'warn' : 'info'}`}>
             Order qty <b>{ord.total}</b> · planned on earlier advices <b>{before}</b> · planned on this truck <b>{Math.round(here * 1000) / 1000}</b> · left after this truck <b>{left}</b>
-            {left < 0 && ' – this truck plans more than the order'}
+            {left < 0 && !overLimit && ` – ${-left} MT extra (up to ${EXTRA_LIMIT} MT extra is allowed as this party has no other order)`}
+            {overLimit && (EXTRA_LIMIT ? ` – only up to ${EXTRA_LIMIT} MT extra is allowed` : ' – this truck plans more than the order')}
           </div>
         );
       })()}

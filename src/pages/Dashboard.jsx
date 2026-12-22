@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useStore } from '../store.jsx';
+import { sumOf, transportRowsOf } from '../lib/transportRegister.js';
 import { isAdminUser } from '../components/auth.js';
 import Ico from '../components/Icon.jsx';
 import { inr } from '../components/format.js';
@@ -203,11 +204,14 @@ export default function Dashboard() {
   const invoiced = rnd(sold.reduce((t, a) => t + Number(a.billing.total), 0));
   const received = rnd(sold.reduce((t, a) => t + recv(a), 0));
   const toPay = rnd(bought.reduce((t, a) => t + Number(a.accounts.amount) - Number(a.accounts.paid || 0), 0));
+  // transport (freight) payments still to be made to transporters: net amount of every purchase estimate with freight, not yet paid
+  const transportDue = rnd(transportRowsOf(fadv).reduce((t, r) => t + r.due, 0));
   const stats = [
     { label: 'Invoiced (Sales)', value: inr(invoiced), tone: 'blue' },
     { label: 'Received', value: inr(received), note: invoiced > 0 ? `${Math.round((received / invoiced) * 100)}% of invoiced` : '', tone: 'green' },
     { label: 'To receive', value: inr(Math.max(0, invoiced - received)), tone: invoiced - received > 0.5 ? 'red' : 'green' },
     { label: 'To pay (Purchase)', value: inr(Math.max(0, toPay)), tone: toPay > 0.5 ? 'amber' : 'green' },
+    { label: 'To pay (Transport)', value: inr(Math.max(0, transportDue)), note: 'freight net of advance & TDS', tone: transportDue > 0.5 ? 'amber' : 'green' },
   ];
   const salesBill = (a) => Number(a.billing?.total || 0);
   const buyBill = (a) => Number(a.accounts?.amount || 0);
@@ -217,6 +221,12 @@ export default function Dashboard() {
     list.forEach((a) => { const k = a.party || '—'; const cur = m.get(k) || { name: k, billed: 0, paid: 0 }; cur.billed += billOf(a); cur.paid += paidOf(a); m.set(k, cur); });
     return [...m.values()].map((x) => ({ ...x, billed: rnd(x.billed), paid: rnd(x.paid), pending: rnd(x.billed - x.paid) })).sort((x, y) => y.pending - x.pending || y.billed - x.billed).slice(0, 8);
   };
+  // transporters: freight net amount (after advance & TDS), what is paid and what is still to be paid
+  const transportRows = transportRowsOf(fadv);
+  const transporters = [...new Set(transportRows.map((r) => r.transporter))].map((name) => {
+    const rows = transportRows.filter((r) => r.transporter === name);
+    return { name, net: sumOf(rows, 'net'), paid: sumOf(rows, 'paidAmt'), pending: sumOf(rows, 'due') };
+  }).sort((x, y) => y.pending - x.pending);
   const salesParties = moneyReady ? partyRows(sold, salesBill, recv) : [];
   const buyParties = moneyReady ? partyRows(bought, buyBill, buyPaid) : [];
   const orderParty = (o) => (o.type === 'purchase' ? (o.vendor || o.po?.supplier || '') : o.party);
@@ -531,6 +541,27 @@ export default function Dashboard() {
           <div className="card dx-card dx-span2"><div className="card-title"><h3>Payments</h3></div><Empty text={isAdminUser(user) ? 'Run supabase/fix_page_access.sql once in the Supabase SQL Editor to see payments here.' : 'Visible to the owner (Admin) only.'} /></div>
         )}
         </div>
+
+      {/* transporter payments: how much is still to be paid to each transporter */}
+      {moneyReady && (
+        <div className="card dx-card" style={{ marginBottom: 16 }}>
+          <div className="card-title"><h3>Transporter payment</h3><span className="muted">freight net of advance &amp; TDS · to pay <b>{inr(transportDue)}</b></span></div>
+          {transporters.length === 0 ? <Empty text="No transporter freight yet." /> : (
+            <table className="dx-ptbl">
+              <thead><tr><th>Transporter</th><th>Net amount</th><th>Paid</th><th>To pay</th></tr></thead>
+              <tbody>
+                {transporters.map((x) => (
+                  <tr key={x.name}>
+                    <td><i className="amber">{(x.name || '?').trim().charAt(0).toUpperCase()}</i><span>{x.name}</span></td>
+                    <td>{inr(x.net)}</td><td className="g">{inr(x.paid)}</td>
+                    <td>{x.pending > 0.5 ? <b className="amber">{inr(x.pending)}</b> : <span className="badge green">Clear</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
 
       {/* row 5: pipelines */}
       <div className="dx-pipes">

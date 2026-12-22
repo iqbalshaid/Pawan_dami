@@ -57,6 +57,22 @@ export async function downloadEstimate(a, state) {
     ]],
   });
 
+  if (a.type === 'purchase') {
+    // Billed = quantity on the supplier bill entered at Vehicle Arrival; Received = First weighment − Final weighment
+    const billed = Math.round((a.items || []).reduce((t, i) => t + (Number(i.reqQty) || Number(i.planQty) || 0), 0) * 1000) / 1000;
+    const first = Number(a.tare?.weight);
+    const last = Number(a.final?.weight);
+    const hasWt = Number.isFinite(first) && Number.isFinite(last) && a.tare?.weight != null && a.final?.weight != null;
+    const received = hasWt ? Math.abs(first - last) / 1000 : (a.grn?.netQty != null ? Number(a.grn.netQty) : null);
+    autoTable(doc, {
+      ...grid, startY: doc.lastAutoTable.finalY + 8,
+      body: [[
+        { content: `Billed Quantity\n${qty(billed)} MT`, styles: { fontStyle: 'bold', cellWidth: contentW / 3 } },
+        { content: `Received Quantity\n${received != null ? `${qty(received)} MT` : '-'}`, styles: { fontStyle: 'bold', cellWidth: contentW / 3 } },
+        { content: `Difference\n${received != null ? `${qty(Math.round((received - billed) * 1000) / 1000)} MT` : '-'}`, styles: { fontStyle: 'bold' } },
+      ]],
+    });
+  }
   const rows = savedLines.map((line, index) => {
     const basicRate = Number(line.rate) || 0;
     const difference = Number(line.diff) || 0;
@@ -87,7 +103,7 @@ export async function downloadEstimate(a, state) {
 
   const summary = [
     ['Material Value', money(materialValue)],
-    ['Freight / Transport Charges', money(b.freight)],
+    ...(Number(b.freight) ? [['Freight / Transport Charges', money(b.freight)]] : []), // shown only when freight is really part of this estimate
     ['Insurance', money(b.other)],
     ['Taxable Value', money(b.taxable)],
     [`GST @ ${Number(b.gstPct) || 0}%`, money(b.gstAmt)],
@@ -103,6 +119,17 @@ export async function downloadEstimate(a, state) {
     body: summaryRows,
     columnStyles: { 0: { cellWidth: 'auto' }, 1: { cellWidth: 'wrap', halign: 'right' }, 2: { cellWidth: 'wrap', halign: 'right', fontStyle: 'bold' } },   // label and amount columns fit their text; the amount-in-words cell takes the rest
   });
+  const t = b.transport?.enabled ? b.transport : null;
+  if (t) {
+    // shown for information only – not part of the grand total above
+    autoTable(doc, {
+      ...grid, startY: doc.lastAutoTable.finalY + 10,
+      head: [[{ content: 'Transport / Freight details (not included in the grand total)', colSpan: 7, styles: { halign: 'left' } }], ['Transporter', 'LR No.', 'Freight Rate (/MT)', 'Freight Amount', 'Freight Advance', 'TDS', 'Net Amount']],
+      headStyles: { fillColor: [255, 255, 255], textColor: 20, fontStyle: 'bold', halign: 'center' },
+      body: [[clean(t.transporter || a.transport?.name || '-') + (t.vehicle ? `\n${clean(t.vehicle)}` : ''), clean(t.lrNo || t.billNo || '-'), money(t.rate), money(t.amount), money(t.advance), money(t.tds), { content: money(t.net), styles: { fontStyle: 'bold' } }]],
+      columnStyles: { 0: { cellWidth: 150 }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right' }, 6: { halign: 'right' } },
+    });
+  }
   doc.setFontSize(10); doc.setFont(undefined, 'normal');
   doc.text('This is a commercial estimate and not a tax invoice.', margin, doc.lastAutoTable.finalY + 18);
   doc.setFont(undefined, 'bold'); doc.text(`For ${clean(co.name)}`, pageWidth - margin, doc.lastAutoTable.finalY + 18, { align: 'right' });

@@ -28,7 +28,11 @@ export default function StagePage({ sub, module, title, subtitle, tabs, minimalS
   const L = labelsFor(sub);
   const [tabKey, setTabKey] = useState(tabs[0].key);
   const [sel, setSel] = useState(null); // { id, mode: 'view' | 'action' }
-  const tab = tabs.find((t) => t.key === tabKey);
+  // A tab may have `views` (e.g. To pay / Paid History): the open view's settings are laid over the tab's own.
+  const [views, setViews] = useState({});
+  const withView = (t, key) => (t.views ? { ...t, ...(t.views.find((v) => v.key === key) || t.views[0]), key: t.key, label: t.label } : t);
+  const baseTab = tabs.find((t) => t.key === tabKey);
+  const tab = withView(baseTab, views[baseTab.key]);
   const canAct = can(sub, module, 'action');
   const match = (t, a) => t.stages.includes(a.stage) && (!t.filter || t.filter(a));
 
@@ -81,9 +85,16 @@ export default function StagePage({ sub, module, title, subtitle, tabs, minimalS
           />
         }
       />
-      <Tabs value={tabKey} onChange={(k) => { setTabKey(k); reset(); }} tabs={tabs.map((t) => ({ key: t.key, label: t.label, count: all.filter((a) => match(t, a)).length }))} />
+      <Tabs value={tabKey} onChange={(k) => { setTabKey(k); reset(); }} tabs={tabs.map((t) => ({ key: t.key, label: t.label, count: t.custom ? t.count?.(all) : all.filter((a) => match(withView(t, t.views?.[0]?.key), a)).length }))} />
+
+      {tab.custom ? <tab.custom sub={sub} advices={all} /> : <>
 
       <div className="card">
+        {baseTab.views && (
+          <div className="seg" style={{ margin: '0 0 10px' }}>
+            {baseTab.views.map((v) => <button key={v.key} type="button" className={(views[baseTab.key] || baseTab.views[0].key) === v.key ? 'on' : ''} onClick={() => { setViews((x) => ({ ...x, [baseTab.key]: v.key })); reset(); }}>{v.label}</button>)}
+          </div>
+        )}
         {bar}
         {rows.length === 0 ? (
           <Empty text="No trucks." />
@@ -132,6 +143,7 @@ export default function StagePage({ sub, module, title, subtitle, tabs, minimalS
         )}
         {pager}
       </div>
+      </>}
 
       {selected && (
         <Modal title={`${tab.title || tab.label} – ${selected.no}${sel.mode === 'view' ? ' (View)' : sel.mode === 'edit' ? ' (Edit)' : ''}`} wide onClose={close}>

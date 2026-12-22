@@ -671,7 +671,7 @@ export function orderStatus(o, advices) {
   // date-wise: every truck that has taken / brought material of this order, oldest first, with what was still pending after it
   let left = ordered;
   const lines = linked
-    .map((x) => ({ no: x.no, vehicle: x.transport?.vehicle || '', type: [...new Set(linesFor(x, ref).map((i) => i.grade).filter(Boolean))].join(', '), qty: r3(doneFor(x, ref)), date: sub === 'purchase' ? (x.grn?.time || x.loading?.end) : (x.gateOut?.time || x.billing?.time || x.loading?.end) }))
+    .map((x) => ({ no: x.no, vehicle: x.transport?.vehicle || '', billNo: (sub === 'purchase' ? x.accounts?.billNo : x.billing?.invoiceNo) || '', type: [...new Set(linesFor(x, ref).map((i) => i.grade).filter(Boolean))].join(', '), qty: r3(doneFor(x, ref)), date: sub === 'purchase' ? (x.grn?.time || x.loading?.end) : (x.gateOut?.time || x.billing?.time || x.loading?.end) }))
     .filter((x) => x.qty > 0)
     .sort((p, q) => String(p.date || '').localeCompare(String(q.date || '')))
     .map((x) => { left = r3(left - x.qty); return { ...x, pendingAfter: Math.max(0, left) }; });

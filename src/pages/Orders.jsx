@@ -24,6 +24,47 @@ import Select from '../components/Select.jsx';
 // When creating an advice, party / items / rate can be filled from these records.
 export const OrderPage = ({ sub }) => (sub === 'purchase' ? <PurchaseOrderPage /> : <SalesOrderPage />);
 
+/** Orders whose full quantity is completed. This is a read-only page placed below Order Verification. */
+export function ClosedOrdersPage({ sub }) {
+  const { state } = useStore();
+  const [view, setView] = useState(null);
+  const isSales = sub === 'sales';
+  const all = state.orders
+    .filter((order) => order.type === sub && !isRejected(order) && (isSales ? soApproved(order) : !!vendorOf(order)))
+    .map((order) => ({ ...order, progress: isSales ? orderProgress(order, state.advices) : poProgress(order, state.advices) }))
+    .filter((order) => order.progress.status === 'Completed');
+  const { rows, bar } = useListFilter(all, ORDER_FILTER);
+  const selected = view && state.orders.find((order) => order.id === view);
+  const noun = isSales ? 'Dispatched' : 'Received';
+
+  return (
+    <>
+      <PageHead
+        title={`${isSales ? 'Sales' : 'Purchase'} · Closed Orders`}
+        sub={`Orders appear here automatically once their complete ordered quantity is ${isSales ? 'invoiced / dispatched' : 'received in GRN'}.`}
+      />
+      <div className="card">
+        {bar}
+        <DataTable
+          rows={rows} empty={`No closed ${isSales ? 'Sales' : 'Purchase'} Orders.`}
+          columns={[
+            [isSales ? 'SO No.' : 'PO No.', noCell],
+            [isSales ? 'Customer' : 'Vendor', (order) => isSales ? order.party : vendorOf(order)],
+            ['Material', namesText, 'clip'], ['Size', sizesText, 'clip'],
+            ['Ordered Qty', (order) => order.progress.ordered],
+            [noun, (order) => isSales ? order.progress.dispatched : order.progress.received],
+            ['Pending', () => '0'], ['Status', () => <span className="badge green">Completed</span>],
+            ['', (order) => <ViewBtn onClick={() => setView(order.id)} />, 'acts'],
+          ]}
+        />
+      </div>
+      {selected && (isSales
+        ? <SalesOrderView o={selected} onClose={() => setView(null)} />
+        : <OrderDetail o={selected} onClose={() => setView(null)} />)}
+    </>
+  );
+}
+
 // search / party / date filter of the order lists
 const ORDER_FILTER = {
   text: (o) => [o.no, o.party, o.vendor, o.po?.no, o.po?.supplier, o.custRef, o.salesPerson, o.dept, itemsText(o)].join(' '),
@@ -678,7 +719,7 @@ function SalesOrderView({ o, onClose, approve, hidePay }) {
           </tbody>
         </table>
       )}
-      {p.advices.some((a) => a.items.some((i) => i.desc)) && (
+      {hidePay && p.advices.some((a) => a.items.some((i) => i.desc)) && (
         <>
           <h4>Product, size and type chosen on the advices</h4>
           <table className="tbl mini">
