@@ -15,7 +15,7 @@ import { q3, advanceOf, advanceLinesOf, baseName, Field, PhotoInput, materialTex
 import History from '../components/History.jsx';
 import { doneBy, fmtDT, fmtDate, inr, nowISO } from '../components/format.js';
 import { useStore } from '../store.jsx';
-import { hsnOfName, sizeDiffOn, actOf, afterStage, commonUnit, isMulti, lineIsItem, linesFor, orderInfo, orderRefText, refsOf, unitOf, exitTat, labelsFor, minText, openOrders, termsOf, termsText, isAdvance } from '../data.js';
+import { hsnOfName, sizeDiffOn, actOf, afterStage, commonUnit, isMulti, lineIsItem, linesFor, orderInfo, orderInfos, orderRefText, refsOf, unitOf, exitTat, labelsFor, minText, openOrders, termsOf, termsText, isAdvance } from '../data.js';
 import { PURCHASE_SIZE_DIFF_SEED, purchaseChargesFor, purchaseSizeDiffOn } from '../lib/purchaseRateMaster.js';
 import Select from '../components/Select.jsx';
 import { SeeMoreCell } from '../components/DataTable.jsx';
