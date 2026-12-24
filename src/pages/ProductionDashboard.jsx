@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Empty, PageHead } from '../components/ui.jsx';
 import { fmtDT } from '../components/format.js';
 import { useStore } from '../store.jsx';
@@ -19,6 +19,8 @@ function MetricBar({ label, value, unit, note, percent, tone }) {
 
 export default function ProductionDashboard() {
   const { state } = useStore();
+  const nav = useNavigate();
+  const go = (to) => ({ role: 'button', tabIndex: 0, title: 'Open', onClick: () => nav(to), onKeyDown: (e) => { if (e.key === 'Enter') nav(to); } });
   const production = state.settings?.production || {};
   const items = state.items || [];
   const [filter, setFilter] = useState(() => ({ mode: 'daily', date: day(new Date().toISOString()), from: day(new Date().toISOString()), to: day(new Date().toISOString()) }));
@@ -78,16 +80,16 @@ export default function ProductionDashboard() {
         </div>
       </div>
       <div className="mill-kpis production-kpis">
-        <span>Planning<b>{planning.length} mill(s)</b></span>
-        <span>Running<b>{working.length} mill(s)</b></span>
-        <span>Mix Pending<b>{adjustment.length} mill(s)</b></span>
-        <span>Closed<b>{selectedRuns.length} run(s)</b></span>
-        <span>In Cutting<b>{n(metrics.input)} MT</b></span>
-        <span>Produced<b>{n(metrics.produced)} MT</b></span>
-        <span>Cutting Oil<b>{n(metrics.cuttingOil)} L</b></span>
-        <span>Hot Babri<b>{n(metrics.hotBabri)} MT</b></span>
-        <span>Rejection<b>{n(metrics.rejection)} MT</b></span>
-        <span>Mix Adjustment<b>{n(metrics.mixKg)} KG</b></span>
+        <span {...go('/production/plan-mill')}>Planning<b>{planning.length} mill(s)</b></span>
+        <span {...go('/production/working-mill')}>Running<b>{working.length} mill(s)</b></span>
+        <span {...go('/production/mix-adjustment')}>Mix Pending<b>{adjustment.length} mill(s)</b></span>
+        <span {...go('/production/closed-mill')}>Closed<b>{selectedRuns.length} run(s)</b></span>
+        <span {...go('/production/closed-mill')}>In Cutting<b>{n(metrics.input)} MT</b></span>
+        <span {...go('/production/closed-mill')}>Produced<b>{n(metrics.produced)} MT</b></span>
+        <span {...go('/production/closed-mill')}>Cutting Oil<b>{n(metrics.cuttingOil)} L</b></span>
+        <span {...go('/production/closed-mill')}>Hot Babri<b>{n(metrics.hotBabri)} MT</b></span>
+        <span {...go('/production/closed-mill')}>Rejection<b>{n(metrics.rejection)} MT</b></span>
+        <span {...go('/production/closed-mill')}>Mix Adjustment<b>{n(metrics.mixKg)} KG</b></span>
       </div>
       <div className="production-analytics-grid">
         <section className="card production-dash-card">

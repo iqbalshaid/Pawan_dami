@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useStore } from '../store.jsx';
-import { poProgress } from '../data.js';
+import { poProgress, slugOf } from '../data.js';
 import { Empty, PageHead } from '../components/ui.jsx';
 import Ico from '../components/Icon.jsx';
 import Select from '../components/Select.jsx';
@@ -38,6 +39,9 @@ function Ranked({ rows, tone }) {
  */
 export default function PurchaseDashboard() {
   const { state } = useStore();
+  const nav = useNavigate();
+  const go = (to) => ({ role: 'button', tabIndex: 0, title: 'Open', onClick: () => nav(to), onKeyDown: (e) => { if (e.key === 'Enter') nav(to); } });
+  const page = (k) => `/purchase/${slugOf('purchase', k)}`;
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [supplier, setSupplier] = useState('');
@@ -62,13 +66,13 @@ export default function PurchaseDashboard() {
   const left = Math.max(0, ordered - received);
 
   const cards = [
-    { label: 'Total Purchase Indents', value: indents.length, note: `${num(indents.reduce((s, o) => s + qtyOf(o), 0))} requested`, tone: 'blue', icon: 'indent' },
-    { label: 'Pending Approval', value: pending.length, note: `${rejected.length} rejected`, tone: 'amber', icon: 'indentapproval' },
-    { label: 'Approved · PO Pending', value: awaitingPo.length, note: 'waiting for a Purchase Order', tone: 'amber', icon: 'po' },
-    { label: 'Purchase Orders', value: pos.length, note: `${inr0(poValue)} · ${num(ordered)} ordered`, tone: 'green', icon: 'po' },
-    { label: 'Unloading Advices', value: advCount, note: `${num(planned)} planned`, tone: 'blue', icon: 'inventory' },
-    { label: 'Material Received', value: num(received), note: `${trucksIn} truck(s) · GRN done`, tone: 'green', icon: 'grn' },
-    { label: 'Pending to Receive', value: num(left), note: ordered ? `${Math.round((received / ordered) * 100)}% of ordered received` : '—', tone: 'red', icon: 'loading' },
+    { to: page('order'), label: 'Total Purchase Indents', value: indents.length, note: `${num(indents.reduce((s, o) => s + qtyOf(o), 0))} requested`, tone: 'blue', icon: 'indent' },
+    { to: page('orderapproval'), label: 'Pending Approval', value: pending.length, note: `${rejected.length} rejected`, tone: 'amber', icon: 'indentapproval' },
+    { to: page('po'), label: 'Approved · PO Pending', value: awaitingPo.length, note: 'waiting for a Purchase Order', tone: 'amber', icon: 'po' },
+    { to: page('po'), label: 'Purchase Orders', value: pos.length, note: `${inr0(poValue)} · ${num(ordered)} ordered`, tone: 'green', icon: 'po' },
+    { to: page('inventory'), label: 'Unloading Advices', value: advCount, note: `${num(planned)} planned`, tone: 'blue', icon: 'inventory' },
+    { to: page('grn'), label: 'Material Received', value: num(received), note: `${trucksIn} truck(s) · GRN done`, tone: 'green', icon: 'grn' },
+    { to: page('inventory'), label: 'Pending to Receive', value: num(left), note: ordered ? `${Math.round((received / ordered) * 100)}% of ordered received` : '—', tone: 'red', icon: 'loading' },
   ];
 
   // top 10 materials (product + size) by ordered quantity on Purchase Orders
@@ -135,7 +139,7 @@ export default function PurchaseDashboard() {
 
       <div className="inv-kpis sc-grid">
         {cards.map((c) => (
-          <div key={c.label} className={`inv-kpi ${c.tone}`}>
+          <div key={c.label} className={`inv-kpi ${c.tone}`} {...go(c.to)}>
             <div><span>{c.label}</span><b>{c.value}</b><em>{c.note}</em></div>
             <i><Ico name={c.icon} /></i>
           </div>

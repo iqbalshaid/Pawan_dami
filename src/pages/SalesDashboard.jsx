@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useStore } from '../store.jsx';
-import { orderProgress, soApproved } from '../data.js';
+import { orderProgress, slugOf, soApproved } from '../data.js';
 import { advanceOf, AdviceSummary, Empty, Modal, PageHead } from '../components/ui.jsx';
 import Ico from '../components/Icon.jsx';
 import { SalesPaymentForm, SalesPaymentHistory } from './Stages.jsx';
@@ -36,6 +37,9 @@ function Ranked({ rows, tone }) {
  */
 export default function SalesDashboard() {
   const { state, can } = useStore();
+  const nav = useNavigate();
+  const go = (to) => ({ role: 'button', tabIndex: 0, title: 'Open', onClick: () => nav(to), onKeyDown: (e) => { if (e.key === 'Enter') nav(to); } });
+  const page = (k) => `/sales/${slugOf('sales', k)}`;
   const [openId, setOpenId] = useState(null); // unpaid invoice opened from the dashboard
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -74,15 +78,15 @@ export default function SalesDashboard() {
   const partInv = dueInv.filter((a) => recOf(a) > 0);
 
   const cards = [
-    { label: 'Total Sales Orders', value: orders.length, note: `${inr0(totalValue)} order value`, tone: 'blue', icon: 'order' },
-    { label: 'Pending Approval', value: pending.length, note: `${rejected.length} rejected`, tone: 'amber', icon: 'orderapproval' },
-    { label: 'Approved Orders', value: approved.length, note: `${inr0(approvedValue)} · ${num(ordered)}`, tone: 'green', icon: 'clearance' },
-    { label: 'Loading Advices', value: advCount, note: `${num(planned)} planned`, tone: 'blue', icon: 'inventory' },
-    { label: 'Dispatched', value: `${num(dispatched)}`, note: `${trucksOut} truck(s) gone out`, tone: 'green', icon: 'gateout' },
-    { label: 'Pending to Dispatch', value: `${num(left)}`, note: ordered ? `${Math.round((dispatched / ordered) * 100)}% of ordered dispatched` : '—', tone: 'red', icon: 'loading' },
-    { label: 'Invoiced Value', value: inr0(invoiced), note: `${invoices.length} invoice(s)`, tone: 'blue', icon: 'billing' },
-    { label: 'Payment Received', value: inr0(received), note: invoiced ? `${Math.round((received / invoiced) * 100)}% of invoiced value` : '—', tone: 'green', icon: 'accounts' },
-    { label: 'Unpaid Payment', value: inr0(unpaid), note: `${dueInv.length} invoice(s) due · ${partInv.length} part paid`, tone: 'red', icon: 'accounts' },
+    { to: page('order'), label: 'Total Sales Orders', value: orders.length, note: `${inr0(totalValue)} order value`, tone: 'blue', icon: 'order' },
+    { to: page('orderapproval'), label: 'Pending Approval', value: pending.length, note: `${rejected.length} rejected`, tone: 'amber', icon: 'orderapproval' },
+    { to: page('orderapproval'), label: 'Approved Orders', value: approved.length, note: `${inr0(approvedValue)} · ${num(ordered)}`, tone: 'green', icon: 'clearance' },
+    { to: page('inventory'), label: 'Loading Advices', value: advCount, note: `${num(planned)} planned`, tone: 'blue', icon: 'inventory' },
+    { to: page('gateout'), label: 'Dispatched', value: `${num(dispatched)}`, note: `${trucksOut} truck(s) gone out`, tone: 'green', icon: 'gateout' },
+    { to: page('order'), label: 'Pending to Dispatch', value: `${num(left)}`, note: ordered ? `${Math.round((dispatched / ordered) * 100)}% of ordered dispatched` : '—', tone: 'red', icon: 'loading' },
+    { to: page('billing'), label: 'Invoiced Value', value: inr0(invoiced), note: `${invoices.length} invoice(s)`, tone: 'blue', icon: 'billing' },
+    { to: page('billing'), label: 'Payment Received', value: inr0(received), note: invoiced ? `${Math.round((received / invoiced) * 100)}% of invoiced value` : '—', tone: 'green', icon: 'accounts' },
+    { to: page('billing'), label: 'Unpaid Payment', value: inr0(unpaid), note: `${dueInv.length} invoice(s) due · ${partInv.length} part paid`, tone: 'red', icon: 'accounts' },
   ];
 
   // customers with the most money still to receive
@@ -160,7 +164,7 @@ export default function SalesDashboard() {
 
       <div className="inv-kpis sc-grid">
         {cards.map((c) => (
-          <div key={c.label} className={`inv-kpi ${c.tone}`}>
+          <div key={c.label} className={`inv-kpi ${c.tone}`} {...go(c.to)}>
             <div><span>{c.label}</span><b>{c.value}</b><em>{c.note}</em></div>
             <i><Ico name={c.icon} /></i>
           </div>

@@ -1,6 +1,8 @@
 // Page title, tabs and filter bar stay fixed: the page area is its own scroller, the title/tabs are sticky,
 // and every list table scrolls inside its own box (sticky column header) so the filter bar never moves.
 const css = `
+.inv-kpi[role=button],.mill-kpis span[role=button]{cursor:pointer;transition:transform .12s,box-shadow .12s}
+.inv-kpi[role=button]:hover,.mill-kpis span[role=button]:hover{transform:translateY(-2px);box-shadow:0 6px 16px rgba(0,0,0,.08)}
 .seg-count{display:inline-block;min-width:20px;margin-left:6px;padding:1px 7px;border-radius:99px;background:rgba(113,113,122,.18);font-size:12px;line-height:18px;text-align:center}
 .seg .on .seg-count{background:rgba(255,255,255,.25)}
 .layout{height:100vh;min-height:0;overflow:hidden}
