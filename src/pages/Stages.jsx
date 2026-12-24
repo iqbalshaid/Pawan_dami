@@ -492,13 +492,18 @@ export function ArrivalPage({ sub }) {
   const { state, can } = useStore();
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState(null); // advice id being corrected
-  const [tab, setTab] = useState('arrived'); // 'arrived' | 'rejected' (arrival rejected on the Advice page – the vehicle does not come in)
+  const [tab, setTab] = useState('arrived'); // 'arrived' | 'history' | 'rejected' (arrival rejected on the Advice page – the vehicle does not come in)
   const mine = state.advices.filter((a) => a.type === sub && a.arrival);
   const rejected = mine.filter((a) => a.arrivalRejected);
-  const { rows, bar, reset } = useListFilter(tab === 'rejected' ? rejected : mine.filter((a) => !a.arrivalRejected), {
+  // a truck whose advice is made leaves "Arrived" and waits in "History"
+  const live = mine.filter((a) => !a.arrivalRejected);
+  const arrivedList = live.filter((a) => !a.adviceDone);
+  const historyList = live.filter((a) => !!a.adviceDone);
+  const { rows, bar, reset } = useListFilter(tab === 'rejected' ? rejected : tab === 'history' ? historyList : arrivedList, {
     text: (a) => [a.transport?.vehicle, a.party, a.orderRef, a.transport?.name, a.transport?.driver, a.transport?.mobile, a.arrival?.biltyNo, a.no].join(' '),
     party: (a) => a.party, date: (a) => a.arrival?.time, partyLabel: sub === 'purchase' ? 'All Vendors' : 'All Parties', placeholder: 'Search truck / party / order / transporter / driver…',
   });
+  const { shown, pager } = usePaged(rows);
   return (
     <>
       <PageHead
@@ -509,18 +514,19 @@ export function ArrivalPage({ sub }) {
         right={can(sub, 'arrival', 'action') && <button className="btn primary" onClick={() => setAdding(true)}><Ico name="add" />Record Arrival</button>}
       />
       <Tabs value={tab} onChange={(k) => { setTab(k); reset(); }} tabs={[
-        { key: 'arrived', label: 'Arrived', count: mine.length - rejected.length },
+        { key: 'arrived', label: 'Arrived', count: arrivedList.length },
+        { key: 'history', label: 'History' },
         { key: 'rejected', label: 'Rejected Arrival', count: rejected.length },
       ]} />
       <div className="card">
         {bar}
-        {rows.length === 0 ? <Empty text={tab === 'rejected' ? 'No arrival has been rejected.' : 'No vehicle has arrived yet.'} /> : (
-          <table className="tbl">
-            <thead><tr>{tab !== 'rejected' && <th>Action</th>}<th>Arrived</th><th>Truck</th><th>{sub === 'purchase' ? 'Vendor' : 'Party'}</th><th>Order</th><th>Transporter</th><th>Driver</th><th>Mobile</th>{sub === 'purchase' && <><th>Bilty / LR</th><th>Material</th><th>Size</th></>}{tab === 'rejected' ? <><th>Rejected</th><th>Reason</th></> : <><th>Advice</th><th>Status</th></>}</tr></thead>
+        {rows.length === 0 ? <Empty text={tab === 'rejected' ? 'No arrival has been rejected.' : tab === 'history' ? 'No vehicle has an advice yet.' : 'No vehicle is waiting for an advice.'} /> : (
+          <div className="tbl-scroll"><table className="tbl">
+            <thead><tr>{tab === 'arrived' && <th>Action</th>}<th>Arrived</th><th>Truck</th><th>{sub === 'purchase' ? 'Vendor' : 'Party'}</th><th>Order</th><th>Transporter</th><th>Driver</th><th>Mobile</th>{sub === 'purchase' && <><th>Bilty / LR</th><th>Material</th><th>Size</th></>}{tab === 'rejected' ? <><th>Rejected</th><th>Reason</th></> : <><th>Advice</th><th>Status</th></>}</tr></thead>
             <tbody>
-              {rows.map((a) => (
+              {shown.map((a) => (
                 <tr key={a.id}>
-                  {tab !== 'rejected' && <td className="acts">{canEditArrival(a) && can(sub, 'arrival', 'action') && <button className="btn sm" onClick={() => setEditing(a.id)}><Ico name="edit" />Edit</button>}</td>}
+                  {tab === 'arrived' && <td className="acts">{canEditArrival(a) && can(sub, 'arrival', 'action') && <button className="btn sm" onClick={() => setEditing(a.id)}><Ico name="edit" />Edit</button>}</td>}
                   <td>{fmtDT(a.arrival.time)}<div className="muted">{a.arrival.by}</div></td>
                   <td><span className="truck sm">{a.transport.vehicle}</span></td>
                   <td>{a.party || '—'}<SpecialTag on={a.special} remark={a.specialRemark} /><AdvanceTag on={/advance/i.test(a.payTerms || '')} /></td>
@@ -537,8 +543,9 @@ export function ArrivalPage({ sub }) {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         )}
+        {pager}
       </div>
       {adding && <ArrivalForm sub={sub} onClose={() => setAdding(false)} />}
       {editing && state.advices.find((a) => a.id === editing && canEditArrival(a)) && (

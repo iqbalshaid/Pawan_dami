@@ -4,6 +4,7 @@ import { BrowserRouter } from 'react-router-dom';
 import App from './App.jsx';
 import { StoreProvider } from './store.jsx';
 import './styles.css';
+import './lib/fixedTables.js';
 
 // ERP forms do not use browser <form> submit behaviour. Make Enter work like a
 // data-entry key: move to the next editable field in the open form / modal.

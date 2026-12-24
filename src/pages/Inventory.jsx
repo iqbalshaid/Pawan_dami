@@ -219,7 +219,7 @@ const matchByBill = (items, line) => {
 const sameParty = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
 
 export function CreateModal({ sub, onClose, advice, source, manual = false, finish = false }) {
-  const { createAdvice, updateAdvice, state, user } = useStore();
+  const { createAdvice, updateAdvice, updateOrder, state, user } = useStore();
   const L = labelsFor(sub);
   const [f, setF] = useState(() => {
     if (advice) {
@@ -432,6 +432,8 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
       data.specialRemark = oi.find((x) => x.special)?.specialRemark || '';
     }
     if (advice && finish) {
+      // the order's first advice verifies it: it moves to Order Verification → Verified
+      oi.forEach((x) => { if (x.o && !x.o.verified && !x.o.rejection) updateOrder(x.o.id, { verified: { by: 'Auto', time: new Date().toISOString(), remark: 'Auto – first advice made' } }); });
       updateAdvice(advice.id, { ...data, adviceDone: true, adviceBy: user.name, adviceTime: new Date().toISOString(), ...(late ? { adviceLate: { reason: lateReason.trim(), lateMin: tat.lateMin } } : {}) });
       return onClose();
     }

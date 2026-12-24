@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import Ico from '../components/Icon.jsx';
 import { useStore } from '../store.jsx';
 import { ITEM_CATEGORIES, blankItem, impactOf, itemErrors, nextSku } from '../data.js';
-import { Field, Modal, PageHead } from '../components/ui.jsx';
+import { Field, Modal, PageHead, baseName } from '../components/ui.jsx';
 import { UomModal } from './MasterPages.jsx';
 import ChoiceModal from '../components/ChoiceModal.jsx';
 import DataTable, { actionsColumn } from '../components/DataTable.jsx';
@@ -128,7 +128,7 @@ export default function ItemMaster() {
           rows={rows} empty="No products." rowStyle={(x) => (x.active ? undefined : { opacity: 0.5 })}
           columns={[
             ['SKU', (x) => <><b>{x.code}</b>{x.kind === 'service' && <div className="muted">Service</div>}</>],
-            ['Name', (x) => x.name],
+            ['Name', (x) => baseName(x.name)],
             ['Size', (x) => x.size || '—'],
             !purchase && ['Type', (x) => x.grade || '—'],
             ['Item Type', (x) => x.category],

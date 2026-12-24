@@ -347,10 +347,23 @@ function DecisionFooter({ o, remark, onClose }) {
   );
 }
 
+// An order whose first Loading / Unloading Advice is made is verified by that – it moves from "To Verify" to "Verified" on its own.
+export const autoVerifyPatch = () => ({ verified: { by: 'Auto', time: nowISO(), remark: 'Auto – first advice made' } });
+function useAutoVerify(sub) {
+  const { state, updateOrder } = useStore();
+  useEffect(() => {
+    state.orders.filter((o) => o.type === sub && !o.verified && !isRejected(o)).forEach((o) => {
+      const ref = sub === 'purchase' ? (o.po?.no || o.no) : o.no;
+      if (state.advices.some((x) => x.type === sub && x.adviceDone && !x.arrivalRejected && linkedTo(x, ref))) updateOrder(o.id, autoVerifyPatch());
+    });
+  }, [state.orders, state.advices, sub]); // eslint-disable-line react-hooks/exhaustive-deps
+}
+
 export const OrderApprovalPage = ({ sub }) => (sub === 'purchase' ? <PurchaseVerifyPage /> : <SalesVerifyPage />);
 
 function SalesVerifyPage() {
   const { state, can } = useStore();
+  useAutoVerify('sales');
   const tabs = [
     { key: 'pending', label: 'To Verify', match: (o) => !o.verified && !isRejected(o) },
     { key: 'done', label: 'Verified', match: (o) => !!o.verified && !isRejected(o) },
@@ -1040,6 +1053,7 @@ function OrderDetail({ o, onClose, verify }) {
 
 function PurchaseVerifyPage() {
   const { state, can } = useStore();
+  useAutoVerify('purchase');
   const [tabKey, setTabKey] = useState('pending');
   const [view, setView] = useState(null);
   const all = state.orders.filter((o) => o.type === 'purchase' && vendorOf(o));

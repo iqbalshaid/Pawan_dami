@@ -92,7 +92,7 @@ export default function StagePage({ sub, module, title, subtitle, tabs, minimalS
       <div className="card">
         {baseTab.views && (
           <div className="seg" style={{ margin: '0 0 10px' }}>
-            {baseTab.views.map((v) => <button key={v.key} type="button" className={(views[baseTab.key] || baseTab.views[0].key) === v.key ? 'on' : ''} onClick={() => { setViews((x) => ({ ...x, [baseTab.key]: v.key })); reset(); }}>{v.label}</button>)}
+            {baseTab.views.map((v) => <button key={v.key} type="button" className={(views[baseTab.key] || baseTab.views[0].key) === v.key ? 'on' : ''} onClick={() => { setViews((x) => ({ ...x, [baseTab.key]: v.key })); reset(); }}>{v.label}{v.key === baseTab.views[0].key && <> <span className="seg-count">{all.filter((a) => match(withView(baseTab, v.key), a)).length}</span></>}</button>)}
           </div>
         )}
         {bar}

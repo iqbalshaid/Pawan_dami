@@ -9,7 +9,7 @@ export default function Tabs({ tabs, value, onChange }) {
     <div className="tabs">
       {tabs.map((t) => (
         <button key={t.key} className={t.key === value ? 'on' : ''} onClick={() => onChange(t.key)}>
-          {t.label}<i>{t.count}</i>
+          {t.label}{t.count != null && <i>{t.count}</i>}
         </button>
       ))}
     </div>
