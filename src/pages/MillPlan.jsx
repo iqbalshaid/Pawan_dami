@@ -4,6 +4,7 @@ import { Empty, Field, Modal, PageHead, baseName } from '../components/ui.jsx';
 import { fmtDT } from '../components/format.js';
 import { useStore } from '../store.jsx';
 import { blankItem } from '../data.js';
+import { isSuperAdmin } from '../components/auth.js';
 
 const MILL_SEED = Array.from({ length: 5 }, (_, n) => ({ id: `mill-${n + 1}`, name: `Mill ${n + 1}` }));
 const BREAKDOWN_TYPES = ['Mechanical', 'Electrical', 'Material', 'Power', 'Quality', 'Other'];
@@ -36,7 +37,8 @@ const normalize = (raw) => {
   const byId = new Map((saved.mills || []).map((m) => [m.id, m]));
   return {
     ...saved,
-    mills: MILL_SEED.map((seed) => ({ ...blankMill(seed), ...(byId.get(seed.id) || {}) })),
+    // the saved list is the source of truth (a Super Admin can add / remove mills); the 5 default mills are used until one is saved
+    mills: (saved.mills?.length ? saved.mills : MILL_SEED).map((seed) => ({ ...blankMill(seed), ...(byId.get(seed.id) || {}) })),
     closedRuns: Array.isArray(saved.closedRuns) ? saved.closedRuns : [],
   };
 };
@@ -267,6 +269,17 @@ export default function MillPlanPage({ section = 'millPlan' }) {
   const [adjustmentId, setAdjustmentId] = useState(null);
   const [selectedRun, setSelectedRun] = useState(null);
   const [filter, setFilter] = useState({ mode: 'daily', date: ymd(now()), from: ymd(now()), to: ymd(now()) });
+  const superAdmin = isSuperAdmin(user);
+  const addMill = () => {
+    const nums = production.mills.map((m) => Number(String(m.name).match(/\d+/)?.[0]) || 0);
+    const no = Math.max(0, ...nums) + 1;
+    saveProduction({ ...production, mills: [...production.mills, blankMill({ id: `mill-${Date.now()}`, name: `Mill ${no}` })] });
+  };
+  const removeMill = (mill) => {
+    if (mill.status !== 'available') return;
+    if (!window.confirm(`Remove ${mill.name}? Its closed production runs stay in the history.`)) return;
+    saveProduction({ ...production, mills: production.mills.filter((x) => x.id !== mill.id) });
+  };
   const updateMill = (mill) => saveProduction({ ...production, mills: production.mills.map((x) => (x.id === mill.id ? mill : x)) });
   const plan = (mill, { finishedGoodId, finishedGoodQty }) => { updateMill({ ...mill, status: 'planned', plan: mill.plan || [], finishedGoodId, finishedGoodQty, plannedAt: mill.plannedAt || now(), plannedBy: mill.plannedBy || user.name }); setPlanningId(null); };
   const start = (mill, { startedAt, lines }) => { updateMill({ ...mill, status: 'working', plan: lines, startedAt, startedBy: user.name }); setStartingId(null); };
@@ -298,7 +311,8 @@ export default function MillPlanPage({ section = 'millPlan' }) {
     <div className={`mill-workspace mill-workspace-${section}`}>
     {section === 'millPlan' && <>
       {!finishedItems.length && <div className="alert warn">No Sales items are available. Add a finished good in Master → Products before making a mill plan.</div>}
-      <div className="mill-grid">{availableMills.length ? availableMills.map((mill) => <MillCard key={mill.id} mill={mill} onClick={() => setPlanningId(mill.id)} />) : <Empty text="All mills are already planned, working or awaiting adjustment." />}</div>
+      {superAdmin && <div className="row-actions" style={{ marginBottom: 10 }}><button type="button" className="btn primary" onClick={addMill}>+ Add Mill</button></div>}
+      <div className="mill-grid">{availableMills.length ? availableMills.map((mill) => <div key={mill.id}><MillCard mill={mill} onClick={() => setPlanningId(mill.id)} />{superAdmin && <button type="button" className="btn sm danger" style={{ marginTop: 6 }} onClick={() => removeMill(mill)}>Remove {mill.name}</button>}</div>) : <Empty text="All mills are already planned, working or awaiting adjustment." />}</div>
     </>}
     {section === 'planned' && <div className="mill-grid working">{plannedMills.length ? plannedMills.map((mill) => <MillCard key={mill.id} mill={mill} onClick={() => setStartingId(mill.id)} />) : <Empty text="No mill planning is pending to start." />}</div>}
     {section === 'working' && <div className="mill-grid working">{workingMills.length ? workingMills.map((mill) => <MillCard key={mill.id} mill={mill} onClick={() => setWorkingId(mill.id)} />) : <Empty text="No mill is working right now." />}</div>}

@@ -111,9 +111,8 @@ const Row = ({ k, v }) => (
   <div className="kv"><span>{k}</span><b>{v || '—'}</b></div>
 );
 
-// J/L pipes cost this much more per MT than Regular: the rate typed on the order is the Regular rate
-const JL_EXTRA = 500;
-const finalRate = (i) => (Number(i.rate) || 0) + (i.grade === 'J/L' ? JL_EXTRA : 0);
+// The J/L extra charge is no longer added on the order – it is applied in Invoice & Document Verification (by pipe feet)
+const finalRate = (i) => Number(i.rate) || 0;
 const emptyLine = { desc: '', size: '', grade: '', qty: '', rate: '' };
 // Sales / Purchase order lines start as Regular + MT (the user can change both from the dropdowns)
 const orderLine = { ...emptyLine, grade: 'Regular', uom: 'MT' };
@@ -199,7 +198,7 @@ function ItemTable({ items, cols, onChange, use, hideAdd, nameOnly, onlyProduct,
                   </Select>
                 </td>
               )}
-              {typeCol && <td><b>{Number(it.rate) > 0 ? finalRate(it).toLocaleString('en-IN') : '—'}</b>{it.grade === 'J/L' && Number(it.rate) > 0 && <div className="muted">{Number(it.rate).toLocaleString('en-IN')} + {JL_EXTRA}</div>}</td>}
+              {typeCol && <td><b>{Number(it.rate) > 0 ? finalRate(it).toLocaleString('en-IN') : '—'}</b></td>}
               {use === 'sales' && !nameOnly && <td><b>{it.grade || '—'}</b></td>}
               <td>
                 {(() => {
@@ -856,7 +855,7 @@ function SalesOrderForm({ onClose, order }) {
         use="sales" hideAdd nameOnly typeCol onlyProduct="mspipe"
         items={f.items}
         onChange={(v) => set('items', v)}
-        cols={[['qty', 'Qty *', 'number'], ['rate', 'Rate (₹/MT) – Regular *', 'number']]}
+        cols={[['qty', 'Qty *', 'number'], ['rate', 'Rate (₹/MT) *', 'number']]}
       />
 
       {addingCust && <VendorModal type="Sales" vendor={null} onSaved={(d) => pickCustomer(d.name)} onClose={() => setAddingCust(false)} />}

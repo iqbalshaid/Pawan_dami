@@ -15,7 +15,7 @@ import { fmtDate, fmtWeekDT } from '../components/format.js';
 import Select from '../components/Select.jsx';
 import { SeeMoreCell } from '../components/DataTable.jsx';
 
-const emptyItem = { desc: '', size: '', grade: '', reqQty: '', planQty: '' };
+const emptyItem = { desc: '', size: '', grade: '', feet: '', reqQty: '', planQty: '' };
 // Purpose is fixed by the subsystem: a Sales truck only comes for Loading, a Purchase truck only for Unloading.
 const purposeOf = (sub) => (sub === 'purchase' ? 'unloading' : 'loading');
 // Sales advices are Ex-Works only; Purchase can be EX or FOR (default FOR – supplier delivers).
@@ -186,7 +186,8 @@ const fromOrder = (sub, o, f) => {
 };
 
 // Advice can be corrected until Loading / Unloading is recorded – after that the actual items are fixed.
-export const canEditAdvice = (a) => ['CREATED', 'GATED_IN', 'TARE_DONE'].includes(a.stage) && !a.loading?.end;
+// An advice stays editable until its estimate / invoice is made (Invoice & Document Verification)
+export const canEditAdvice = (a) => !a.estimate && !a.billing;
 const str = (v) => (v == null ? '' : String(v));
 const fromAdvice = (sub, a) => {
   const b = blank(sub);
@@ -410,7 +411,7 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
       ...f, manual: advice ? advice.manual : manual, rate: Number(f.rate) || 0, reqQty: Number(f.reqQty) || 0,
       // freight amount applies only when the freight cost is on our side
       freight: weBear ? Number(f.freight) || 0 : 0,
-      items: f.items.map((i) => ({ ...i, reqQty: Number(i.reqQty) || 0, planQty: Number(i.planQty) || 0, ...(i.rate !== undefined ? { rate: Number(i.rate) || 0 } : {}) })),
+      items: f.items.map((i) => ({ ...i, feet: buy ? undefined : (Number(i.feet) || 0), reqQty: Number(i.reqQty) || 0, planQty: Number(i.planQty) || 0, ...(i.rate !== undefined ? { rate: Number(i.rate) || 0 } : {}) })),
     };
     if (multiMode) {
       // every line carries its order and that order's rate; the advice's own order ref / rate are those of the first line
@@ -569,7 +570,7 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
       )}
       <h4>4. Item-wise {act} Details</h4>
       <table className="tbl mini">
-        <thead><tr>{multiMode && <th>Order *</th>}<th>Product *</th>{!buy && <th>Type *</th>}{!buy && !multiMode && <th>Qty</th>}<th>Planned *</th>{buy && <th>Thickness</th>}<th /></tr></thead>
+        <thead><tr>{multiMode && <th>Order *</th>}<th>Product *</th>{!buy && <th>Type *</th>}{!buy && <th>Pipe Feet</th>}{!buy && !multiMode && <th>Qty</th>}<th>Planned *</th>{buy && <th>Thickness</th>}<th /></tr></thead>
         <tbody>
           {f.items.map((it, i) => (
             <tr key={i}>
@@ -603,6 +604,7 @@ export function CreateModal({ sub, onClose, advice, source, manual = false, fini
                       <option value="J/L">J/L</option>
                     </Select>
                   </td>
+                  <td><input type="number" min="0" step="0.01" value={it.feet ?? ''} onChange={(e) => setItem(i, 'feet', e.target.value)} placeholder="Feet" style={{ width: 80 }} /></td>
                   {!multiMode && <td><b>{orderedOf(it) || '—'}</b></td>}
                 </>
               )}

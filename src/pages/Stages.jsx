@@ -946,7 +946,7 @@ function LoadForm({ a, sub, done, edit }) {
       <h4>Items {verb}</h4>
       <p className="muted">Enter the quantity actually {verb} for each advice item (0 if it was not {verb}). Choose the Size from the list. If a different item was {verb}, use "+ Add item" for it.</p>
       <table className="tbl mini">
-        <thead><tr><th>Item</th><th>Size</th>{a.type !== 'purchase' && <th>Type</th>}<th>Advice</th><th>{act === 'Loading' ? 'Loaded' : 'Unloaded'} *</th><th /></tr></thead>
+        <thead><tr><th>Item</th><th>Size</th>{a.type !== 'purchase' && <th>Type</th>}{a.type !== 'purchase' && <th>Feet</th>}<th>Advice</th><th>{act === 'Loading' ? 'Loaded' : 'Unloaded'} *</th><th /></tr></thead>
         <tbody>
           {items.map((i, x) => {
             const diff = i.extra || swapped(i) || Number(i.loadQty) !== Number(i.planQty);
@@ -968,6 +968,7 @@ function LoadForm({ a, sub, done, edit }) {
                 </td>
                 <td>{master.length > 0 ? <Pick x={x} k="size" opts={sizesOf(i)} ph="— Size —" /> : <input value={i.size} onChange={(e) => setItem(x, 'size', e.target.value)} />}</td>
                 {a.type !== 'purchase' && <td>{i.grade || 'Regular'}</td>}
+                {a.type !== 'purchase' && <td>{Number(i.feet) > 0 ? `${i.feet} ft` : '—'}</td>}
                 <td>{i.extra ? <span className="badge amber">Extra</span> : <>{q3(i.planQty)} {unitOf(state.items, i.orig || i)}{swapped(i) && <span className="badge amber" style={{ marginLeft: 6 }}>Changed</span>}</>}</td>
                 <td className={diff ? 'tone-amber' : ''}>
                   <input type="number" step="0.01" min="0" value={i.loadQty} onChange={(e) => setItem(x, 'loadQty', e.target.value)} style={{ width: 90 }} /> <b>{unitOf(state.items, i)}</b>
@@ -976,7 +977,7 @@ function LoadForm({ a, sub, done, edit }) {
               </tr>
             );
           })}
-          <tr><td colSpan={a.type !== 'purchase' ? 4 : 3}><b>Total</b></td><td>{plannedTotal(a)} {totalUnit}</td><td><b>{Math.round(total * 1000) / 1000} {totalUnit}</b></td><td /></tr>
+          <tr><td colSpan={a.type !== 'purchase' ? 5 : 3}><b>Total</b></td><td>{plannedTotal(a)} {totalUnit}</td><td><b>{Math.round(total * 1000) / 1000} {totalUnit}</b></td><td /></tr>
         </tbody>
       </table>
       <button className="btn sm" onClick={() => setItems((s) => [...s, { desc: '', size: '', grade: '', reqQty: 0, planQty: 0, loadQty: '', extra: true }])}>
@@ -1107,12 +1108,12 @@ function AdviceVsActual({ a }) {
         <div className="sbs-col">
           <div className="sbs-head">Advice (planned){a.no ? <span className="muted"> · {a.no}</span> : null}</div>
           <table className="tbl mini">
-            <thead><tr><th>Item</th><th>Size</th>{a.type !== 'purchase' && <th>Type</th>}<th>Unit</th><th>Qty</th></tr></thead>
+            <thead><tr><th>Item</th><th>Size</th>{a.type !== 'purchase' && <th>Type</th>}{a.type !== 'purchase' && <th>Feet</th>}<th>Unit</th><th>Qty</th></tr></thead>
             <tbody>
               {planned.map((i, x) => (
-                <tr key={x}><td>{baseName(i.desc)}</td><td>{i.size}</td>{a.type !== 'purchase' && <td>{i.grade || 'Regular'}</td>}<td>{unit(i)}</td><td>{q3(i.planQty)}</td></tr>
+                <tr key={x}><td>{baseName(i.desc)}</td><td>{i.size}</td>{a.type !== 'purchase' && <td>{i.grade || 'Regular'}</td>}{a.type !== 'purchase' && <td>{Number(i.feet) > 0 ? i.feet : '—'}</td>}<td>{unit(i)}</td><td>{q3(i.planQty)}</td></tr>
               ))}
-              <tr><td colSpan={a.type !== 'purchase' ? 4 : 3}><b>Total</b></td><td><b>{q3(r3(plannedTotal(a)))}</b></td></tr>
+              <tr><td colSpan={a.type !== 'purchase' ? 5 : 3}><b>Total</b></td><td><b>{q3(r3(plannedTotal(a)))}</b></td></tr>
             </tbody>
           </table>
         </div>
@@ -1120,14 +1121,14 @@ function AdviceVsActual({ a }) {
           <div className="sbs-head">{done} by supervisor{a.loading?.handledBy || a.loading?.endBy || a.loading?.by ? <span className="muted"> · {a.loading.handledBy || a.loading.endBy || a.loading.by}</span> : null}</div>
           {!a.loading?.end && <div className="alert">{act} not recorded yet.</div>}
           <table className="tbl mini">
-            <thead><tr><th>Item</th><th>Size</th>{a.type !== 'purchase' && <th>Type</th>}<th>Unit</th><th>Qty</th></tr></thead>
+            <thead><tr><th>Item</th><th>Size</th>{a.type !== 'purchase' && <th>Type</th>}{a.type !== 'purchase' && <th>Feet</th>}<th>Unit</th><th>Qty</th></tr></thead>
             <tbody>
               {actual.map((i, x) => {
                 const diff = i.extra || qtyOf(i) !== Number(i.planQty || 0);
                 return (
                   <tr key={x}>
                     <td>{baseName(i.desc)}{i.extra && <span className="badge amber" style={{ marginLeft: 6 }}>Extra</span>}</td>
-                    <td>{i.size}</td>{a.type !== 'purchase' && <td>{i.grade || 'Regular'}</td>}<td>{unit(i)}</td>
+                    <td>{i.size}</td>{a.type !== 'purchase' && <td>{i.grade || 'Regular'}</td>}{a.type !== 'purchase' && <td>{Number(i.feet) > 0 ? i.feet : '—'}</td>}<td>{unit(i)}</td>
                     <td className={diff ? 'tone-amber' : ''}>
                       <b>{q3(qtyOf(i))}</b>
                       {diff && !i.extra && <span className="muted"> ({qtyOf(i) - Number(i.planQty || 0) > 0 ? '+' : ''}{q3(r3(qtyOf(i) - Number(i.planQty || 0)))})</span>}
@@ -1135,7 +1136,7 @@ function AdviceVsActual({ a }) {
                   </tr>
                 );
               })}
-              <tr><td colSpan={a.type !== 'purchase' ? 4 : 3}><b>Total</b></td><td className={mismatch ? 'tone-amber' : ''}><b>{q3(loadedTotal(a))}</b></td></tr>
+              <tr><td colSpan={a.type !== 'purchase' ? 5 : 3}><b>Total</b></td><td className={mismatch ? 'tone-amber' : ''}><b>{q3(loadedTotal(a))}</b></td></tr>
             </tbody>
           </table>
         </div>
@@ -1180,6 +1181,7 @@ function InvoiceQuantityAdjustmentForm({ a, sub, done, edit }) {
         desc: saved?.desc ?? item.desc,
         size: saved?.size ?? item.size,
         grade: saved?.grade || item.grade || 'Regular',
+        feet: saved?.feet ?? item.feet ?? '',
         uom: saved?.uom ?? item.uom,
         orderRef: saved?.orderRef || item.orderRef || a.orderRef,
         qty: String(saved?.qty ?? item.loadQty ?? item.planQty ?? ''),
@@ -1205,32 +1207,48 @@ function InvoiceQuantityAdjustmentForm({ a, sub, done, edit }) {
   const adjustmentQty = Math.round((finalQty - loadingQty) * 1000) / 1000;
   const valid = lines.length > 0 && lines.every((line) => line.qty !== '' && Number.isFinite(Number(line.qty)) && Number(line.qty) >= 0) && finalQty > 0;
   const purchase = a.type === 'purchase';
+  // Sales: the invoice quantity may differ from the net weighment by 200 kg at most
+  const netKg = netOf(a);
+  const diffKg = netKg != null ? Math.round(Math.abs(finalQty * 1000 - netKg)) : 0;
+  const overLimit = !purchase && netKg != null && diffKg > 200;
+  const [showOver, setShowOver] = useState(false);
 
   return (
     <>
+      {showOver && (
+        <Modal title="Cannot submit" onClose={() => setShowOver(false)} footer={<button className="btn primary" onClick={() => setShowOver(false)}>OK</button>}>
+          <p>This cannot be submitted. The invoice quantity (<b>{kg(finalQty * 1000)}</b>) differs from the net weighment (<b>{kg(netKg)}</b>) by <b>{kg(diffKg)}</b> – more than the 200 kg allowed. Correct the quantity.</p>
+        </Modal>
+      )}
       <div className="alert info">Set the commercial invoice quantity here. The saved final quantity will automatically be used in {purchase ? 'Material Receipt (GRN) and Accounts' : 'Invoice & Document Verification'}.</div>
+      <div className="alert info">
+        First weighment: <b>{wtLabel(a.tare)}</b> · Final weighment: <b>{wtLabel(a.final)}</b> · Net weighment: <b>{netText(a)}</b>
+      </div>
       <AdviceVsActual a={a} />
       {whoField}
       <h4>{purchase ? 'Supplier Invoice Quantity' : 'Loaded Quantity for Invoice'}</h4>
       <p className="muted">Edit the Qty of each material exactly like Loading / Unloading. This changes only the invoice quantity, not the saved physical {purchase ? 'unloading' : 'loading'} record.</p>
       <table className="tbl mini">
-        <thead><tr><th>Item</th><th>Size</th>{!purchase && <th>Type</th>}<th>Loaded Qty *</th><th>Unit</th><th aria-label="Remove item" /></tr></thead>
+        <thead><tr><th>Item</th><th>Size</th>{!purchase && <th>Type</th>}{!purchase && <th>Feet</th>}<th>Loaded Qty *</th><th>Unit</th><th aria-label="Remove item" /></tr></thead>
         <tbody>
           {lines.map((line) => (
             <tr key={line.index}>
               <td>{baseName(line.desc)}</td>
               <td>{line.size || '—'}</td>
               {!purchase && <td><Select value={line.grade || 'Regular'} onChange={(e) => setGrade(line.index, e.target.value)} style={{ minWidth: 110 }}>{typeOptions(line).map((type) => <option key={type} value={type}>{type}</option>)}</Select></td>}
+              {!purchase && <td>{Number(line.feet) > 0 ? `${line.feet} ft` : '—'}</td>}
               <td><input type="number" min="0" step="0.001" value={line.qty} onChange={(e) => setQty(line.index, e.target.value)} style={{ width: 110 }} /></td>
               <td>{unitOf(state.items, line) || 'MT'}</td>
               <td>{lines.length > 1 && <button type="button" className="icon-btn" title="Remove item from invoice" aria-label={`Remove ${baseName(line.desc) || 'item'} from invoice`} onClick={() => removeLine(line.index)}>✕</button>}</td>
             </tr>
           ))}
-          <tr><td colSpan={purchase ? 2 : 3}><b>Total</b></td><td><b>{finalQty}</b></td><td>MT</td><td /></tr>
+          <tr><td colSpan={purchase ? 2 : 4}><b>Total</b></td><td><b>{finalQty}</b></td><td>MT</td><td /></tr>
         </tbody>
       </table>
       {!valid && <div className="alert warn">Final invoice quantity must be greater than zero.</div>}
+      {overLimit && <div className="alert warn">Invoice quantity differs from the net weighment by {kg(diffKg)} – only up to 200 kg is allowed.</div>}
       <button className="btn primary" disabled={!valid} onClick={() => {
+        if (overLimit) { setShowOver(true); return; }
         const time = nowISO();
         updateAdvice(a.id, {
           ...(edit ? {} : { stage: 'FINAL_DONE' }),
@@ -1309,6 +1327,9 @@ function InvoiceQuantityAdjustmentHistory({ a }) {
   if (!a.invoiceAdjustment) return <div className="alert">Invoice quantity adjustment is not complete yet.</div>;
   return (
     <>
+      <div className="alert info">
+        First weighment: <b>{wtLabel(a.tare)}</b> · Final weighment: <b>{wtLabel(a.final)}</b> · Net weighment: <b>{netText(a)}</b>
+      </div>
       <AdviceVsActual a={a} />
       <ActualVsInvoice a={a} />
     </>
@@ -1353,6 +1374,8 @@ const originalBasicRate = (a, line, state) => {
     || order?.items?.find((item) => Number(item.baseRate ?? item.rate) > 0);
   return Number(match?.baseRate ?? match?.rate ?? order?.po?.rate ?? 0) || 0;
 };
+// J/L pipes: extra charge per MT by pipe length – below 15 ft ₹1000, 15 ft and above ₹500. Regular pipes have none.
+const jlExtraFor = (grade, feet) => (grade === 'J/L' && Number(feet) > 0 ? (Number(feet) < 15 ? 1000 : 500) : 0);
 // Sales: lower basic rate = Debit Note, higher = Credit Note.
 // Purchase: lower basic rate = Credit Note, higher = Debit Note.
 const documentRouteFor = (a, lines, state) => {
@@ -1420,6 +1443,8 @@ function BillingForm({ a, sub, done, edit, mode = 'invoice' }) {
       const totalQty = adjusted.reduce((sum, x) => sum + (Number(x.qty ?? x.loadQty ?? x.planQty) || 0), 0) || 1;
       return {
         index, orderRef: line.orderRef || item.orderRef || a.orderRef || '', desc: line.desc || item.desc || '', size: line.size || item.size || '', grade: line.grade || item.grade || '',
+        feet: String(line.feet ?? item.feet ?? saved?.feet ?? ''),
+        jl: String(saved?.jl ?? jlExtraFor(line.grade || item.grade, line.feet ?? item.feet) ?? ''),
         pcs: String(saved?.pcs ?? line.pcs ?? item.pcs ?? ''),
         qty: String(qty), rate: String(saved?.rate ?? item.rate ?? a.rate ?? ''),
         orderRate: Number(saved?.orderRate) || originalBasicRate(a, { ...item, ...line, orderRef: line.orderRef || item.orderRef || a.orderRef || '' }, state),
@@ -1463,8 +1488,9 @@ function BillingForm({ a, sub, done, edit, mode = 'invoice' }) {
     const rate = Number(line.rate) || 0;
     const diff = Number(line.diff) || 0;
     const loading = Number(line.loading) || 0;
-    const finalRate = rate + diff + loading;
-    return { ...line, qty, rate, diff, loading, finalRate, amount: qty * finalRate };
+    const jl = Number(line.jl) || 0;
+    const finalRate = rate + diff + loading + jl;
+    return { ...line, qty, rate, diff, loading, jl, finalRate, amount: qty * finalRate };
   });
   const documentRoute = documentRouteFor(a, calculatedLines, state);
   const linesQty = calculatedLines.reduce((sum, line) => sum + line.qty, 0);
@@ -1477,6 +1503,7 @@ function BillingForm({ a, sub, done, edit, mode = 'invoice' }) {
   const basic = calculatedLines.reduce((sum, line) => sum + line.amount, 0);
   const gauge = calculatedLines.reduce((sum, line) => sum + line.qty * line.diff, 0);
   const extra = calculatedLines.reduce((sum, line) => sum + line.qty * line.loading, 0);
+  const jlTotal = calculatedLines.reduce((sum, line) => sum + line.qty * line.jl, 0);
   const averageRate = linesQty ? basic / linesQty : 0;
   const qtyRateOk = calculatedLines.length > 0 && calculatedLines.every((line) => line.qty > 0 && line.rate > 0);
   const freightAmt = exWorks ? 0 : n('freight');
@@ -1518,7 +1545,7 @@ function BillingForm({ a, sub, done, edit, mode = 'invoice' }) {
       <p className="muted" style={{ margin: '0 0 6px' }}>Size, rates and charges can be corrected here for the commercial document. Item quantity is taken from Invoice Quantity Adjustment.</p>
       <div className="tbl-scroll">
       <table className="tbl mini invoice-price">
-        <thead><tr><th>S. No.</th><th>Item</th><th>Size Description</th>{a.type !== 'purchase' && <th>Type</th>}<th>Pcs</th><th>Qty (MT) *</th><th>Basic Rate (₹/MT) *</th><th>Difference (₹/MT)</th><th>Loading (₹/MT)</th><th>Final Rate (₹/MT)</th><th>Amount (₹)</th></tr></thead>
+        <thead><tr><th>S. No.</th><th>Item</th><th>Size Description</th>{a.type !== 'purchase' && <th>Type</th>}<th>Pcs</th><th>Qty (MT) *</th><th>Basic Rate (₹/MT) *</th><th>Difference (₹/MT)</th><th>Loading (₹/MT)</th>{a.type !== 'purchase' && <th>Feet</th>}{a.type !== 'purchase' && <th>J/L Extra (₹/MT)</th>}<th>Final Rate (₹/MT)</th><th>Amount (₹)</th></tr></thead>
         <tbody>
           {priceLines.map((line, index) => {
             const calc = calculatedLines[index];
@@ -1532,11 +1559,13 @@ function BillingForm({ a, sub, done, edit, mode = 'invoice' }) {
               <td><input type="number" min="0" step="0.01" value={line.rate} onChange={(e) => setPriceLine(index, 'rate', e.target.value)} /></td>
               <td><input type="number" step="0.01" value={line.diff} onChange={(e) => setPriceLine(index, 'diff', e.target.value)} placeholder="0" /></td>
               <td><input type="number" step="0.01" value={line.loading} onChange={(e) => setPriceLine(index, 'loading', e.target.value)} placeholder="0" /></td>
+              {a.type !== 'purchase' && <td>{Number(line.feet) > 0 ? `${line.feet} ft` : '—'}</td>}
+              {a.type !== 'purchase' && <td><input type="number" step="0.01" value={line.jl} onChange={(e) => setPriceLine(index, 'jl', e.target.value)} placeholder="0" disabled={line.grade !== 'J/L'} title={line.grade === 'J/L' ? 'J/L: below 15 ft ₹1000, 15 ft and above ₹500' : 'Only for J/L type'} /></td>}
               <td><b>{inr(calc.finalRate)}</b></td>
               <td><b>{inr(calc.amount)}</b></td>
             </tr>;
           })}
-          <tr className="sum"><td colSpan={a.type !== 'purchase' ? 5 : 4}><b>Total</b></td><td><b>{Math.round(linesQty * 1000) / 1000}</b></td><td /><td><b>{inr(gauge)}</b></td><td><b>{inr(extra)}</b></td><td><b>{inr(averageRate)}</b></td><td><b>{inr(basic)}</b></td></tr>
+          <tr className="sum"><td colSpan={a.type !== 'purchase' ? 5 : 4}><b>Total</b></td><td><b>{Math.round(linesQty * 1000) / 1000}</b></td><td /><td><b>{inr(gauge)}</b></td><td><b>{inr(extra)}</b></td>{a.type !== 'purchase' && <td />}{a.type !== 'purchase' && <td><b>{inr(jlTotal)}</b></td>}<td><b>{inr(averageRate)}</b></td><td><b>{inr(basic)}</b></td></tr>
         </tbody>
       </table>
       </div>
@@ -1552,6 +1581,7 @@ function BillingForm({ a, sub, done, edit, mode = 'invoice' }) {
           <tr><td>Material value (item-wise final rates)</td><td>{inr(basic)}</td></tr>
           <tr><td>Difference included in final rates</td><td>{inr(gauge)}</td></tr>
           <tr><td>Loading included in final rates</td><td>{inr(extra)}</td></tr>
+          {jlTotal > 0 && <tr><td>J/L extra charge included in final rates</td><td>{inr(jlTotal)}</td></tr>}
           <tr><td>Freight {exWorks && <span className="muted">(Ex-Works – not added)</span>}</td><td>{inr(freightAmt)}</td></tr>
           <tr><td>Insurance</td><td>{inr(n('other'))}</td></tr>
           <tr className="sum"><td>Taxable value</td><td>{inr(taxable)}</td></tr>
@@ -1614,11 +1644,11 @@ function BillingForm({ a, sub, done, edit, mode = 'invoice' }) {
         const time = nowISO();
         const savedLines = calculatedLines.map((line) => ({
           index: line.index, orderRef: line.orderRef, desc: line.desc, size: line.size, grade: line.grade, pcs: Number(line.pcs) || 0,
-          qty: line.qty, rate: line.rate, orderRate: originalBasicRate(a, line, state), diff: line.diff, diffType: line.diffType || '', loading: line.loading, finalRate: line.finalRate, basic: line.amount,
+          qty: line.qty, rate: line.rate, orderRate: originalBasicRate(a, line, state), diff: line.diff, diffType: line.diffType || '', loading: line.loading, feet: Number(line.feet) || 0, jl: line.jl, finalRate: line.finalRate, basic: line.amount,
         }));
         const calculation = {
           qty: Math.round(linesQty * 1000) / 1000, rate: Math.round(averageRate * 100) / 100, basic, gauge, lines: savedLines,
-          extra, freight: freightAmt, terms: termsOf(a), other: n('other'), itemDisplay: 'name',
+          extra, jlExtra: jlTotal, freight: freightAmt, terms: termsOf(a), other: n('other'), itemDisplay: 'name',
           taxable, gstPct: n('gstPct'), tdsPct: n('tdsPct'), advance: advTotal, advanceLines, gstAmt, total, documentType: documentRoute.documentType, rateVariance: documentRoute.variance,
           time: (estimateMode ? savedEstimate : savedInvoice)?.time || time,
           by: (estimateMode ? savedEstimate : savedInvoice)?.by || who,
@@ -1657,12 +1687,13 @@ function BillingHistory({ a }) {
         ...(b.lines?.length ? b.lines.map((l, index) => [
           `${l.desc || l.orderRef || `Item ${index + 1}`} ${l.size || ''}`.trim(),
           l.finalRate != null
-            ? `${l.pcs ? `${l.pcs} Pcs · ` : ''}${q3(l.qty)} MT × (${inr(l.rate)} + ${inr(l.diff)}${l.diffType ? ` [${l.diffType}]` : ''} + ${inr(l.loading)}) = ${inr(l.finalRate)} / MT · ${inr(l.basic)}`
+            ? `${l.pcs ? `${l.pcs} Pcs · ` : ''}${q3(l.qty)} MT × (${inr(l.rate)} + ${inr(l.diff)}${l.diffType ? ` [${l.diffType}]` : ''} + ${inr(l.loading)}${Number(l.jl) > 0 ? ` + ${inr(l.jl)} J/L` : ''}) = ${inr(l.finalRate)} / MT · ${inr(l.basic)}`
             : `${q3(l.qty)} × ${inr(l.rate)} = ${inr(l.basic)}`,
         ]) : [['Qty × Rate', `${q3(b.qty)} × ${inr(b.rate)}`]]),
         ['Material Value', inr(b.basic)],
         Number(b.gauge) !== 0 && ['Difference included in final rates', inr(b.gauge)],
         Number(b.extra) !== 0 && ['Loading included in final rates', inr(b.extra)],
+        Number(b.jlExtra) > 0 && ['J/L extra charge included in final rates', inr(b.jlExtra)],
         ['Taxable Value', inr(b.taxable)],
         [`GST (${b.gstPct}%)`, inr(b.gstAmt)],
         ['Invoice Total', <b>{inr(b.total)}</b>],

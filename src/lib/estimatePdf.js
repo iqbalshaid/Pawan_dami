@@ -79,7 +79,7 @@ export async function downloadEstimate(a, state, paper = 'a4') {
   const rows = savedLines.map((line, index) => {
     const basicRate = Number(line.rate) || 0;
     const difference = Number(line.diff) || 0;
-    const loading = Number(line.loading) || 0;
+    const loading = (Number(line.loading) || 0) + (Number(line.jl) || 0); // loading column also carries the J/L extra charge
     const rowFinalRate = detailed ? Number(line.finalRate) || (basicRate + difference + loading) : basicRate;
     const amount = Number(line.basic) || (Number(line.qty) || 0) * rowFinalRate;
     return [
@@ -92,7 +92,7 @@ export async function downloadEstimate(a, state, paper = 'a4') {
     { content: `${qty(totalQty)} MT`, styles: { fontStyle: 'bold', halign: 'right' } },
     { content: basicRateSummary, styles: { fontStyle: 'bold', halign: 'right' } },
     { content: money(b.gauge), styles: { fontStyle: 'bold', halign: 'right' } },
-    { content: money(b.extra), styles: { fontStyle: 'bold', halign: 'right' } },
+    { content: money((Number(b.extra) || 0) + (Number(b.jlExtra) || 0)), styles: { fontStyle: 'bold', halign: 'right' } },
     { content: money(finalRate), styles: { fontStyle: 'bold', halign: 'right' } },
     { content: money(materialValue), styles: { fontStyle: 'bold', halign: 'right' } },
   ]);
