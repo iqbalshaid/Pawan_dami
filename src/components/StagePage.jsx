@@ -10,6 +10,7 @@ import Tabs from './Tabs.jsx';
 import { usePaged } from './Pager.jsx';
 import { useListFilter } from './ListFilter.jsx';
 import { SeeMoreCell } from './DataTable.jsx';
+import AdviceDetail from './AdviceDetail.jsx';
 
 /**
  * Generic queue page. tabs: [{ key, label, stages:[...], filter?, title, Form, readOnly?, cols? }]
@@ -145,7 +146,7 @@ export default function StagePage({ sub, module, title, subtitle, tabs, minimalS
       </div>
       </>}
 
-      {selected && (
+      {selected && <AdviceDetail advice={selected} enabled={sel.mode !== 'view'} onCancel={close}>{(selected) => (
         <Modal title={`${tab.title || tab.label} – ${selected.no}${sel.mode === 'view' ? ' (View)' : sel.mode === 'edit' ? ' (Edit)' : ''}`} wide onClose={close}>
           <div className="no-print" style={{ textAlign: 'right', marginBottom: 6 }}><PrintSlipButton a={selected} title={tab.title || tab.label} rate={money} weights={showWeights} /></div>
           <AdviceSummary a={selected} hideItems minimal={minimalSummary} noPay={['gatein', 'weighin', 'loading', 'weighout', 'gateout'].includes(module)} rate={money} orderBox={money} weights={showWeights} />
@@ -171,7 +172,7 @@ export default function StagePage({ sub, module, title, subtitle, tabs, minimalS
             )
           )}
         </Modal>
-      )}
+      )}</AdviceDetail>}
     </>
   );
 }

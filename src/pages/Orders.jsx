@@ -3,6 +3,7 @@ import Ico from '../components/Icon.jsx';
 import { useStore } from '../store.jsx';
 import { INDENT_STATUS, deptNameOf, isRejected, lineIsItem, isAdvance, linkedTo, orderProgress, orderStatus, payTermsText, poProgress, soApproved, termsText, unitOf } from '../data.js';
 import { q3, AdvanceTag, baseName, Badge, Empty, Field, Modal, OrderBox, PageHead, SpecialTag, Timeline } from '../components/ui.jsx';
+import MediaViewer from '../components/MediaViewer.jsx';
 import { useListFilter } from '../components/ListFilter.jsx';
 import Combo from '../components/Combo.jsx';
 import PartyCard from '../components/PartyCard.jsx';
@@ -751,7 +752,7 @@ function SalesOrderView({ o, onClose, approve, hidePay }) {
           </table>
         </>
       )}
-      {hidePay && p.advices.map((a) => <div key={a.id}><h4>{a.no} – stage by stage</h4><Timeline a={a} /></div>)}
+      {hidePay && p.advices.map((a) => <div key={a.id}><h4>{a.no} – stage by stage</h4><Timeline a={a} renderPhoto={(value, path) => <MediaViewer value={value} advice={a} path={path} title="Slip photo" thumbnail style={{ maxHeight: 70 }} />} /></div>)}
     </Modal>
   );
 }
@@ -947,7 +948,7 @@ function PoDetail({ o, verify, onClose, title }) {
           </tbody>
         </table>
       )}
-      {advices.map((a) => <div key={a.id}><h4>{a.no} – stage by stage</h4><Timeline a={a} /></div>)}
+      {advices.map((a) => <div key={a.id}><h4>{a.no} – stage by stage</h4><Timeline a={a} renderPhoto={(value, path) => <MediaViewer value={value} advice={a} path={path} title="Slip photo" thumbnail style={{ maxHeight: 70 }} />} /></div>)}
       {verify && <RemarkField o={o} remark={remark} setRemark={setRemark} />}
     </Modal>
   );

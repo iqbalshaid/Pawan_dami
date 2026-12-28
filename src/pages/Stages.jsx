@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createWorker } from 'tesseract.js';
 import { aiReadBill, aiReadBilty, aiReadWeight } from '../lib/aiScan.js';
 import { downloadGatePass } from '../lib/gatePassPdf.js';
@@ -12,6 +12,9 @@ import Tabs from '../components/Tabs.jsx';
 import { useListFilter } from '../components/ListFilter.jsx';
 import { AdvanceTag, Badge, SpecialTag, Empty, Modal, PageHead, fileToDataUrl } from '../components/ui.jsx';
 import { q3, advanceOf, advanceLinesOf, baseName, Field, PhotoInput, materialText, materialNames, materialSizes, kg, loadedTotal, netOf, netText, orderRateText, plannedTotal, wtLabel } from '../components/ui.jsx';
+import AdviceDetail from '../components/AdviceDetail.jsx';
+import MediaViewer from '../components/MediaViewer.jsx';
+import { containsLazyMedia, matchesExceptLazyMedia } from '../lib/lazyMedia.js';
 import History from '../components/History.jsx';
 import { doneBy, fmtDT, fmtDate, inr, nowISO } from '../components/format.js';
 import { useStore } from '../store.jsx';
@@ -276,7 +279,7 @@ function GateInHistory({ a }) {
       {a.gateIn?.biltyPhoto && (
         <>
           <h4>Bilty / LR photo</h4>
-          <img src={a.gateIn.biltyPhoto} alt="Bilty / LR" style={{ maxWidth: 280, borderRadius: 6, border: '1px solid #e3e8ef' }} />
+          <MediaViewer value={a.gateIn.biltyPhoto} advice={a} path={['gateIn', 'biltyPhoto']} title="Bilty / LR" thumbnail style={{ maxWidth: 280, borderRadius: 6, border: '1px solid #e3e8ef' }} />
         </>
       )}
     </History>
@@ -286,7 +289,7 @@ function GateInHistory({ a }) {
 /* ═══════════ 1. Vehicle Arrival – the driver reaches the gate with the transport details ═══════════ */
 const blankArrival = { orderRef: '', party: '', transporter: '', vehicle: '', driver: '', mobile: '', biltyNo: '', biltyPhoto: '', billNo: '', billPhoto: '', billAmount: '' };
 
-function ArrivalForm({ sub, advice, onClose }) {
+function ArrivalForm({ sub, advice, onClose, orderAdvices, orderContextReady = true, orderContextError = '', retryOrderContext }) {
   const { state, createAdvice, updateAdvice, requestVendor, user } = useStore();
   const buy = sub === 'purchase';
   const blankBillItem = () => ({ desc: buy ? 'MS Strips' : '', size: '', qty: '', rate: '' });
@@ -319,7 +322,7 @@ function ArrivalForm({ sub, advice, onClose }) {
   ].filter(Boolean))].sort((x, y) => String(x).localeCompare(String(y), undefined, { numeric: true }));
   const pickTransporter = (name) => set('transporter', name);
   // the vehicle comes for an order: only orders not yet fully dispatched (Sales) / received (Purchase) are listed – the party is the order's party
-  const orders = openOrders(sub, state.orders || [], state.advices);
+  const orders = openOrders(sub, state.orders || [], orderAdvices || state.advices);
   // The open-order parties are first so choosing one can link its order. Keep
   // matching master vendors as suggestions too, but do not require a selection:
   // a truck can arrive before the vendor has been added to Master.
@@ -374,6 +377,7 @@ function ArrivalForm({ sub, advice, onClose }) {
     ] : []),
   ].filter(Boolean);
   const save = () => {
+    if (!orderContextReady) return;
     const advItems = buy
       ? goodItems.map((i) => ({ desc: i.desc.trim(), size: i.size.trim(), thickness: '', grade: '', reqQty: Number(i.qty), planQty: Number(i.qty), rate: Number(i.rate) || Number(info?.rate) || 0 }))
       : [{ desc: '', size: '', grade: '', reqQty: 0, planQty: 0 }];
@@ -407,7 +411,7 @@ function ArrivalForm({ sub, advice, onClose }) {
   };
   return (
     <Modal title={advice ? `Edit Vehicle Arrival – ${advice.transport?.vehicle || ''}` : `Record Vehicle Arrival – ${buy ? 'Purchase' : 'Sales'}`} wide onClose={onClose}
-      footer={<>{missing.length > 0 && <small className="muted" style={{ marginRight: 'auto' }}>Still needed: {missing.join(' · ')}</small>}<button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!ok} onClick={save}>{advice ? 'Save Changes' : 'Save Arrival'}</button></>}>
+      footer={<>{!orderContextReady ? <small className="muted" style={{ marginRight: 'auto' }}>{orderContextError || 'Refreshing order availability…'} {orderContextError && <button type="button" className="btn sm" onClick={retryOrderContext}>Retry</button>}</small> : missing.length > 0 && <small className="muted" style={{ marginRight: 'auto' }}>Still needed: {missing.join(' · ')}</small>}<button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!ok || !orderContextReady} onClick={save}>{advice ? 'Save Changes' : 'Save Arrival'}</button></>}>
       <h4>Order</h4>
       <div className="form-grid">
         <Field label={buy ? 'Vendor *' : 'Party *'} span={2} hint="Choose an open-order party, a Master vendor, or type a new name. A new name is sent to the owner for review when saved.">
@@ -485,14 +489,50 @@ function ArrivalForm({ sub, advice, onClose }) {
   );
 }
 
+// Order availability depends on all linked trucks, not only the visible tab.
+// Load the complete lightweight context only when the arrival form is opened.
+function ArrivalFormWithContext({ sub, advice, onClose }) {
+  const { state, fetchArrivalContext } = useStore();
+  const optimized = !!state.arrivalTabCounts;
+  const fetchRef = useRef(fetchArrivalContext);
+  fetchRef.current = fetchArrivalContext;
+  const [context, setContext] = useState(null);
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!optimized) return undefined;
+    let cancelled = false;
+    const snapshot = state.advices;
+    setError('');
+    fetchRef.current(sub).then((data) => { if (!cancelled) setContext({ data, snapshot }); })
+      .catch((err) => { if (!cancelled) setError(err.message || 'Could not load order context.'); });
+    return () => { cancelled = true; };
+  }, [sub, optimized, state.advices, attempt]);
+  if (optimized && !context) return (
+    <div className="alert" role="status">
+      {error || 'Loading order availability…'}
+      {error && <button type="button" className="btn sm" onClick={() => setAttempt((n) => n + 1)}>Retry</button>}
+      <button type="button" className="btn sm" onClick={onClose}>Close</button>
+    </div>
+  );
+  return <ArrivalForm sub={sub} advice={advice} onClose={onClose} orderAdvices={optimized ? context.data : undefined}
+    orderContextReady={!optimized || (!!context && context.snapshot === state.advices && !error)}
+    orderContextError={error} retryOrderContext={() => setAttempt((n) => n + 1)} />;
+}
+
 // Edit shows only while the Loading / Unloading Advice is not made; once the advice exists the arrival is locked.
 const canEditArrival = (a) => !!a.arrival && !a.adviceDone && !a.arrivalRejected && a.stage === 'CREATED';
 
 export function ArrivalPage({ sub }) {
-  const { state, can } = useStore();
+  const { state, can, loadPage } = useStore();
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState(null); // advice id being corrected
   const [tab, setTab] = useState('arrived'); // 'arrived' | 'history' | 'rejected' (arrival rejected on the Advice page – the vehicle does not come in)
+  const [tabLoading, setTabLoading] = useState(false);
+  const [tabError, setTabError] = useState('');
+  const tabRequest = useRef(0);
+  useEffect(() => () => { tabRequest.current += 1; }, []);
+  useEffect(() => { if (state.arrivalTab === tab) setTabError(''); }, [state.arrivalTab, tab]);
   const mine = state.advices.filter((a) => a.type === sub && a.arrival);
   const rejected = mine.filter((a) => a.arrivalRejected);
   // a truck whose advice is made leaves "Arrived" and waits in "History"
@@ -504,6 +544,24 @@ export function ArrivalPage({ sub }) {
     party: (a) => a.party, date: (a) => a.arrival?.time, partyLabel: sub === 'purchase' ? 'All Vendors' : 'All Parties', placeholder: 'Search truck / party / order / transporter / driver…',
   });
   const { shown, pager } = usePaged(rows);
+  const waitingForTab = !!state.arrivalTabCounts && state.arrivalTab !== tab;
+  const chooseTab = async (next, force = false) => {
+    if (next === tab && !force) return;
+    setTab(next);
+    reset();
+    if (!state.arrivalTabCounts) return; // older database: all records are already present
+    const request = ++tabRequest.current;
+    setTabLoading(true);
+    setTabError('');
+    try {
+      const ok = await loadPage('arrival', sub, true, next);
+      if (ok === false && request === tabRequest.current) setTabError('Could not load this tab. Please retry.');
+    } catch {
+      if (request === tabRequest.current) setTabError('Could not load this tab. Please retry.');
+    } finally {
+      if (request === tabRequest.current) setTabLoading(false);
+    }
+  };
   return (
     <>
       <PageHead
@@ -513,14 +571,16 @@ export function ArrivalPage({ sub }) {
           : 'The driver reaches the gate: the gate incharge enters the transport details. The Loading Advice is made next, from the Loading Advice page.'}
         right={can(sub, 'arrival', 'action') && <button className="btn primary" onClick={() => setAdding(true)}><Ico name="add" />Record Arrival</button>}
       />
-      <Tabs value={tab} onChange={(k) => { setTab(k); reset(); }} tabs={[
-        { key: 'arrived', label: 'Arrived', count: arrivedList.length },
+      <Tabs value={tab} onChange={chooseTab} tabs={[
+        { key: 'arrived', label: 'Arrived', count: state.arrivalTabCounts?.arrived ?? arrivedList.length },
         { key: 'history', label: 'History' },
-        { key: 'rejected', label: 'Rejected Arrival', count: rejected.length },
+        { key: 'rejected', label: 'Rejected Arrival', count: state.arrivalTabCounts?.rejected ?? rejected.length },
       ]} />
       <div className="card">
         {bar}
-        {rows.length === 0 ? <Empty text={tab === 'rejected' ? 'No arrival has been rejected.' : tab === 'history' ? 'No vehicle has an advice yet.' : 'No vehicle is waiting for an advice.'} /> : (
+        {tabError ? <div className="alert danger" role="alert">{tabError} <button type="button" className="btn sm" onClick={() => chooseTab(tab, true)}>Retry</button></div>
+          : (tabLoading || waitingForTab) ? <div className="page-loading" role="status" aria-label="Loading"><span /></div>
+          : rows.length === 0 ? <Empty text={tab === 'rejected' ? 'No arrival has been rejected.' : tab === 'history' ? 'No vehicle has an advice yet.' : 'No vehicle is waiting for an advice.'} /> : (
           <div className="tbl-scroll"><table className="tbl">
             <thead><tr>{tab === 'arrived' && <th>Action</th>}<th>Arrived</th><th>Truck</th><th>{sub === 'purchase' ? 'Vendor' : 'Party'}</th><th>Order</th><th>Transporter</th><th>Driver</th><th>Mobile</th>{sub === 'purchase' && <><th>Bilty / LR</th><th>Material</th><th>Size</th></>}{tab === 'rejected' ? <><th>Rejected</th><th>Reason</th></> : <><th>Advice</th><th>Status</th></>}</tr></thead>
             <tbody>
@@ -545,11 +605,13 @@ export function ArrivalPage({ sub }) {
             </tbody>
           </table></div>
         )}
-        {pager}
+        {!tabLoading && !waitingForTab && !tabError && pager}
       </div>
-      {adding && <ArrivalForm sub={sub} onClose={() => setAdding(false)} />}
+      {adding && <ArrivalFormWithContext sub={sub} onClose={() => setAdding(false)} />}
       {editing && state.advices.find((a) => a.id === editing && canEditArrival(a)) && (
-        <ArrivalForm sub={sub} advice={state.advices.find((a) => a.id === editing)} onClose={() => setEditing(null)} />
+        <AdviceDetail advice={state.advices.find((a) => a.id === editing)} onCancel={() => setEditing(null)}>
+          {(advice) => <ArrivalFormWithContext sub={sub} advice={advice} onClose={() => setEditing(null)} />}
+        </AdviceDetail>
       )}
     </>
   );
@@ -757,8 +819,8 @@ function WeightHistory({ a, mode }) {
         w.extra && [`Weighment remark (why ${w.extra.less ? 'less' : 'extra'})`, w.extra.remark],
       ]}
     >
-      {r?.photo && <img src={r.photo} alt={`${mode === 'first' ? 'First weighment' : 'Final weighment'} slip`} style={{ maxWidth: 260, marginTop: 10, borderRadius: 6, border: '1px solid #e3e8ef' }} />}
-      {mode === 'final' && a.tare?.photo && <div><h4>{weightName(a.type, 'first')} slip</h4><img src={a.tare.photo} alt="First weighment slip" style={{ maxWidth: 260, borderRadius: 6, border: '1px solid #e3e8ef' }} /></div>}
+      {r?.photo && <MediaViewer value={r.photo} advice={a} path={[mode === 'first' ? 'tare' : 'final', 'photo']} title={`${mode === 'first' ? 'First weighment' : 'Final weighment'} slip`} thumbnail style={{ maxWidth: 260, marginTop: 10, borderRadius: 6, border: '1px solid #e3e8ef' }} />}
+      {mode === 'final' && a.tare?.photo && <div><h4>{weightName(a.type, 'first')} slip</h4><MediaViewer value={a.tare.photo} advice={a} path={['tare', 'photo']} title="First weighment slip" thumbnail style={{ maxWidth: 260, borderRadius: 6, border: '1px solid #e3e8ef' }} /></div>}
       {mode === 'final' && <ReweighList a={a} />}
     </History>
   );
@@ -847,7 +909,7 @@ function ReweighList({ a }) {
           {a.reweighs.map((r, i) => (
             <tr key={i}>
               <td>{i + 1}</td><td>{doneBy(r.time, r.by)}</td>
-              <td>{kg(r.weight)}{r.photo && <> · <a href={r.photo} target="_blank" rel="noreferrer">Slip photo</a></>}</td>
+              <td>{kg(r.weight)}{r.photo && <> · <MediaViewer value={r.photo} advice={a} path={['reweighs', String(i), 'photo']} title="Re-weighment slip" label="Slip photo" /></>}</td>
               <td>{minText(r.lateMin || 0)}</td><td>{r.remark || '—'}</td>
             </tr>
           ))}
@@ -1020,26 +1082,11 @@ function LoadForm({ a, sub, done, edit }) {
 }
 
 /** A photo that opens big in a window when clicked (a browser does not open a saved photo from a plain link). */
-function PhotoButton({ src, title }) {
-  const [open, setOpen] = useState(false);
+function PhotoButton({ advice, title }) {
+  const src = advice.loading?.photo;
   if (!src) return null;
-  return (
-    <>
-      <button type="button" className="btn sm" onClick={() => setOpen(true)}><Ico name="view" />Photo</button>
-      {open && <Modal title={title} onClose={() => setOpen(false)}><img src={src} alt={title} style={{ maxWidth: '100%', borderRadius: 6 }} /></Modal>}
-    </>
-  );
+  return <MediaViewer value={src} advice={advice} path={['loading', 'photo']} title={title} label="Photo" />;
 }
-function PhotoThumb({ src, title }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <img src={src} alt={title} title="Click to see the full photo" onClick={() => setOpen(true)} style={{ maxWidth: 280, borderRadius: 6, border: '1px solid #e3e8ef', cursor: 'zoom-in' }} />
-      {open && <Modal title={title} onClose={() => setOpen(false)}><img src={src} alt={title} style={{ maxWidth: '100%', borderRadius: 6 }} /></Modal>}
-    </>
-  );
-}
-
 /** Read-only record once loading/unloading is saved – kept visible on every later stage. */
 function LoadingHistory({ a }) {
   const act = actOf(a);
@@ -1057,7 +1104,7 @@ function LoadingHistory({ a }) {
       {a.loading?.photo && (
         <div style={{ marginTop: 10 }}>
           <h4>{act} photo</h4>
-          <PhotoThumb src={a.loading.photo} title={`${act} photo`} />
+          <MediaViewer value={a.loading.photo} advice={a} path={['loading', 'photo']} title={`${act} photo`} thumbnail style={{ maxWidth: 280, borderRadius: 6, border: '1px solid #e3e8ef' }} />
         </div>
       )}
     </History>
@@ -1076,7 +1123,7 @@ export function LoadingPage({ sub }) {
           title: `${L.act} History`, Form: LoadingHistory, readOnly: true,
           Edit: LoadForm, editable: (a) => ['LOADED', 'ADJUSTMENT', 'FINAL_DONE'].includes(a.stage),
           cols: [{ label: 'Qty', value: (a) => `${plannedTotal(a)} → ${loadedTotal(a)}` }],
-          rowActions: (a) => <PhotoButton src={a.loading?.photo} title={`${actOf(a)} photo`} />,
+          rowActions: (a) => <PhotoButton advice={a} title={`${actOf(a)} photo`} />,
         },
       ]}
     />
@@ -2279,7 +2326,7 @@ function AccountsHistory({ a }) {
         c.estimate && ['Purchase estimate total', <b>{inr(c.estimate.total)}</b>],
         ['Document type', c.estimate?.documentType || a.estimate?.documentType || 'Final Bill'],
         a.invoiceAdjustment && ['Adjusted invoice quantity', `${q3(a.invoiceAdjustment.qty)} MT`],
-        c.billPhoto && ['Bill image', <a href={c.billPhoto} target="_blank" rel="noreferrer">View</a>],
+        c.billPhoto && ['Bill image', <MediaViewer value={c.billPhoto} advice={a} path={['accounts', 'billPhoto']} title="Supplier bill" label="View" />],
         ['Payment', c.status], ['Paid', inr(c.paid)], ['Balance', inr(c.balance)],
         (a.transportPayment || c.transportPayment) && ['Transport paid', `${inr((a.transportPayment || c.transportPayment).amount)} on ${fmtDate((a.transportPayment || c.transportPayment).date)} (${(a.transportPayment || c.transportPayment).mode})`],
         c.payDate && ['Payment date', fmtDate(c.payDate)], c.mode && ['Mode', c.mode], c.ref && ['Reference', c.ref],
@@ -2460,13 +2507,14 @@ function allocateParty(bills, money) {
 }
 
 function PartyPaymentTab({ sub, advices }) {
-  const { updateAdvice, user, can, state } = useStore();
+  const { updateAdvice, fetchAdviceDetail, user, can, state } = useStore();
   const sales = sub === 'sales';
   const canPay = can(sub, sales ? 'billing' : 'accounts', 'action');
   const [open, setOpen] = useState(null); // party whose bills are listed
   const [pay, setPay] = useState(null); // party being paid / received from
   const [f, setF] = useState({ amount: '', date: new Date().toISOString().slice(0, 10), mode: PAY_MODES[0], ref: '', remark: '' });
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
   const day = (v) => { const t = new Date(v || '').getTime(); return Number.isNaN(t) ? 0 : t; };
   const allBills = advices.map(partyBillOf).filter(Boolean).sort((x, y) => day(x.date) - day(y.date));
   // the same search / party / date filter as the other lists
@@ -2505,21 +2553,37 @@ function PartyPaymentTab({ sub, advices }) {
   const verb = sales ? 'Receive' : 'Pay';
   const save = async () => {
     setSaving(true);
+    setSaveError('');
     try {
       const time = nowISO();
+      // Purchase accounts include the original bill photo. Resolve every
+      // omitted photo before writing any of the selected bills.
+      const fullAccounts = new Map();
+      if (!sales) {
+        for (const x of plan) {
+          if (containsLazyMedia(x.b.a.accounts)) {
+            const detail = await fetchAdviceDetail(x.b.id);
+            if (!detail?.accounts || containsLazyMedia(detail.accounts) || !matchesExceptLazyMedia(x.b.a.accounts, detail.accounts)) throw new Error('The bill changed or its attachment could not be loaded. Refresh the page before retrying.');
+            fullAccounts.set(x.b.id, detail.accounts);
+          }
+        }
+      }
       for (const x of plan) {
         const rec = { amount: x.cash, ...(x.tds > 0 ? { tds: x.tds } : {}), date: f.date, mode: f.mode, ref: f.ref.trim(), remark: f.remark.trim(), by: user.name, time, party: true };
         const payments = [...x.b.payments, rec];
         const got = sumPaid(payments);
         if (sales) {
-          await updateAdvice(x.b.id, { salesPay: { payments, received: got, balance: Math.max(0, Math.round((x.b.total - (x.b.adv || 0) - got) * 100) / 100), status: got + (x.b.adv || 0) >= x.b.total ? 'Paid' : 'Part paid' } });
+          const saved = await updateAdvice(x.b.id, { salesPay: { payments, received: got, balance: Math.max(0, Math.round((x.b.total - (x.b.adv || 0) - got) * 100) / 100), status: got + (x.b.adv || 0) >= x.b.total ? 'Paid' : 'Part paid' } });
+          if (!saved) throw new Error('A receipt could not be saved. Check the listed bills before retrying.');
         } else {
-          await updateAdvice(x.b.id, { accounts: { ...x.b.a.accounts, payments, paid: got, advance: x.b.adv || 0, balance: Math.max(0, Math.round((x.b.total - (x.b.adv || 0) - got) * 100) / 100), status: got + (x.b.adv || 0) >= x.b.total ? 'Paid' : 'Part paid', payDate: f.date, mode: f.mode, ref: f.ref.trim() } });
+          const saved = await updateAdvice(x.b.id, { accounts: { ...(fullAccounts.get(x.b.id) || x.b.a.accounts), payments, paid: got, advance: x.b.adv || 0, balance: Math.max(0, Math.round((x.b.total - (x.b.adv || 0) - got) * 100) / 100), status: got + (x.b.adv || 0) >= x.b.total ? 'Paid' : 'Part paid', payDate: f.date, mode: f.mode, ref: f.ref.trim() } });
+          if (!saved) throw new Error('A payment could not be saved. Check the listed bills before retrying.');
         }
       }
       setPay(null);
       setF((s) => ({ ...s, amount: '', ref: '', remark: '' }));
-    } finally { setSaving(false); }
+    } catch (error) { setSaveError(error.message || 'Could not save the payment.'); }
+    finally { setSaving(false); }
   };
   return (
     <div className="card">
@@ -2566,6 +2630,7 @@ function PartyPaymentTab({ sub, advices }) {
       )}
       {payGroup && (
         <Modal title={`${sales ? 'Receive from' : 'Pay'} – ${payGroup.name}`} wide onClose={() => setPay(null)} footer={<><button className="btn" onClick={() => setPay(null)}>Cancel</button><button className="btn primary" disabled={!ok} onClick={save}>{saving ? 'Saving…' : `Save ${sales ? 'receipt' : 'payment'}`}</button></>}>
+          {saveError && <div className="alert danger" role="alert">{saveError}</div>}
           <table className="tbl mini amt"><tbody>
             <tr><td>Pending bills ({payGroup.openBills.length})</td><td><b>{inr(payGroup.pending)}</b></td></tr>
             <tr><td>{sales ? 'Can be received' : 'Can be paid'} (after TDS)</td><td><b>{inr(payGroup.net)}</b></td></tr>
@@ -2857,7 +2922,7 @@ function GatePassHistory({ a }) {
   return (
     <History
       rec={a.dispatch} notDone="Gate pass is not generated yet." title="Gate Pass History"
-      rows={(d) => [['Gate Pass No.', <b>{d.gatePassNo}</b>], ['Issued', doneBy(d.time, d.by)], ...(d.photos?.length ? [['Photos', <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>{d.photos.map((p, i) => <a key={i} href={p} target="_blank" rel="noreferrer"><img src={p} alt={'photo ' + (i + 1)} style={{ maxHeight: 70 }} /></a>)}</span>]] : [])]}
+      rows={(d) => [['Gate Pass No.', <b>{d.gatePassNo}</b>], ['Issued', doneBy(d.time, d.by)], ...(d.photos?.length ? [['Photos', <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>{d.photos.map((p, i) => <MediaViewer key={i} value={p} advice={a} path={['dispatch', 'photos', String(i)]} title={'Gate pass photo ' + (i + 1)} label={'Photo ' + (i + 1)} thumbnail style={{ maxHeight: 70 }} />)}</span>]] : [])]}
     >
       <GatePassTable a={a} gatePassNo={a.dispatch?.gatePassNo} />
       <GatePassDownload a={a} />

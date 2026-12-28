@@ -7,6 +7,7 @@ import { PrintSlipButton } from '../components/PrintSlipButton.jsx';
 import { q3, AdvanceTag, AdviceSummary, Badge, adviceMaker, baseName, SpecialTag, Empty, Field, Modal, OrderBox, PageHead, biltyOf, biltyPending, fmtDT, materialNames, materialSizes, orderRateText, plannedTotal, rateText, statusText } from '../components/ui.jsx';
 import { ExportButtons } from '../components/DataIO.jsx';
 import ModalFooter from '../components/ModalFooter.jsx';
+import AdviceDetail from '../components/AdviceDetail.jsx';
 import Tabs from '../components/Tabs.jsx';
 import Combo from '../components/Combo.jsx';
 import { usePaged } from '../components/Pager.jsx';
@@ -156,11 +157,15 @@ export function InventoryPage({ sub }) {
         </Modal>
       )}
       {finishing && state.advices.find((x) => x.id === finishing) && (
-        <CreateModal sub={sub} finish advice={state.advices.find((x) => x.id === finishing)} onClose={() => setFinishing(null)} />
+        <AdviceDetail advice={state.advices.find((x) => x.id === finishing)} onCancel={() => setFinishing(null)}>
+          {(advice) => <CreateModal sub={sub} finish advice={advice} onClose={() => setFinishing(null)} />}
+        </AdviceDetail>
       )}
       {acting && <CreateModal sub={sub} source={acting} onClose={() => setActing(null)} />}
       {editing && state.advices.find((a) => a.id === editing && canEditAdvice(a)) && (
-        <CreateModal sub={sub} advice={state.advices.find((a) => a.id === editing)} onClose={() => setEditing(null)} />
+        <AdviceDetail advice={state.advices.find((a) => a.id === editing)} onCancel={() => setEditing(null)}>
+          {(advice) => <CreateModal sub={sub} advice={advice} onClose={() => setEditing(null)} />}
+        </AdviceDetail>
       )}
     </>
   );

@@ -363,15 +363,15 @@ export function AdviceSummary({ a, compact, hideItems, minimal, rate, orderBox, 
 }
 
 /** Step history */
-export function Timeline({ a }) {
+export function Timeline({ a, renderPhoto }) {
   const act = actOf(a);
   const net = netOf(a);
   const steps = [
     { t: `Advice (${a.no}) created`, time: a.date, by: '', done: true },
     { t: `Verification – Gate-In${a.type === 'purchase' && a.gateIn?.biltyNo ? ` · Bilty ${a.gateIn.biltyNo}` : ''}`, time: a.gateIn?.time, by: a.gateIn?.by, done: !!a.gateIn },
-    { t: `First Weighment (${a.type === 'purchase' ? 'loaded vehicle' : 'empty vehicle'}) – ${wtText(a.tare)}`, time: a.tare?.time, by: a.tare?.by, note: a.tare?.remark, img: a.tare?.photo, done: !!a.tare },
-    { t: `${act}${a.loading?.end ? ` – ${loadedTotal(a)}` : ''}`, time: a.loading?.end, by: a.loading?.endBy || a.loading?.by, note: a.loading?.changeNote || '', img: a.loading?.photo, done: !!a.loading?.end },
-    { t: `Final Weighment (${a.type === 'purchase' ? 'empty vehicle' : 'loaded vehicle'}) – ${wtText(a.final)}${net != null ? ` · Net ${kg(net)}` : ''}`, time: a.final?.time, by: a.final?.by, note: a.final?.remark, img: a.final?.photo, done: !!a.final },
+    { t: `First Weighment (${a.type === 'purchase' ? 'loaded vehicle' : 'empty vehicle'}) – ${wtText(a.tare)}`, time: a.tare?.time, by: a.tare?.by, note: a.tare?.remark, img: a.tare?.photo, path: ['tare', 'photo'], done: !!a.tare },
+    { t: `${act}${a.loading?.end ? ` – ${loadedTotal(a)}` : ''}`, time: a.loading?.end, by: a.loading?.endBy || a.loading?.by, note: a.loading?.changeNote || '', img: a.loading?.photo, path: ['loading', 'photo'], done: !!a.loading?.end },
+    { t: `Final Weighment (${a.type === 'purchase' ? 'empty vehicle' : 'loaded vehicle'}) – ${wtText(a.final)}${net != null ? ` · Net ${kg(net)}` : ''}`, time: a.final?.time, by: a.final?.by, note: a.final?.remark, img: a.final?.photo, path: ['final', 'photo'], done: !!a.final },
     ...(a.type === 'purchase'
       ? [
           { t: `Invoice Quantity Adjustment${a.invoiceAdjustment ? ` · ${q3(a.invoiceAdjustment.qty)} MT` : ''}`, time: a.invoiceAdjustment?.time, by: a.invoiceAdjustment?.by, note: a.invoiceAdjustment?.remark, done: !!a.invoiceAdjustment },
@@ -396,7 +396,7 @@ export function Timeline({ a }) {
               <b>{s.t}</b>
               <div className="muted">{s.done ? `${fmtDT(s.time)}${s.by ? ' · ' + s.by : ''}` : 'Pending'}</div>
               {s.note && <div className={`note${s.red ? ' red' : ''}`}>“{s.note}”</div>}
-              {s.img && <img className="thumb" src={s.img} alt="slip" onClick={() => setZoom(s.img)} />}
+              {s.img && (renderPhoto ? renderPhoto(s.img, s.path) : <img className="thumb" src={s.img} alt="slip" onClick={() => setZoom(s.img)} />)}
             </div>
           </li>
         ))}
