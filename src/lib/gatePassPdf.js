@@ -19,7 +19,6 @@ export async function downloadGatePass(a) {
   doc.text('GATE PASS', w / 2, 96, { align: 'center' });
   doc.setLineWidth(0.8); doc.line(40, 106, w - 40, 106);
 
-  const total = a.billing?.total != null ? 'Rs. ' + Math.round(a.billing.total).toLocaleString('en-IN') : '';
   const rows = [
     ['Gate Pass No.', a.dispatch?.gatePassNo],
     ['Date', a.dispatch?.time ? fmtDT(a.dispatch.time) : ''],
@@ -32,7 +31,6 @@ export async function downloadGatePass(a) {
     ['Net Weight', netText(a)],
     ['Invoice No.', a.billing?.invoiceNo],
     ['E-Way Bill', a.billing?.ewayBill],
-    ['Invoice Value', total],
     ['Issued by', a.dispatch?.by],
   ].map(([k, v]) => [t(k), t(v || '—')]);
 
